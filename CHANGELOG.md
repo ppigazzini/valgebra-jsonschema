@@ -6,11 +6,27 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.0.10] - 2026-11-29
+
+A release of one security fix, nine fixes, an answer added and a writer changed, tested on
+valgebra 0.0.37. A subschema compiled apart from its root reads its references under the base it
+sits under, where every earlier release read them against the root and admitted values its schema
+refuses, and `Compiler.resolve` takes the schema object holding a reference. `finite` lists an
+infinity and every spelling of a listed zero; `read_tool` reads a root reference through any
+chain, beside a keyword asserting nothing and through an embedded resource; `keywords_failed`
+reads the fields a `$dynamicRef` evaluates; the sampler's type meet and pattern readers draw what
+they read; and `dumps` writes only a study its loader reads. Every case of the suite gets the
+verdict it got and the containment study reads no difference; the corpus study's values checked
+move by 3 of 418,210 with the draws. Each time below is the median of five rounds on CPython 3.15,
+against two environments of 0.0.9 on valgebra 0.0.37 that read within 1.6% of each other;
+`compile_schema` and `finite` read no difference beyond it.
+
 ### Added
 
 - `Compiler.resolve(reference, within=schema)` resolves a reference against the base URI of the
   schema object of the document holding it, as its `$ref` resolves (draft 2020-12, section
-  8.2.3.1); without `within`, against the root's, as before.
+  8.2.3.1); without `within`, against the root's, as before. A call without `within` takes 2.59 µs
+  where 0.0.9 took 2.52, the parameter's cost.
 
 ### Changed
 
@@ -19,13 +35,14 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   subset whose outcomes miss its schemas or that disagrees on more values than it checks, and a
   containment row whose answers miss its questions or that counts more answers against a label
   than it gave, raise `StudyError` before a byte is written, where 0.0.9 checked the shape alone
-  and wrote them.
+  and wrote them. Writing the corpus study takes 17.1 µs where 10.3, its text read back.
 
 ### Fixed
 
 - Two `type` lists the sampler merges meet on `integer` only where one names an integer and the
   other a number: `["integer", "number", "null"]` beside `["string", "null"]` draws `null` on its
-  first try, where 0.0.9 proposed an integer the set refuses.
+  first try, where 0.0.9 proposed an integer the set refuses. Drawing under it takes 97.7 µs where
+  122.
 - The sampler reads a word boundary, `\b` or `\B`, in a pattern of literals as the nothing it
   matches, so `\bfoo\b` draws `"foo"`, where 0.0.9 drew the letter `b` beside it and found no
   value.
@@ -33,7 +50,8 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   one: `[\]]` draws `]`, where 0.0.9 ended the class at the escaped bracket and found no value.
   The corpus study's values checked move with the draws, Github_easy from 86,280 to 86,274,
   Github_medium from 87,753 to 87,755 and JsonSchemaStore from 19,646 to 19,647, and the
-  disagreements are the 13 they were.
+  disagreements are the 13 they were. Drawing under `^[a-z\]][0-9]{2}\bx$`, where 0.0.9 found no
+  value, takes 662 µs where it took 492 to find none.
 - `read_tool` reads an `inputSchema` that is a chain of bare references ending at an object schema
   however long the chain runs, where 0.0.9 followed eight and refused a longer one as naming no
   object.
@@ -43,19 +61,29 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 - `Compiler.keywords_failed` and `located` read `unevaluatedProperties` and `unevaluatedItems`
   beside a `$dynamicRef` with the fields and items its target evaluates, as beside a `$ref` (draft
   2020-12, section 11): a value failing a count beside one names the count alone, where 0.0.9
-  named `unevaluatedProperties` too.
+  named `unevaluatedProperties` too. Naming the failures of `{"a": 1}` there takes 76.5 µs where
+  61.3, the reference compiled beside the keyword.
 - `finite` lists each spelling of zero for a listed `-0.0`, the JSON text `-0.0`:
   `finite({"const": -0.0})` is `[0.0, 0, -0.0]`, where 0.0.9 gave `[-0.0, 0]`, missing the `0.0`
   the compiled set admits.
 - `read_tool` reads an `inputSchema` whose root `$ref` stands beside keywords that assert nothing,
   an `x-` key, an `$anchor` or a keyword the compiler does not read, as the object schema it
   names, where 0.0.9 refused it as naming no object.
-- `Compiler.compile`, `compile_body` and `compile_with_body` read a schema object of the document
-  under the base URI it sits under: a property inside an embedded resource read the root's `$defs`
-  where its own `$ref` named the resource's, and a subschema of a root declaring an absolute `$id`
-  was refused as naming a document the compiler does not hold.
 - `read_tool` follows a chain of bare references through an embedded resource as each `$ref`
-  resolves, where 0.0.9 read a relative one against the root's base.
+  resolves, where 0.0.9 read a relative one against the root's base. Reading a tool through one
+  reference takes 188 µs where 185, the walk placing its target.
+
+### Security
+
+- A subschema compiled apart from its root resolved its references against the root, admitting
+  values its schema refuses, in 0.0.1 to 0.0.9: with the root's `$defs/x` an integer and an
+  embedded resource's a string, `Compiler(root).compile(...)` of the resource's property holding
+  `{"$ref": "#/$defs/x"}` admitted `1`, and under a root declaring an absolute `$id` such a
+  subschema was refused. `compile`, `compile_body` and `compile_with_body` read a schema object of
+  the document under the base URI it sits under, and an object it does not hold, or holds under
+  two bases, under the root's. `compile_schema` and `read_tool` read the whole document right in
+  every release. Compiling a subschema on a new compiler takes 18.6 µs where 0.0.9 took 15.6, the
+  walk placing it.
 
 ## [0.0.9] - 2026-11-28
 
@@ -460,7 +488,8 @@ A release of the user guide, with no change to the compiler: every schema compil
   records. Of the containment test suite's 10890 questions, 7048 are proven, 3560 refuted,
   246 undecided and 36 refused.
 
-[Unreleased]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.9...HEAD
+[Unreleased]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.10...HEAD
+[0.0.10]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.9...v0.0.10
 [0.0.9]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.8...v0.0.9
 [0.0.8]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.7...v0.0.8
 [0.0.7]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.6...v0.0.7

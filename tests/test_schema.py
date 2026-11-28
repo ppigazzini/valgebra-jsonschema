@@ -15,7 +15,16 @@ import pytest
 from annotated_types import MinLen
 from valgebra import ValidationError, Validator, complement, intersection, nothing
 
-from valgebra_jsonschema import Length, admitted, length
+from valgebra_jsonschema import (
+    Interval,
+    Length,
+    UnsupportedDialect,
+    admitted,
+    finite,
+    interval,
+    length,
+    spellings,
+)
 from valgebra_jsonschema import schema as schema_module
 from valgebra_jsonschema.schema import (
     ANNOTATIONS,
@@ -296,6 +305,12 @@ class TestUnevaluated:
             {"anyOf": [{}] * 5, "unevaluatedProperties": False},
             # The keyword first, so its walk meets the cycle before valgebra's build does.
             {"unevaluatedItems": False, "$defs": {"x": {"$ref": "#/$defs/x"}}, "$ref": "#/$defs/x"},
+            # Seven `oneOf`s of two branches each are 128 cases, past the 64 an `unevaluated*`
+            # reads.
+            {
+                "allOf": [{"oneOf": [_keyed("a", 1), _keyed("b", 1)]}] * 7,
+                "unevaluatedProperties": False,
+            },
         ],
     )
     def test_too_many_cases_or_a_reference_to_itself_is_refused(self, schema):
@@ -395,6 +410,20 @@ class TestDynamicReferences:
             s = Compiler(r, by_predicate=by_predicate, documents=documents).compile(r)
             assert s.is_valid({"next": {"next": {}}})
             assert not s.is_valid({"next": {"next": "a"}})
+
+    def test_a_dynamic_reference_whose_anchor_no_entered_resource_binds_is_a_reference(self):
+        # Two resources set `x`, so the reference reads the dynamic scope; the root sets no
+        # dynamic anchor, and the scope binds none, so `a`'s anchor stands.
+        schema = {
+            "$defs": {
+                "a": {"$id": "http://example.com/a", "$dynamicAnchor": "x", **_STR},
+                "b": {"$id": "http://example.com/b", "$dynamicAnchor": "x", **_INT},
+            },
+            "$dynamicRef": "http://example.com/a#x",
+        }
+        s = compile_schema(schema)
+        assert s.is_valid("s")
+        assert not s.is_valid(1)
 
     def test_a_dynamic_anchor_names_its_schema_as_a_plain_one(self):
         schema = {"$defs": {"n": {"$dynamicAnchor": "n", **_INT}}, "$ref": "#n"}
@@ -780,6 +809,28 @@ class TestUniverse:
         assert not compile_schema({"maximum": 1e308}).is_valid(huge)
         assert not compile_schema({"type": "integer"}).is_valid(huge)
 
+    def test_an_infinity_is_a_multiple_of_no_step(self):
+        # `integer` refuses an infinity as no multiple of one; every step refuses it alike,
+        # whether valgebra decides it or the exact check reads it.
+        for step in (0.5, 2, 2**60):
+            for infinity in (math.inf, -math.inf):
+                assert not compile_schema({"multipleOf": step}).is_valid(infinity), step
+        assert compile_schema({"multipleOf": 0.5}).is_valid(1.5)
+
+    def test_an_integer_past_the_float_range_is_its_one_spelling(self):
+        # No float is the number, so a constant of it holds the integer alone.
+        huge = 10**400
+        assert spellings(huge) == [huge]
+        constant = compile_schema({"const": huge})
+        assert constant.is_valid(huge)
+        assert not constant.is_valid(huge + 1)
+
+    def test_a_guard_asked_outside_a_schema_object_holds_the_other_kinds_and_the_refined(self):
+        # A handler asks the guard inside a schema object, which it marks as reaching past the
+        # universe; asked of a compiler compiling none, it marks nothing.
+        guarded = Compiler({}).guard("string", Annotated[str, MinLen(2)])
+        assert [guarded.is_valid(v) for v in ("ab", "a", 1, None)] == [True, False, True, True]
+
     @pytest.mark.parametrize("keyword", ["const", "enum"])
     def test_a_constant_past_the_float_range_is_its_infinity(self, keyword):
         # `1e400` is read by `json.loads` as an infinity in a schema and in an instance alike,
@@ -931,10 +982,16 @@ class TestConstants:
             ({"type": [], "const": 1}, None),
             ({"const": 1, "enum": [1]}, None),
             ({"anyOf": [{"const": 1}, {"type": "string"}]}, None),
+            ({"enum": 3}, None),
+            ({"anyOf": {"const": 1}}, None),
         ],
     )
     def test_the_values_a_schema_spells_out(self, schema, values):
         assert constants(schema) == values
+
+    def test_a_constant_no_json_text_spells_is_refused(self):
+        with pytest.raises(Unsupported, match=re.escape("constant (1, 2) is not a JSON value")):
+            compile_schema({"const": (1, 2)})
 
     def test_a_draft_04_const_is_an_annotation_and_spells_nothing(self):
         assert constants(upgrade({"const": 1}, 4)) is None
@@ -952,6 +1009,45 @@ class TestConstants:
         assert distinct is not None
         assert not all(unique.is_valid(v) for v in repeated)
         assert all(unique.is_valid(v) for v in distinct)
+
+
+def _spelled_as(values: list[Any] | None) -> list[str] | None:
+    """Return each value as Python writes it, so ``1``, ``1.0`` and ``-0.0`` stay apart."""
+    return None if values is None else [repr(v) for v in values]
+
+
+class TestFinite:
+    """A schema listing its values reads as each Python value membership admits for them."""
+
+    @pytest.mark.parametrize(
+        ("schema", "values"),
+        [
+            ({"type": "integer", "enum": [0, 1, "a", None]}, [0, 0.0, -0.0, 1, 1.0]),
+            ({"const": 2.0}, [2.0, 2]),
+            ({"type": "boolean"}, [True, False]),
+            ({"type": "null"}, [None]),
+            ({"allOf": [{"minimum": 1}, {"enum": [1, 2, 3]}], "maximum": 2}, [1, 1.0, 2, 2.0]),
+            # NaN is no JSON value, and a constant of it holds none.
+            ({"enum": [math.nan, "a"]}, ["a"]),
+            (False, []),
+            (True, None),
+            ({"allOf": [{"minimum": 1}]}, None),
+            ({"enum": [[1], 2]}, None),
+        ],
+    )
+    def test_the_values_a_schema_lists_are_each_spelling_it_admits(self, schema, values):
+        assert _spelled_as(finite(schema)) == _spelled_as(values)
+
+    def test_a_listed_schema_reads_its_references_in_the_root(self):
+        root = {"$defs": {"big": {"minimum": 2}}}
+        listed = finite({"enum": [1, 2], "$ref": "#/$defs/big"}, root)
+        assert _spelled_as(listed) == ["2", "2.0"]
+
+    def test_an_all_of_nested_past_valgebras_depth_lists_nothing(self):
+        schema: object = {"enum": [1]}
+        for _ in range(schema_module.MAX_SCHEMA_DEPTH + 1):
+            schema = {"allOf": [schema]}
+        assert finite(schema) is None
 
 
 class TestComplements:
@@ -1154,6 +1250,13 @@ def test_json_key_equates_one_and_one_point_zero_but_not_true():
     assert json_key(1) != json_key(True)
 
 
+def test_a_value_no_json_text_reads_is_keyed_equal_to_itself_alone():
+    # Both sets stay alive, so neither key's identity is reused for the other.
+    one, other = {1, 2}, {1, 2}
+    assert json_key(one) == json_key(one)
+    assert json_key(one) != json_key(other)
+
+
 @pytest.mark.parametrize("key", ["minLength", "maxLength", "minItems", "maxItems"])
 def test_an_integral_float_count_is_its_integer_and_leaves_the_integer_intact(key):
     # 7.0 and 7 are one number; reading 7.0 must not change what a later 7 compiles to.
@@ -1176,6 +1279,25 @@ def test_a_schema_past_valgebras_nesting_limit_is_refused_not_raised():
         schema = {"properties": {"a": schema}}
     with pytest.raises(Unsupported, match="valgebra refuses"):
         compile_schema(schema)
+
+
+def test_a_meet_past_valgebras_node_limit_is_refused_though_each_keyword_is_within_it():
+    # Each keyword's set is built; their meet spans 103,079 nodes, past valgebra's 100,000,
+    # and is refused as the schema's whether read whole, as a body, or as both.
+    schema = {"prefixItems": [True] * 320, "not": {"prefixItems": [True] * 319}}
+    compiler = Compiler(schema)
+    for keyword in ("prefixItems", "not"):
+        compiler.compile({keyword: schema[keyword]})
+    for read in (compiler.compile, compiler.compile_body, compiler.compile_with_body):
+        with pytest.raises(Unsupported, match="valgebra refuses the schema: schema is too large"):
+            read(schema)
+
+
+def test_a_type_name_no_kind_holds_is_refused_where_the_keyword_compiles():
+    # `_check_shapes` refuses such a name before any keyword compiles, so no schema reaches
+    # the handler with one; asked directly, the handler refuses it too.
+    with pytest.raises(Unsupported, match="unknown type 'thing'"):
+        schema_module._type(Compiler({}), {"type": ["string", "thing"]})
 
 
 def test_a_property_name_with_a_lone_surrogate_is_refused():
@@ -1231,6 +1353,24 @@ def test_property_names_spelled_out_are_the_keys_of_a_closed_record():
     compiler = Compiler(named)
     compiler.compile(named)
     assert not compiler.opaque
+
+
+def test_property_names_bounded_in_length_are_a_clause_over_the_keys():
+    schema = {"propertyNames": {"minLength": 2, "maxLength": 3}}
+    compiler = Compiler(schema)
+    s = compiler.compile(schema)
+    values = ({"ab": 1}, {"abc": 1}, {"a": 1}, {"abcd": 1}, 1)
+    assert [s.is_valid(v) for v in values] == [True, True, False, False, True]
+    assert not compiler.opaque
+
+
+def test_property_names_of_any_other_schema_are_checked_key_by_key():
+    schema = {"propertyNames": {"not": {"const": "a"}}}
+    compiler = Compiler(schema)
+    s = compiler.compile(schema)
+    values = ({"b": 1}, {"b": 1, "a": 2}, {}, 1)
+    assert [s.is_valid(v) for v in values] == [True, False, True, True]
+    assert compiler.opaque == {"propertyNames"}
 
 
 def test_a_count_of_properties_decides_the_keys_of_the_record_it_counts():
@@ -1345,6 +1485,12 @@ _TAG = {"enum": ["a", "b"]}
             ("kids", ITEM, "v"),
             {"type": "integer"},
         ),
+        (
+            {"dependentSchemas": {"f": {"properties": {"f": {"type": "integer"}}}}},
+            ("f",),
+            {"type": "integer"},
+        ),
+        ({"enum": [[1, 2], [3], "x"]}, (ITEM,), {"enum": [1, 2, 3]}),
     ],
     ids=[
         "a field an allOf declares",
@@ -1360,6 +1506,8 @@ _TAG = {"enum": ["a", "b"]}
         "a prefix and the items after it",
         "a field each side of an if declares",
         "a field two levels down a recursive tree",
+        "a field the schema its own presence applies declares",
+        "items listed arrays hold",
     ],
 )
 def test_below_reads_what_each_keyword_says_of_a_field_or_an_item(schema, path, read):
@@ -1372,6 +1520,19 @@ def test_below_reads_no_keyword_it_cannot_narrow_by_as_narrowing():
         assert Compiler(schema).below(("f",)).is_equivalent(compile_schema(True))
     with pytest.raises(Unsupported):
         Compiler({"$schema": "http://json-schema.org/draft-07/schema#"}).below(("f",))
+    with pytest.raises(UnsupportedDialect, match="this dialect is not supported"):
+        Compiler({"$schema": "https://example.com/dialect"}).below(("f",))
+
+
+def test_below_reads_a_step_neither_a_key_nor_an_item_as_narrowing_nothing():
+    # The path's type admits a key or `ITEM` alone; a caller's other step reads no keyword as
+    # naming it, so the set stays the upper bound every value lies under.
+    path: list[Any] = [0]
+    assert Compiler({"additionalProperties": {"type": "string"}}).below(path) == JSON
+
+
+def test_item_prints_as_its_name():
+    assert repr(ITEM) == "ITEM"
 
 
 def test_a_one_of_whose_branches_are_disjoint_is_their_union():
@@ -1447,6 +1608,42 @@ def test_a_reference_that_reaches_itself_is_a_fixpoint():
     s = compile_schema({"$defs": {"tree": tree}, "$ref": "#/$defs/tree"})
     assert s.is_valid({"kids": [{"kids": []}]})
     assert not s.is_valid({"kids": [{"kids": [1]}]})
+
+
+def test_a_set_built_around_an_open_fixpoint_is_reused_inside_it(monkeypatch: pytest.MonkeyPatch):
+    # `mid` closes over the placeholder of `node`, still being built, so it is kept for that
+    # build alone: `b` reads the set `a` built, and `mid` compiles once.
+    defs = {
+        "node": {
+            "type": "object",
+            "properties": {"a": {"$ref": "#/$defs/mid"}, "b": {"$ref": "#/$defs/mid"}},
+        },
+        "mid": {"type": "array", "items": {"$ref": "#/$defs/node"}},
+    }
+    compiled: list[object] = []
+    compile_at = Compiler._compile_at
+
+    def counted(self: Compiler, schema: object, base: str) -> Validator[Any]:
+        compiled.append(schema)
+        return compile_at(self, schema, base)
+
+    monkeypatch.setattr(Compiler, "_compile_at", counted)
+    s = compile_schema({"$defs": defs, "$ref": "#/$defs/node"})
+    assert sum(schema is defs["mid"] for schema in compiled) == 1
+    assert s.is_valid({"a": [{}], "b": [{"a": [], "b": [{}]}]})
+    assert not s.is_valid({"b": [1]})
+    assert not s.is_valid({"a": [{"b": [2]}]})
+
+
+def test_a_refusal_inside_a_fixpoint_is_the_keywords_own():
+    # Read as valgebra's limit, it would have the compiler try its other readings first, and
+    # name the reference where the pattern refuses.
+    schema = {
+        "$defs": {"n": {"items": {"$ref": "#/$defs/n"}, "pattern": "(a)\\1"}},
+        "$ref": "#/$defs/n",
+    }
+    with pytest.raises(Unsupported, match=r"^pattern .* holds a backreference"):
+        compile_schema(schema)
 
 
 #: A recursive schema reached through `patternProperties`, whose check is a callback run at
@@ -1546,6 +1743,7 @@ class TestLookaheads:
             "^((?!$).)*$",  # `$` matches the empty string at the end alone
             "^((?!x?).)*$",  # `x?` matches the empty string
             "^((?!\\b$).)*$",  # `\b$` matches at the end of "ab" alone, which the loop never tests
+            "^((?!a).)+$",  # the loop runs once at least
             "a(?!b)",  # a lookahead past the start
         ],
     )
@@ -1595,8 +1793,12 @@ _ECMA_READINGS = [
     (r"^[^a\S]$", "x", False),
     (r"^\uD83D\uDE00$", "\U0001f600", True),
     (r"^\u{1F600}$", "\U0001f600", True),
+    (r"^\u0041$", "A", True),
+    (r"^\x41$", "A", True),
     (r"^\p{digit}+$", "\u0663", True),
     (r"^\p{sc=Grek}$", "\u03b1", True),
+    (r"^[\p{Lu}]$", "A", True),
+    (r"^[\p{Lu}]$", "a", False),
     # Annex B's literals, read as the character as every dialect reads them.
     (r"^a\:b$", "a:b", True),
     (r"^PUBMED:\{d}$", "PUBMED:{d}", True),
@@ -1632,7 +1834,11 @@ class TestEcmaDialect:
             r"[z-a]",
             r"a)|(b",
             r"(a",
+            r"^(?=a",
             "a\\",
+            r"\u{zz}",
+            r"\u{110000}",
+            r"\u12",
         ],
     )
     def test_a_pattern_ecma_262_refuses_under_u_is_refused(self, pattern):
@@ -1641,6 +1847,24 @@ class TestEcmaDialect:
         # search wraps the pattern in.
         with pytest.raises(Unsupported, match="ECMA-262 refuses"):
             compile_schema({"pattern": pattern})
+
+    @pytest.mark.parametrize(
+        ("pattern", "refusal"),
+        [
+            (r"(a)\1", "holds a backreference"),
+            (r"(?<n>a)\k<n>", "holds a backreference"),
+            (r"[abc", "has an unclosed class"),
+        ],
+    )
+    def test_a_backreference_or_an_unclosed_class_is_refused_by_name(self, pattern, refusal):
+        with pytest.raises(Unsupported, match=re.escape(f"pattern {pattern!r} {refusal}")):
+            compile_schema({"pattern": pattern})
+
+    def test_the_complement_of_ranges_touching_a_segments_ends_holds_no_empty_range(self):
+        # Its one caller complements `\d`, `\w` and `\s`, whose ranges touch no end of a scalar
+        # segment and no neighbor; these touch the start, each other, and the last code point.
+        ranges = ((0, 0x40), (0x41, 0x60), (0xE000, 0x10FFFF))
+        assert schema_module._complement(ranges) == ((0x61, 0xD7FF),)
 
 
 def _failed(schema: object, value: object) -> tuple[Compiler, dict[str, object]]:
@@ -1739,6 +1963,15 @@ class TestPatternWording:
         assert compiler.reworded(twice)["message"] == twice["message"]
         assert compiler.reworded(twice)["expected"] == "a string matching '^a$'"
 
+    def test_a_failure_naming_no_expected_text_is_kept_as_given(self):
+        # valgebra words every failure's `expected`; a caller's mapping without one names no
+        # pattern to rename, and comes back as a copy.
+        compiler, failure = _failed({"type": "string", "pattern": "^a$"}, "b")
+        given = {**failure, "expected": None}
+        kept = compiler.reworded(given)
+        assert kept == given
+        assert kept is not given
+
 
 class TestDraft7:
     def test_an_items_array_is_a_prefix_and_additional_items_its_tail(self):
@@ -1782,6 +2015,18 @@ class TestDraft7:
         )
         assert s.is_valid({"items": [], "dependencies": "x"})
         assert not s.is_valid({"items": 1})
+
+    def test_a_pointer_into_an_items_array_reaches_its_prefix_entry(self):
+        # `upgrade` renames the array `prefixItems`; a reference written for draft 7 still
+        # names its entry as `#/items/0`.
+        s = compile_schema(
+            {
+                "$schema": "http://json-schema.org/draft-07/schema#",
+                "items": [{"type": "string"}, {"properties": {"a": {"$ref": "#/items/0"}}}],
+            }
+        )
+        assert s.is_valid(["x", {"a": "y"}])
+        assert not s.is_valid(["x", {"a": 1}])
 
     @pytest.mark.parametrize(
         ("keywords", "value"),
@@ -2063,6 +2308,23 @@ class TestKeys:
         assert compiled.is_valid(leaf)
         assert not compiled.is_valid({"e": 1})
 
+    def test_a_predicate_past_the_cells_reads_properties_and_required(self):
+        # Five patterns are past what the cells hold, so the object is checked by a callback:
+        # `p0` takes its property's schema and its pattern's both.
+        schema = {
+            "patternProperties": {f"^p{i}": {"type": "integer"} for i in range(5)},
+            "properties": {"a": {"type": "string"}, "p0": {"minimum": 3}},
+            "required": ["a"],
+        }
+        compiler = Compiler(schema)
+        s = compiler.compile(schema)
+        assert "patternProperties" in compiler.opaque
+        assert s.is_valid({"a": "x", "p1": 1, "p0": 3})
+        assert not s.is_valid({"p1": 1})
+        assert not s.is_valid({"a": 1})
+        assert not s.is_valid({"a": "x", "p0": 2})
+        assert not s.is_valid({"a": "x", "p0": "y"})
+
 
 def _either(words: list[str]) -> str:
     """Join phrases as fishtest's refusal does: `"mug", "bottle" or "box"`."""
@@ -2194,6 +2456,9 @@ class TestAdmitted:
             ({"$ref": "#/$defs/x"}, None),
             ({"type": "string", "format": "date"}, None),
             ({"anyOf": [{"type": "string"}, {"not": {}}]}, None),
+            ({"type": "array", "pattern": "^a"}, None),
+            ({"type": "boolean", "minimum": 1}, None),
+            (True, None),
         ],
     )
     def test_a_schema_is_worded_by_the_readers_or_not_at_all(
@@ -2214,6 +2479,11 @@ class TestNodeBudget:
                 "its enum of 100000 values spans 100001 nodes or more",
             ),
             ({"const": list(range(60_000))}, "its const spans 100002 nodes or more"),
+            # A string spells one node, a value of an object as of an array.
+            (
+                {"const": {str(i): "x" for i in range(100_001)}},
+                "its const spans 100001 nodes or more",
+            ),
         ],
     )
     def test_a_listed_value_past_the_budget_is_refused_unbuilt(
@@ -2325,9 +2595,101 @@ class TestLocated:
         compiler = Compiler(self.ARM)
         assert compiler.at("/properties/never") is False
         assert compiler.at("") is self.ARM
-        for nowhere in ("/properties/hand", "/$defs/joint/maximum/x", "/anyOf/0", "properties"):
-            with pytest.raises(Unsupported):
-                compiler.at(nowhere)
+        nowhere = (
+            "/properties/hand",
+            "/$defs/joint/maximum/x",
+            "/anyOf/0",
+            "/properties/mode/anyOf/2",
+            "properties",
+        )
+        for location in nowhere:
+            with pytest.raises(Unsupported, match=r"is no JSON Pointer|names nothing"):
+                compiler.at(location)
+
+    def test_a_location_through_a_reference_no_schema_may_hold_is_refused(self):
+        # Compiled, the shape check refuses the schema; walked, its `$ref` is refused alike.
+        with pytest.raises(Unsupported, match=re.escape("keyword '$ref' holds 3, as no schema")):
+            Compiler({"$ref": 3}).at("/$ref/type")
+
+    def test_a_root_false_is_named_by_no_keyword(self):
+        # No applicator holds the root, so its failure is one no keyword made.
+        compiler = Compiler(False)
+        with pytest.raises(ValidationError) as refused:
+            compiler.compile(False).validate(1)
+        (failure,) = refused.value.errors
+        assert "keyword" not in compiler.located(failure, 1)
+        assert compiler.keywords_failed(1, ()) == []
+
+    def test_a_location_inside_an_embedded_resource_is_located_from_its_root(self):
+        # No reference leads into `pos`: the walk passes its `$id`, and the pointer starts there.
+        schema = {
+            "$id": "https://example.com/arm",
+            "properties": {"pos": {"$id": "joint", "maximum": 1.5}},
+        }
+        located = self._located_dict(schema, {"pos": 2})
+        assert located["keywordLocation"] == "/properties/pos/maximum"
+        assert located["absoluteKeywordLocation"] == "https://example.com/joint#/maximum"
+
+    def test_a_location_in_a_supplied_document_holds_no_pointer_the_walk_did_not_read(self):
+        # The compiled document places no schema object of a supplied one: a location
+        # ending there gains no absolute URI, or the document's own and its pointer, never a
+        # pointer from nowhere.
+        documents = {"https://example.com/other": {"properties": {"a": {"maximum": 1}}}}
+        schema = {"$id": "https://example.com/root", "properties": {"x": {"$ref": "other"}}}
+        compiler = Compiler(schema, documents=documents)
+        value = {"x": {"a": 2}}
+        with pytest.raises(ValidationError) as refused:
+            compiler.compile(schema).validate(value)
+        (failure,) = refused.value.errors
+        located = compiler.located(failure, value)
+        assert located["keywordLocation"] == "/properties/x/$ref/properties/a/maximum"
+        assert located.get("absoluteKeywordLocation") in (
+            None,
+            "https://example.com/other#/properties/a/maximum",
+        )
+        assert compiler.at("/properties/x/$ref/properties/a/maximum") == {"maximum": 1}
+
+    def test_a_schema_reaching_itself_in_place_is_read_once_a_walk(self):
+        # Compiled, it is refused: the reference sits under no structural constructor. The
+        # readings asked of the document directly visit each schema object once.
+        schema = {
+            "allOf": [{"$ref": "#"}],
+            "type": "object",
+            "properties": {"a": {"type": "string"}},
+        }
+        with pytest.raises(Unsupported, match="not contractive"):
+            compile_schema(schema)
+        compiler = Compiler(schema)
+        assert compiler.keywords_failed(1, ()) == [("type", "/type")]
+        assert compiler.below(("a",)).is_equivalent(compile_schema({"type": "string"}))
+
+    def test_a_keyword_the_compiler_refuses_is_named_by_no_failure(self):
+        # Compiled, the schema is refused; asked directly, the walk names each keyword that
+        # compiles and refuses the value, and passes over the one refused.
+        schema = {"type": "string", "pattern": "(a)\\1"}
+        with pytest.raises(Unsupported, match="backreference"):
+            compile_schema(schema)
+        assert Compiler(schema).keywords_failed(1, ()) == [("type", "/type")]
+
+    def test_a_boolean_schema_on_the_way_to_a_path_names_no_keyword_below_it(self):
+        # `false` refuses the field whole, where valgebra reports the failure; a path below
+        # it reaches no schema object.
+        compiler = Compiler({"properties": {"a": False}})
+        value = {"a": {"b": 1}}
+        assert compiler.keywords_failed(value, ("a", "b")) == []
+        assert compiler.keywords_failed(value, ("a",)) == [("properties", "/properties/a")]
+
+    def test_a_step_neither_a_key_nor_an_index_reaches_no_subschema(self):
+        # No JSON object holds a key that is no string, and valgebra's path names a key by
+        # its text; a caller's own path holding one reads no keyword.
+        compiler = Compiler({"additionalProperties": False})
+        assert compiler.keywords_failed({None: 1}, (None,)) == []
+
+    def test_a_boolean_schema_applies_no_subschema_in_place(self):
+        # `_applying` hands `_in_place` schema objects alone, so no document reaches the guard;
+        # asked directly of a boolean, it yields nothing.
+        site = schema_module._Site(True, "", "", "", 1)
+        assert list(Compiler({})._in_place(site)) == []
 
     def test_a_location_in_a_resource_with_an_absolute_uri_is_located_there_too(self):
         # A failure past a reference into a resource with an absolute `$id` carries the
@@ -2597,6 +2959,48 @@ class TestLength:
         for text in ("", "a", "ab", "abc", "abcd", "\U0001f600\U0001f600"):
             within = read.least <= len(text) <= (read.most if read.most is not None else len(text))
             assert compiled.is_valid(text) == within, text
+
+
+class TestInterval:
+    """A numeric schema that is a range alone reads as its kind, its bounds and its step."""
+
+    @pytest.mark.parametrize(
+        ("schema", "expected"),
+        [
+            ({"type": "integer", "minimum": 3, "exclusiveMinimum": 2}, Interval(True, Fraction(3))),
+            (
+                {"type": "integer", "minimum": 3, "exclusiveMinimum": 3},
+                Interval(True, Fraction(3), low_open=True),
+            ),
+            (
+                {"type": "number", "maximum": 3, "exclusiveMaximum": 4},
+                Interval(False, high=Fraction(3)),
+            ),
+            (
+                {"type": "number", "exclusiveMaximum": 3, "maximum": 3},
+                Interval(False, high=Fraction(3), high_open=True),
+            ),
+            ({"type": "integer", "multipleOf": 2.0}, Interval(True, step=2)),
+        ],
+    )
+    def test_the_tighter_bound_of_each_side_is_the_ranges(self, schema, expected):
+        assert interval(schema) == expected
+
+    @pytest.mark.parametrize(
+        "schema",
+        [
+            True,
+            {"type": "string"},
+            {"type": ["integer", "null"]},
+            {"type": "integer", "minimum": 0, "pattern": "^1"},
+            {"type": "integer", "minimum": True},
+            {"type": "integer", "maximum": "5"},
+            {"type": "number", "maximum": math.inf},
+            {"type": "number", "multipleOf": 0.5},
+        ],
+    )
+    def test_anything_else_is_no_interval(self, schema):
+        assert interval(schema) is None
 
 
 #: Each order bound, the bound written and the order a number within it holds.

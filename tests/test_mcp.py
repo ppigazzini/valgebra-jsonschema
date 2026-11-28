@@ -145,6 +145,14 @@ class TestTool:
         assert tool.arguments.is_valid({"a": 1})
         assert not tool.arguments.is_valid({})
 
+    def test_a_chain_of_bare_references_names_the_object_it_ends_at(self):
+        # The root and seven definitions each a bare reference to the next, the eighth an object.
+        defs: dict[str, object] = {f"d{k}": {"$ref": f"#/$defs/d{k + 1}"} for k in range(1, 8)}
+        defs["d8"] = {"type": "object", "required": ["a"]}
+        tool = read_tool({"name": "t", "inputSchema": {"$ref": "#/$defs/d1", "$defs": defs}})
+        assert tool.arguments.is_valid({"a": 1})
+        assert not tool.arguments.is_valid({})
+
     def test_a_root_typed_object_beside_a_reference_names_an_object(self):
         # A `$ref` is an applicator its siblings meet (draft 2020-12, section 8.2.3.1), so a root
         # naming `type: "object"` beside one is an object schema, as the same set through `allOf`

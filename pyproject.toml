@@ -112,7 +112,7 @@ core = "sysmon"
 # The floor the suite's coverage may not fall under: a change leaving a line or a branch it adds
 # untested fails the gate, rather than wearing the figure down unread. It is the figure a runner
 # reads, where Hypothesis draws derandomized (`CI` set).
-fail_under = 89.37
+fail_under = 100
 precision = 2
 show_missing = true
 skip_covered = true

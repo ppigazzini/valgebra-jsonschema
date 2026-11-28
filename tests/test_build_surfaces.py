@@ -140,6 +140,6 @@ def test_the_gate_holds_the_package_s_branch_coverage_to_a_floor() -> None:
     coverage = project["tool"]["coverage"]
     assert coverage["run"]["source"] == ["valgebra_jsonschema"]
     assert coverage["run"]["branch"] is True
-    assert coverage["report"]["fail_under"] >= 89
+    assert coverage["report"]["fail_under"] == 100
     dev = project["dependency-groups"]["dev"]
     assert any(isinstance(dep, str) and dep.startswith("pytest-cov") for dep in dev)

@@ -39,6 +39,9 @@ The job `checks` builds the site on every push, after `uv sync --locked --group 
 `uv run --no-sync zensical build --strict`: `mkdocs.yml` raises every check the builder makes on
 a link and on the nav to a warning, so a dead link, a dead anchor or a page off the nav fails it.
 
+The suite's branch coverage is held to the floor `[tool.coverage.report]` names: a line or a
+branch a change adds untested fails the gate, and the floor only rises.
+
 ## Conventions
 
 - [The writing page](docs/dev/writing.md) is the standard for pages, comments and commit

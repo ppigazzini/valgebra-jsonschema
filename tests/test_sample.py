@@ -1,11 +1,13 @@
 """The values drawn from a schema: each one the compiled set admits, and enough of them."""
 
+import json
 import random
 from typing import Any
 
 import pytest
 
 from valgebra_jsonschema import compile_schema
+from valgebra_jsonschema import sample as sample_module
 from valgebra_jsonschema.sample import Sampler
 
 TAG = {"enum": ["a", "b"]}
@@ -13,6 +15,12 @@ TAG = {"enum": ["a", "b"]}
 
 def _drawn(schema: object, tries: int = 40) -> list[Any]:
     return Sampler(schema, random.Random(0)).draw(schema, tries)
+
+
+def _first_tries(schema: object, seeds: int = 20) -> list[Any]:
+    # One try a seed: a seed adds its value only where the first proposal is admitted, so a
+    # proposal outside the set shortens the list where a draw of many tries would not show it.
+    return [v for n in range(seeds) for v in Sampler(schema, random.Random(n)).draw(schema, 1)]
 
 
 def test_an_all_of_is_drawn_as_the_conjunction_of_its_members():
@@ -76,3 +84,195 @@ def test_types_and_bounds_two_members_both_write_meet():
     drawn = _drawn(schema)
     assert len(drawn) >= 5
     assert all(isinstance(value, int) and 100 <= value <= 105 for value in drawn)
+
+
+def test_a_schema_of_true_draws_a_value_of_each_kind():
+    # An array's `items` defaults to `true`, so each element is any JSON value.
+    drawn = _drawn({"type": "array", "minItems": 1, "maxItems": 1})
+    assert sorted(type(value).__name__ for (value,) in drawn) == [
+        "NoneType",
+        "bool",
+        "dict",
+        "float",
+        "int",
+        "list",
+        "str",
+    ]
+
+
+def test_a_constant_null_and_boolean_draw_their_values():
+    assert _drawn({"const": {"a": [1]}}) == [{"a": [1]}]
+    assert _drawn({"type": "null"}) == [None]
+    assert sorted(_drawn({"type": "boolean"})) == [False, True]
+
+
+def test_members_naming_no_kind_in_common_draw_nothing():
+    assert _drawn({"allOf": [{"type": "string"}, {"type": "integer"}]}) == []
+
+
+def test_a_kind_no_schema_names_proposes_null():
+    # The compiler refuses a `type` naming any kind but JSON's seven, so no schema it reads
+    # reaches this arm, and the call names one directly.
+    assert Sampler(True, random.Random(0))._value({"type": "any"}, 4) is None
+
+
+def test_an_exclusive_bound_is_drawn_inside_it():
+    first = _first_tries({"type": "integer", "exclusiveMinimum": 0, "exclusiveMaximum": 3})
+    assert len(first) == 20
+    assert set(first) == {1, 2}
+    assert sorted(_drawn({"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 2})) == [
+        1,
+        1.5,
+    ]
+
+
+def test_an_integral_step_draws_its_multiples():
+    schema = {"type": "integer", "multipleOf": 7, "minimum": 0, "maximum": 30}
+    first = _first_tries(schema)
+    assert len(first) == 20
+    assert set(first) <= {0, 7, 14, 21, 28}
+    assert sorted(_drawn(schema)) == [0, 7, 14, 21, 28]
+
+
+def test_a_number_is_drawn_integral_and_not():
+    assert sorted(_drawn({"type": "number", "minimum": 2, "maximum": 2.5})) == [2, 2.5]
+    # Past the float range an integer has no non-integral neighbor, and is drawn alone.
+    assert _drawn({"type": "number", "minimum": 2**1100}) == [2**1100]
+
+
+def test_an_infinite_bound_draws_from_the_default_range():
+    # JSON's `-1e400` reads as an infinite float, which no integer is drawn from.
+    schema = json.loads('{"type": "integer", "minimum": -1e400, "maximum": 3}')
+    drawn = _drawn(schema)
+    assert len(drawn) >= 20
+    assert all(isinstance(value, int) and -1000 <= value <= 3 for value in drawn)
+
+
+def test_a_value_longer_than_the_sampler_builds_is_not_drawn():
+    # Deciding a cell needs no string of thousands of characters nor a list of dozens.
+    assert _drawn({"type": "string", "minLength": 5000}) == []
+    assert _drawn({"type": "array", "minItems": 17}) == []
+
+
+def test_a_conjunction_with_false_draws_nothing():
+    assert _drawn({"type": "null", "allOf": [False]}) == []
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"$defs": {"T": True}, "$ref": "#/$defs/T", "type": "null"},
+        {"type": "null", "allOf": [True]},
+    ],
+    ids=["reference", "member"],
+)
+def test_a_conjunct_of_true_leaves_the_keywords_beside_it(schema):
+    assert _first_tries(schema) == [None] * 20
+
+
+def test_a_reference_the_root_does_not_resolve_proposes_null():
+    # The sampler resolves a reference from the document's root, where `#/$defs/B` under the
+    # nested `$id` names nothing: the draw proposes null rather than stopping.
+    nested = {"$id": "http://example.com/a", "$defs": {"B": {"type": "null"}}, "$ref": "#/$defs/B"}
+    schema = {"$defs": {"A": nested}, "$ref": "#/$defs/A"}
+    assert _drawn(schema) == [None]
+
+
+def test_a_keyword_two_members_write_keeps_the_first():
+    schema = {"type": "string", "pattern": "^ab$", "allOf": [{"pattern": "^a"}]}
+    assert _drawn(schema) == ["ab"]
+
+
+def test_the_required_keys_of_two_members_unite():
+    schema = {
+        "type": "object",
+        "additionalProperties": {"type": "null"},
+        "allOf": [{"required": ["a"]}, {"required": ["b"]}],
+    }
+    assert _drawn(schema) == [{"a": None, "b": None}]
+
+
+def test_two_members_enums_keep_the_values_both_list():
+    # JSON's equality: `true` is not `1`, and `2.0` is `2`.
+    schema = {"allOf": [{"enum": [1, True, "x", 2]}, {"enum": [True, 2.0, "y"]}]}
+    first = _first_tries(schema)
+    assert len(first) == 20
+    assert set(first) == {True, 2}
+    assert not any(value == 1 and value is not True for value in first)
+
+
+def test_two_members_all_ofs_are_both_drawn_under():
+    schema = {
+        "type": "object",
+        "additionalProperties": {"type": "null"},
+        "allOf": [{"allOf": [{"required": ["a"]}]}, {"allOf": [{"required": ["b"]}]}],
+    }
+    assert _drawn(schema) == [{"a": None, "b": None}]
+
+
+def test_a_property_only_a_member_declares_is_drawn_under_its_schema():
+    schema = {
+        "type": "object",
+        "required": ["a", "b"],
+        "properties": {"a": {"const": 1}},
+        "allOf": [{"properties": {"b": {"const": 2}}}],
+    }
+    assert _drawn(schema) == [{"a": 1, "b": 2}]
+
+
+def test_two_types_naming_no_number_meet_in_the_kinds_both_name():
+    schema = {"allOf": [{"type": ["string", "null"]}, {"type": ["null", "boolean"]}]}
+    assert _first_tries(schema) == [None] * 20
+
+
+def test_a_bound_that_is_no_number_leaves_the_first():
+    # The compiler refuses a bound that is no number, so no schema it reads reaches this arm,
+    # and the call names one directly.
+    assert sample_module._met("minimum", 1, "x") == 1
+
+
+def test_a_flat_pattern_draws_its_literals_classes_and_escapes():
+    pattern = r"^[a-c][\d_][^a-zA-Z0-9]\d{2}$"
+    schema = {"type": "string", "pattern": pattern}
+    first = _first_tries(schema)
+    assert len(first) == 20
+    assert all(len(value) == 5 for value in first)
+    assert all(compile_schema({"pattern": pattern}).is_valid(value) for value in _drawn(schema))
+
+
+def test_a_flat_pattern_with_an_unclosed_class_is_not_read():
+    # ECMA-262 refuses an unclosed class, and the compiler with it, so no pattern a drawn
+    # schema holds reaches this arm, and the call names one directly.
+    assert sample_module._flat_pattern("a[b", random.Random(0)) is None
+
+
+def test_a_lazy_count_draws_as_the_greedy_one():
+    pattern = "^(?:ab)+?c$"
+    drawn = _drawn({"type": "string", "pattern": pattern})
+    assert sorted(drawn) == ["ababababc", "abababc", "ababc", "abc"]
+
+
+def test_a_word_boundary_in_a_group_is_read_as_nothing():
+    assert _drawn({"type": "string", "pattern": r"^(?:\bfoo\b)$"}) == ["foo"]
+
+
+def test_a_pattern_s_string_is_no_longer_than_the_sampler_builds():
+    # The optional run of `b` is cut at the 4096th character, which the pattern still admits.
+    pattern = "^(?:a{3000})(?:b{3000})?"
+    drawn = _drawn({"type": "string", "pattern": pattern})
+    assert sorted({len(value) for value in drawn}) == [3000, 4096]
+    assert all(compile_schema({"pattern": pattern}).is_valid(value) for value in drawn)
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [r"^(?:\w|[\])])$", r"^(?:\w|[])]?$", r"^(.)\x41?$", r"^(?:[]|.)$", r"^(?:[\w\]?*])$"],
+    ids=["unread-tail", "unclosed-group", "hex-escape", "unclosed-class", "count-alone"],
+)
+def test_a_pattern_the_group_reader_leaves_is_drawn_as_the_fallback_text(pattern):
+    # Each pattern holds a construct the group reader does not read, so the text drawn under
+    # the length bounds stands, and one character of it is what the pattern admits.
+    schema = {"type": "string", "minLength": 1, "maxLength": 1, "pattern": pattern}
+    drawn = _drawn(schema)
+    assert len(drawn) >= 20
+    assert all(compile_schema(schema).is_valid(value) for value in drawn)

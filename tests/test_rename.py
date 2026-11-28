@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import pytest
@@ -97,8 +98,59 @@ def test_a_keyword_a_renaming_cannot_follow_is_refused(schema: dict[str, Any]) -
 
 
 def test_two_keys_renamed_to_one_name_are_refused() -> None:
-    with pytest.raises(ValueError, match="renamed to one"):
+    message = "two keys are renamed to one name, so a member holding both has no renaming"
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
         renamed({"required": ["a", "b"]}, {"a": "x", "b": "x"})
+
+
+def test_a_chain_closes_whatever_order_its_keys_are_listed_in() -> None:
+    # `b -> c` is listed before `a -> b`, the chain's start: `c` still takes `a`, and the three
+    # keys stay three.
+    schema = {
+        "required": ["a", "b", "c"],
+        "properties": {"a": {"type": "integer"}, "b": {"type": "string"}, "c": {"type": "null"}},
+    }
+    result = renamed(schema, {"b": "c", "a": "b"})
+    assert result == {
+        "required": ["b", "c", "a"],
+        "properties": {"b": {"type": "integer"}, "c": {"type": "string"}, "a": {"type": "null"}},
+    }
+    assert compile_schema(result).is_valid({"b": 1, "c": "s", "a": None})
+    assert not compile_schema(result).is_valid({"b": 1, "c": None})
+
+
+def test_a_boolean_schema_is_its_own_renaming() -> None:
+    assert renamed(True, {"a": "x"}) is True
+    assert renamed({"anyOf": [False, {"required": ["a"]}]}, {"a": "x"}) == {
+        "anyOf": [False, {"required": ["x"]}]
+    }
+
+
+def test_an_empty_renaming_gives_the_schema_as_written() -> None:
+    # No key moves, so a keyword a renaming cannot follow is kept as it is.
+    schema = {"patternProperties": {"^a": {}}, "required": ["a"]}
+    assert renamed(schema, {}) == schema
+
+
+@pytest.mark.parametrize(("schema", "kind"), [({"not": 3}, "int"), ([{"required": []}], "list")])
+def test_a_schema_neither_an_object_nor_a_boolean_is_refused(schema: object, kind: str) -> None:
+    with pytest.raises(Unsupported, match=f"^a schema is an object or a boolean, not {kind}$"):
+        renamed(schema, {"a": "x"})
+
+
+def test_an_empty_pattern_properties_names_no_key_and_is_kept() -> None:
+    assert renamed({"patternProperties": {}, "required": ["a"]}, {"a": "x"}) == {
+        "patternProperties": {},
+        "required": ["x"],
+    }
+
+
+def test_a_property_names_of_a_boolean_or_a_constant_name_is_renamed() -> None:
+    assert renamed({"propertyNames": False}, {"a": "x"}) == {"propertyNames": False}
+    only_a = renamed({"propertyNames": {"const": "a"}}, {"a": "x"})
+    assert only_a == {"propertyNames": {"const": "x"}}
+    assert compile_schema(only_a).is_valid({"x": 1})
+    assert not compile_schema(only_a).is_valid({"a": 1})
 
 
 def test_a_reference_into_the_definitions_is_kept() -> None:

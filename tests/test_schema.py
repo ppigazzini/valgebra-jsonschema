@@ -3072,3 +3072,18 @@ def test_an_infinity_a_schema_lists_is_a_value_it_admits(schema, values):
     listed = finite(schema)
     assert _spelled_as(listed) == _spelled_as(values)
     assert all(compile_schema(schema).is_valid(value) for value in values)
+
+
+def test_a_field_evaluated_through_a_dynamic_reference_is_no_unevaluated_one():
+    # `$dynamicRef` evaluates the fields its target reads, as `$ref` does (draft 2020-12,
+    # section 11.3): beside either, `unevaluatedProperties` refuses no field `properties`
+    # there names, and the failure is the count's alone.
+    target = {"$defs": {"n": {"$dynamicAnchor": "n", "properties": {"a": {}}}}}
+    for reference in ({"$dynamicRef": "#n"}, {"$ref": "#/$defs/n"}):
+        schema = {**target, **reference, "unevaluatedProperties": False, "minProperties": 2}
+        assert Compiler(schema).keywords_failed({"a": 1}, ()) == [
+            ("minProperties", "/minProperties")
+        ]
+        assert Compiler(schema).keywords_failed({"a": 1, "b": 2}, ()) == [
+            ("unevaluatedProperties", "/unevaluatedProperties")
+        ]

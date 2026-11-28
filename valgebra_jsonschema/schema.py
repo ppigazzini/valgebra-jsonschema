@@ -2967,7 +2967,7 @@ _ENTERED = frozenset(
 _EVALUATING = (
     *("properties", "patternProperties", "additionalProperties", "prefixItems", "items"),
     *("contains", "minContains", "maxContains", "allOf", "anyOf", "oneOf", "$ref"),
-    *("if", "then", "else", "dependentSchemas"),
+    *("$dynamicRef", "if", "then", "else", "dependentSchemas"),
 )
 
 #: The keywords a keyword depends on, beside which it is compiled to be named.

@@ -34,6 +34,10 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 - `finite` lists an infinity a schema lists, `json.loads`'s reading of a number past the float
   range such as `1e400`, which the compiled set admits: `finite({"const": 1e400})` is `[inf]`,
   where 0.0.9 gave `[]` and a cell holding it could be called empty.
+- `Compiler.keywords_failed` and `located` read `unevaluatedProperties` and `unevaluatedItems`
+  beside a `$dynamicRef` with the fields and items its target evaluates, as beside a `$ref` (draft
+  2020-12, section 11): a value failing a count beside one names the count alone, where 0.0.9
+  named `unevaluatedProperties` too.
 
 ## [0.0.9] - 2026-11-28
 

@@ -3115,3 +3115,327 @@ def test_a_listed_zero_is_every_spelling_of_zero_whichever_is_listed(zero):
     assert listed is not None
     assert sorted(repr(value) for value in listed) == ["-0.0", "0", "0.0"]
     assert all(compile_schema({"const": zero}).is_valid(value) for value in listed)
+
+
+class TestBaseOfASubschema:
+    """A subschema compiles, and a reference it holds resolves, under the base it sits under."""
+
+    INNER: ClassVar[dict[str, Any]] = {
+        "$id": "inner",
+        "type": "object",
+        "required": ["a"],
+        "properties": {"a": {"$ref": "#/$defs/x"}},
+        "$defs": {"x": {"type": "string"}},
+    }
+    ROOT: ClassVar[dict[str, Any]] = {
+        "$ref": "inner",
+        "$defs": {"x": {"type": "integer"}, "inner": INNER},
+    }
+
+    def test_a_property_of_an_embedded_resource_reads_that_resource_s_defs(self):
+        # The property's `#/$defs/x` is the resource's string, as the whole root reads it, and
+        # not the root's integer (draft 2020-12, section 8.2.1).
+        compiler = Compiler(self.ROOT)
+        held = compiler.compile(self.INNER["properties"]["a"])
+        assert held.is_valid("s")
+        assert not held.is_valid(1)
+        assert compile_schema(self.ROOT).is_valid({"a": "s"})
+        assert not compile_schema(self.ROOT).is_valid({"a": 1})
+        body = compiler.compile_body(self.INNER["properties"]["a"])
+        assert body.is_valid("s")
+        assert not body.is_valid(1)
+        whole, _ = compiler.compile_with_body(self.INNER["properties"]["a"])
+        assert whole.is_valid("s")
+
+    def test_a_subschema_of_a_root_with_an_absolute_id_reads_the_root_s_defs(self):
+        root = {
+            "$id": "https://example.com/tool",
+            "type": "object",
+            "properties": {"a": {"$ref": "#/$defs/x"}},
+            "$defs": {"x": {"type": "string"}},
+        }
+        held = Compiler(root).compile(root["properties"]["a"])
+        assert held.is_valid("s")
+        assert not held.is_valid(1)
+
+    def test_a_relative_id_is_resolved_once_against_the_base_around_it(self):
+        # `sub/inner` under `https://example.com/a/root` is `https://example.com/a/sub/inner`;
+        # resolved against itself again it would be `.../a/sub/sub/inner`, a resource the
+        # document does not hold.
+        resource = {
+            "$id": "sub/inner",
+            "properties": {"b": {"$ref": "#/$defs/y"}},
+            "$defs": {"y": {"type": "boolean"}},
+        }
+        root = {"$id": "https://example.com/a/root", "$defs": {"r": resource}, "$ref": "sub/inner"}
+        held = Compiler(root).compile(resource)
+        assert held.is_valid({"b": True})
+        assert not held.is_valid({"b": 1})
+
+    def test_a_reference_resolves_against_the_schema_object_holding_it(self):
+        compiler = Compiler(self.ROOT)
+        holder = self.INNER["properties"]["a"]
+        assert compiler.resolve("#/$defs/x", within=holder) == {"type": "string"}
+        assert compiler.resolve("#/$defs/x", within=self.INNER) == {"type": "string"}
+        # From the root, and from an object the document does not hold, the root's.
+        assert compiler.resolve("#/$defs/x") == {"type": "integer"}
+        assert compiler.resolve("#/$defs/x", within=self.ROOT) == {"type": "integer"}
+        assert compiler.resolve("#/$defs/x", within={"$ref": "#/$defs/x"}) == {"type": "integer"}
+
+    def test_an_object_held_under_two_bases_reads_from_the_root_s(self):
+        # One object placed in two resources has no one base around it, and reads as any
+        # object the document does not hold.
+        shared = {"$ref": "#/$defs/x"}
+        root = {
+            "$defs": {
+                "x": {"type": "integer"},
+                "r": {"$id": "r", "$defs": {"x": {"type": "string"}}, "properties": {"a": shared}},
+            },
+            "properties": {"a": shared},
+        }
+        held = Compiler(root).compile(shared)
+        assert held.is_valid(1)
+        assert not held.is_valid("s")
+
+
+class TestPlaceOfASubschema:
+    """A subschema is placed where a keyword holding subschemas holds it, and nowhere else."""
+
+    #: A keyword holding subschemas, and whether it holds one, a map of them or a list of them.
+    HOLDING: ClassVar[list[tuple[str, str]]] = [
+        *[
+            (keyword, "one")
+            for keyword in (
+                "additionalProperties",
+                "contains",
+                "contentSchema",
+                "else",
+                "if",
+                "items",
+                "not",
+                "propertyNames",
+                "then",
+                "unevaluatedItems",
+                "unevaluatedProperties",
+            )
+        ],
+        *[
+            (keyword, "map")
+            for keyword in (
+                "$defs",
+                "definitions",
+                "dependentSchemas",
+                "patternProperties",
+                "properties",
+            )
+        ],
+        *[(keyword, "list") for keyword in ("allOf", "anyOf", "oneOf", "prefixItems")],
+    ]
+
+    @staticmethod
+    def _held(kind: str, sub: object) -> object:
+        return {"one": sub, "map": {"k": sub}, "list": [sub]}[kind]
+
+    @staticmethod
+    def _inside(resource: dict[str, Any]) -> Compiler:
+        """Return a compiler of a root holding ``resource``, whose ``#/$defs/x`` is a string."""
+        resource.setdefault("$defs", {})["x"] = {"type": "string"}
+        return Compiler({"$defs": {"x": {"type": "integer"}, "inner": resource}})
+
+    @pytest.mark.parametrize(("keyword", "kind"), HOLDING)
+    def test_a_subschema_under_any_keyword_of_an_embedded_resource_reads_its_defs(
+        self, keyword, kind
+    ):
+        # The subschema's `#/$defs/x` is its resource's string, compiled or resolved, and not
+        # the root's integer.
+        sub = {"$ref": "#/$defs/x"}
+        compiler = self._inside({"$id": "inner", keyword: self._held(kind, sub)})
+        held = compiler.compile(sub)
+        assert held.is_valid("s")
+        assert not held.is_valid(1)
+        assert compiler.resolve("#/$defs/x", within=sub) == {"type": "string"}
+
+    @pytest.mark.parametrize(
+        ("keyword", "kind"),
+        [("const", "map"), ("default", "map"), ("enum", "list"), ("examples", "list")],
+    )
+    def test_an_object_under_a_keyword_holding_no_subschema_reads_from_the_root_s_base(
+        self, keyword, kind
+    ):
+        # A value of `default` is no subschema whatever it holds, as an `$id` inside an `enum`
+        # names nothing: it reads from the root's base, as an object the document does not hold.
+        sub = {"$ref": "#/$defs/x"}
+        compiler = self._inside({"$id": "inner", keyword: self._held(kind, sub)})
+        held = compiler.compile(sub)
+        assert held.is_valid(1)
+        assert not held.is_valid("s")
+        assert compiler.resolve("#/$defs/x", within=sub) == {"type": "integer"}
+
+    def test_a_subschema_is_placed_whatever_booleans_and_lists_stand_after_it(self):
+        # The walk passes a boolean subschema by and goes on, and a list of them adds to what it
+        # has left to place: the property, met before both, is placed too.
+        sub = {"$ref": "#/$defs/x"}
+        compiler = self._inside(
+            {"$id": "inner", "properties": {"a": sub}, "prefixItems": [True], "items": False}
+        )
+        held = compiler.compile(sub)
+        assert held.is_valid("s")
+        assert not held.is_valid(1)
+
+    @pytest.mark.parametrize("first", ["properties", "$defs"])
+    def test_an_object_held_under_two_bases_reads_from_the_root_s_whichever_is_met_first(
+        self, first
+    ):
+        # The root's keys are walked in either order: the object has no one base around it
+        # whichever placement the walk meets first.
+        shared = {"$ref": "#/$defs/x"}
+        keywords = {
+            "properties": {"a": shared},
+            "$defs": {
+                "x": {"type": "integer"},
+                "r": {"$id": "r", "$defs": {"x": {"type": "string"}}, "properties": {"a": shared}},
+            },
+        }
+        root = {first: keywords[first], **keywords}
+        held = Compiler(root).compile(shared)
+        assert held.is_valid(1)
+        assert not held.is_valid("s")
+
+    @pytest.mark.parametrize(
+        ("outside", "admitted", "refused"),
+        [
+            (lambda sub: {"allOf": [sub]}, 1, "s"),
+            (lambda sub: {"not": sub}, "s", 1),
+            (lambda sub: {"oneOf": [sub]}, 1, "s"),
+            (lambda sub: {"if": sub, "then": False}, "s", 1),
+        ],
+        ids=["allOf", "not", "oneOf", "if"],
+    )
+    def test_a_subschema_of_an_object_the_document_does_not_hold_reads_under_its_bases(
+        self, outside, admitted, refused
+    ):
+        # A compile under way reads each subschema under its own bases: the object around this
+        # one reads from the root's base, so its `#/$defs/x` is the root's integer, though the
+        # document holds it inside the embedded resource too. `allOf` compiles it, `not` reads
+        # its body and `oneOf` and `if` both.
+        sub = {"$ref": "#/$defs/x"}
+        compiler = self._inside({"$id": "inner", "properties": {"a": sub}})
+        compiled = compiler.compile(outside(sub))
+        assert compiled.is_valid(admitted)
+        assert not compiled.is_valid(refused)
+
+    @pytest.mark.parametrize(
+        "pointer", ["/$defs/x", "/$defs/a~1b", "/$defs/l/allOf/1", "/$defs/o/not"]
+    )
+    def test_a_location_past_a_reference_into_its_own_resource_carries_the_target_s_pointer(
+        self, pointer
+    ):
+        # The target declares no `$id`: its place is the root's URI and the pointer to it from
+        # the root, each keyword, key and index on the way (draft 2020-12, section 12.3.2).
+        root = {
+            "$id": "https://example.com/arm",
+            "properties": {"pos": {"$ref": f"#{pointer}"}},
+            "$defs": {
+                "x": {"maximum": 1},
+                "a/b": {"maximum": 1},
+                "l": {"allOf": [{}, {"maximum": 1}]},
+                "o": {"not": {"maximum": 1}},
+            },
+        }
+        compiler = Compiler(root)
+        with pytest.raises(ValidationError) as refused:
+            compiler.compile(root).validate({"pos": 2})
+        located = compiler.located(refused.value.errors[0], {"pos": 2})
+        assert located["keywordLocation"] == "/properties/pos/$ref/maximum"
+        assert located["absoluteKeywordLocation"] == f"https://example.com/arm#{pointer}/maximum"
+
+    def test_a_root_s_relative_id_is_resolved_once_against_the_empty_base(self):
+        # `tools/root.json` resolved against itself again is `tools/tools/root.json`, a document
+        # the compiler does not hold: the root, and a subschema of it asked alone, read their
+        # `#/$defs/x` from the root's own URI.
+        root = {
+            "$id": "tools/root.json",
+            "properties": {"a": {"$ref": "#/$defs/x"}},
+            "$defs": {"x": {"type": "string"}},
+        }
+        compiler = Compiler(root)
+        assert compiler.compile(root).is_valid({"a": "s"})
+        assert not compiler.compile(root).is_valid({"a": 1})
+        held = compiler.compile(root["properties"]["a"])
+        assert held.is_valid("s")
+        assert not held.is_valid(1)
+
+
+@pytest.mark.parametrize("reference", ["#/$defs/a", "#a"])
+def test_a_document_supplied_at_the_empty_uri_is_not_read_for_a_root_declaring_no_id(reference):
+    # A root declaring no `$id` names the empty URI: a pointer from it reads the root before any
+    # reference builds the index of resources, and an anchor, which builds it, reads it after.
+    root = {"$ref": reference, "$defs": {"a": {"$anchor": "a", "type": "string"}}}
+    other = {"$defs": {"a": {"$anchor": "a", "type": "integer"}}}
+    compiled = compile_schema(root, documents={"": other})
+    assert compiled.is_valid("s")
+    assert not compiled.is_valid(1)
+
+
+def test_the_set_compile_with_body_returns_holds_json_values_alone_where_its_body_does_not():
+    # `minimum` guards past the JSON values, admitting every value that is no number, a tuple
+    # among them: the set is met with the JSON values, as `compile` meets it, and the body is
+    # not. A `oneOf` reads its branch's set so.
+    whole, body = Compiler({}).compile_with_body({"minimum": 1})
+    assert not whole.is_valid((1,))
+    assert body.is_valid((1,))
+    assert whole.is_valid(2)
+    assert not compile_schema({"oneOf": [{"minimum": 1}]}).is_valid((1,))
+
+
+@pytest.mark.parametrize("name", ["minimum", "maximum", "title", "dependencies"])
+def test_a_keyword_draft_2020_12_defines_is_not_registered_whatever_it_is_there(name):
+    # `minimum` has a handler, `maximum` is read in its group, `title` is an annotation and
+    # `dependencies` is refused.
+    with pytest.raises(ValueError, match=f"^'{name}': a keyword draft 2020-12 defines is not"):
+        Compiler({}, keywords={name: schema_module.Keyword("number", lambda *_: True)})
+
+
+def test_the_refusal_of_keywords_draft_2020_12_defines_names_each_of_them():
+    keywords = {
+        name: schema_module.Keyword("number", lambda *_: True)
+        for name in ("title", "x-unit", "maximum")
+    }
+    with pytest.raises(ValueError, match=r"^'maximum', 'title': a keyword draft 2020-12 defines"):
+        Compiler({}, keywords=keywords)
+
+
+class TestUnplacedUnderAnAbsoluteRoot:
+    """Under a root declaring an absolute `$id`, an object with no one place reads the root's."""
+
+    ROOT: ClassVar[dict[str, Any]] = {
+        "$id": "https://example.com/root",
+        "$defs": {"x": {"type": "string"}},
+    }
+
+    def test_an_object_the_document_does_not_hold_reads_under_the_root_s_base(self):
+        # Read from the empty base, `#/$defs/x` would name a document the compiler does not hold.
+        compiler = Compiler(self.ROOT)
+        loose = {"$ref": "#/$defs/x"}
+        assert compiler.compile(loose).is_valid("s")
+        assert not compiler.compile(loose).is_valid(1)
+        assert compiler.resolve("#/$defs/x", within=loose) == {"type": "string"}
+
+    @pytest.mark.parametrize("first", ["properties", "$defs"])
+    def test_an_object_held_under_two_bases_reads_the_root_s_in_either_key_order(self, first):
+        # The walk meets the shared object in the root's key order; with no one base of its own
+        # it reads the root's whichever it meets first, compiled or resolved within.
+        shared = {"$ref": "#/$defs/x"}
+        resource = {"$id": "r", "$defs": {"x": {"type": "string"}}, "properties": {"a": shared}}
+        parts = {
+            "properties": {"a": shared},
+            "$defs": {"x": {"type": "integer"}, "r": resource},
+        }
+        root = {
+            "$id": "https://example.com/root",
+            **dict(sorted(parts.items(), key=lambda kv: kv[0] != first)),
+        }
+        compiler = Compiler(root)
+        assert compiler.compile(shared).is_valid(1)
+        assert not compiler.compile(shared).is_valid("s")
+        assert compiler.resolve("#/$defs/x", within=shared) == {"type": "integer"}

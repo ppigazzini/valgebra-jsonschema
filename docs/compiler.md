@@ -128,6 +128,33 @@ admits no other, so `{"required": ["k"], "maxProperties": 1}` is `subset` of the
 A count of fewer keys than the record holds proves no one of them: with `"minProperties": 1` the first
 is `undecided` below the object requiring `k`, which `{"j": 1}` refutes.
 
+## A subschema read where it sits
+
+`Compiler(root).compile(schema)` reads a schema object of the document under the base URI it sits
+under, the nearest `$id` around it, wherever it is asked from: a property inside an embedded
+resource reads that resource's `$defs`, and a subschema of a root declaring an absolute `$id` reads
+the root's (draft 2020-12, sections 8.2.1 and 9.1.1). `Compiler.resolve(reference, within=schema)`
+resolves a reference against the base URI of the schema object holding it, as its `$ref` resolves;
+without `within` it resolves against the root's. An object the document does not hold, or holds
+under two bases, reads from the root's.
+
+```python
+from valgebra_jsonschema import Compiler
+
+inner = {
+    "$id": "inner",
+    "properties": {"a": {"$ref": "#/$defs/x"}},
+    "$defs": {"x": {"type": "string"}},
+}
+root = {"$ref": "inner", "$defs": {"x": {"type": "integer"}, "inner": inner}}
+compiler = Compiler(root)
+held = inner["properties"]["a"]
+assert compiler.compile(held).is_valid("s")
+assert not compiler.compile(held).is_valid(1)
+assert compiler.resolve("#/$defs/x", within=held) == {"type": "string"}
+assert compiler.resolve("#/$defs/x") == {"type": "integer"}
+```
+
 ## What a member holds below
 
 `Compiler.below(path)` returns the values a member of the root holds at `path`, a sequence of

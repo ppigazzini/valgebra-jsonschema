@@ -518,6 +518,9 @@ class Compiler:
         #: The base URI and the pointer from its resource's root of each schema object of the
         #: document, by identity, read at the first `at` crossing a reference (`_places`).
         self._placed: dict[int, tuple[str, str]] | None = None
+        #: The base URI around each schema object of the document, None for one placed under
+        #: two (`_places`).
+        self._around: dict[int, str | None] = {}
         #: What each location names, and its absolute location (`_walked`).
         self._walks: dict[str, tuple[object, str | None]] = {}
         #: Each pair of ``oneOf`` branches asked whether it meets (`exactly_one`).
@@ -593,8 +596,17 @@ class Compiler:
         return out
 
     def compile(self, schema: object) -> Validator[Any]:
-        """Return the set of JSON values ``schema`` admits."""
-        parts, met = self._parts(schema)
+        """Return the set of JSON values ``schema`` admits.
+
+        A schema object of the document reads its references against the base URI it sits
+        under, the nearest ``$id`` around it resolved as `resolve` resolves one (draft 2020-12,
+        sections 8.2.1 and 9.1.1), wherever it is asked: `compile` of a property inside an
+        embedded resource reads that resource's ``$defs``, not the root's. Any other object
+        reads from the root's base.
+        """
+        # A compile under way reads its subschemas under its own bases, and this frame is one
+        # of each level a deep schema nests: only a call starting one asks where it sits.
+        parts, met = self._parts(schema) if len(self._bases) > 1 else self._placed_parts(schema)
         try:
             return _whole(parts, met=met)
         except ValueError as exc:
@@ -606,9 +618,10 @@ class Compiler:
         It is the meet of the schema's keywords without the universe `compile` meets it with.
         Every complement the compiler writes is met with a set inside the universe, where
         ``~(P & JSON)`` and ``~P`` agree, and valgebra's set reading declines the complement
-        of a meet holding the recursive universe where it decides the bare one.
+        of a meet holding the recursive universe where it decides the bare one. A schema
+        object of the document is read under its base URI, as `compile` reads one.
         """
-        parts, _ = self._parts(schema)
+        parts, _ = self._parts(schema) if len(self._bases) > 1 else self._placed_parts(schema)
         try:
             return _body(parts)
         except ValueError as exc:
@@ -619,9 +632,10 @@ class Compiler:
 
         A branch of a ``oneOf`` and the condition of an ``if`` are used whole and
         complemented both; a pass for each would compile a ``oneOf`` nested ``d`` levels
-        down ``2**d`` times.
+        down ``2**d`` times. A schema object of the document is read under its base URI, as
+        `compile` reads one.
         """
-        parts, met = self._parts(schema)
+        parts, met = self._parts(schema) if len(self._bases) > 1 else self._placed_parts(schema)
         try:
             return _whole(parts, met=met), _body(parts)
         except ValueError as exc:
@@ -661,6 +675,23 @@ class Compiler:
             raise
         except ValueError as exc:
             raise _past_valgebras_limit(exc) from exc
+
+    def _placed_parts(self, schema: object) -> tuple[list[object], bool]:
+        """Return `_parts` of ``schema``, read under the base URI around it in the document.
+
+        Asked where no compile is under way, whose own bases already hold the walk's. The root
+        reads as its own ``$id`` places it; an object the document does not hold, or holds under
+        two bases, reads under the root's base.
+        """
+        if not isinstance(schema, dict) or schema is self.root:
+            return self._parts(schema)
+        self._places()
+        around = self._around.get(id(schema))
+        self._bases.append(self._root_base if around is None else around)
+        try:
+            return self._parts(schema)
+        finally:
+            self._bases.pop()
 
     def _keep_the_dynamic_scope(self) -> None:
         """Forget every set compiled, for each to be compiled again under the dynamic scope."""
@@ -1204,9 +1235,23 @@ class Compiler:
             kept = self._subtree_references[key] = (node, _references(node, base))
         return kept[1]
 
-    def resolve(self, reference: str) -> object:
-        """Return the schema a reference names from the document's root, or raise `Unsupported`."""
-        return self._locate(reference, self._root_base)[0]
+    def resolve(self, reference: str, *, within: object = None) -> object:
+        """Return the schema a reference names, or raise `Unsupported`.
+
+        The reference resolves against the base URI of ``within``, the schema object of the
+        document holding it, as a ``$ref`` resolves against its own schema object's (draft
+        2020-12, section 8.2.3.1): under an embedded resource, ``#/$defs/x`` names that
+        resource's. With no ``within``, or one the document does not hold or holds under two
+        bases, it resolves against the root's, as a pointer from the root, an anchor and an
+        absolute URI read.
+        """
+        base = self._root_base
+        if isinstance(within, dict) and within is not self.root:
+            placed = self._places()
+            # An object held under two bases has no one base of its own, and reads the root's.
+            if self._around.get(id(within)) is not None:
+                base = placed[id(within)][0]
+        return self._locate(reference, base)[0]
 
     def below(self, path: Sequence[str | _Item]) -> Validator[Any]:
         """Return the values a member of the root holds at ``path``, wherever it holds one.
@@ -1367,7 +1412,8 @@ class Compiler:
         """Return the base URI and the pointer from its resource's root of each schema object.
 
         Read once, over the document the compiler holds: an object a reference names is placed
-        by its identity, wherever the reference named it from.
+        by its identity, wherever the reference named it from. The base URI around each, which
+        `compile` reads a subschema under, is kept beside it in ``_around``.
         """
         if self._placed is None:
             self._placed = {}
@@ -1376,6 +1422,10 @@ class Compiler:
                 node, base, pointer = pending.pop()
                 if not isinstance(node, dict):
                     continue
+                # One object held under two bases has no one base around it.
+                around = self._around.setdefault(id(node), base)
+                if around != base:
+                    self._around[id(node)] = None
                 if "$id" in node and node is not self.root:
                     base, pointer = _within(base, node), ""
                 self._placed[id(node)] = (base, pointer)

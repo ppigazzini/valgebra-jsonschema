@@ -325,3 +325,13 @@ def test_a_root_reference_beside_an_assertion_names_no_object():
         read_tool(
             {"name": "t", "inputSchema": {"$ref": "#/$defs/Args", **defs, "minProperties": 1}}
         )
+
+
+def test_a_chain_of_bare_references_through_an_embedded_resource_reads_its_own_defs():
+    # The resource's `#/$defs/args` is its own object schema, as the compiled root reads it,
+    # and not the root's string of the same name.
+    inner = {"$id": "inner", "$ref": "#/$defs/args", "$defs": {"args": {"type": "object"}}}
+    root = {"$ref": "inner", "$defs": {"inner": inner, "args": {"type": "string"}}}
+    tool = read_tool({"name": "t", "inputSchema": root})
+    assert tool.arguments.is_valid({})
+    assert not tool.arguments.is_valid("s")

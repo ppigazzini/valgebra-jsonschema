@@ -62,7 +62,7 @@ def _names_an_object(schema: object) -> bool:
         if reference in followed:
             return False
         followed.add(reference)
-        here = Compiler(root).resolve(reference)
+        here = Compiler(root).resolve(reference, within=here)
     return isinstance(here, dict) and here.get("type") in ("object", ["object"])
 
 

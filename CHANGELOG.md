@@ -6,6 +6,12 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `Compiler.resolve(reference, within=schema)` resolves a reference against the base URI of the
+  schema object of the document holding it, as its `$ref` resolves (draft 2020-12, section
+  8.2.3.1); without `within`, against the root's, as before.
+
 ### Changed
 
 - `study.dumps(study, load)` takes the study's loader where it took its validator, and reads the
@@ -44,6 +50,12 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 - `read_tool` reads an `inputSchema` whose root `$ref` stands beside keywords that assert nothing,
   an `x-` key, an `$anchor` or a keyword the compiler does not read, as the object schema it
   names, where 0.0.9 refused it as naming no object.
+- `Compiler.compile`, `compile_body` and `compile_with_body` read a schema object of the document
+  under the base URI it sits under: a property inside an embedded resource read the root's `$defs`
+  where its own `$ref` named the resource's, and a subschema of a root declaring an absolute `$id`
+  was refused as naming a document the compiler does not hold.
+- `read_tool` follows a chain of bare references through an embedded resource as each `$ref`
+  resolves, where 0.0.9 read a relative one against the root's base.
 
 ## [0.0.9] - 2026-11-28
 

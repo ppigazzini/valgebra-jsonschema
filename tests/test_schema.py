@@ -3106,3 +3106,12 @@ def test_a_listed_value_is_spelled_as_each_python_value_membership_can_admit(val
     # `-0.0` beside a number other than zero, so a spelling too many never shows there: the
     # call names the speller directly.
     assert _spelled_as(schema_module._spelled(value)) == _spelled_as(spelled)
+
+
+@pytest.mark.parametrize("zero", [0, 0.0, -0.0], ids=["int", "float", "negative"])
+def test_a_listed_zero_is_every_spelling_of_zero_whichever_is_listed(zero):
+    # `-0.0` is the JSON number zero, as `0` and `0.0` are, and the compiled set admits each.
+    listed = finite({"const": zero})
+    assert listed is not None
+    assert sorted(repr(value) for value in listed) == ["-0.0", "0", "0.0"]
+    assert all(compile_schema({"const": zero}).is_valid(value) for value in listed)

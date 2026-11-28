@@ -3105,7 +3105,8 @@ def _spelled(value: object) -> list[Any]:
         return [] if math.isnan(value) else [value]
     if not isinstance(value, (int, float)) or isinstance(value, bool):
         return [value]
-    return [*spellings(value), -0.0] if value == 0 else spellings(value)
+    # A zero is each of its spellings and -0.0, whichever of them was listed.
+    return [*spellings(abs(value)), -0.0] if value == 0 else spellings(value)
 
 
 @dataclass(frozen=True, slots=True)

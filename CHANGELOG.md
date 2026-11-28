@@ -38,6 +38,9 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   beside a `$dynamicRef` with the fields and items its target evaluates, as beside a `$ref` (draft
   2020-12, section 11): a value failing a count beside one names the count alone, where 0.0.9
   named `unevaluatedProperties` too.
+- `finite` lists each spelling of zero for a listed `-0.0`, the JSON text `-0.0`:
+  `finite({"const": -0.0})` is `[0.0, 0, -0.0]`, where 0.0.9 gave `[-0.0, 0]`, missing the `0.0`
+  the compiled set admits.
 
 ## [0.0.9] - 2026-11-28
 

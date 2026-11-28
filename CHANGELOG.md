@@ -41,6 +41,9 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 - `finite` lists each spelling of zero for a listed `-0.0`, the JSON text `-0.0`:
   `finite({"const": -0.0})` is `[0.0, 0, -0.0]`, where 0.0.9 gave `[-0.0, 0]`, missing the `0.0`
   the compiled set admits.
+- `read_tool` reads an `inputSchema` whose root `$ref` stands beside keywords that assert nothing,
+  an `x-` key, an `$anchor` or a keyword the compiler does not read, as the object schema it
+  names, where 0.0.9 refused it as naming no object.
 
 ## [0.0.9] - 2026-11-28
 

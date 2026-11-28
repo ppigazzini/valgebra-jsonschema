@@ -301,3 +301,27 @@ def test_an_id_beside_a_root_reference_leaves_it_bare():
     tool = read_tool({"name": "t", "inputSchema": root})
     assert tool.arguments.is_valid({"location": "Paris"})
     assert not tool.arguments.is_valid({})
+
+
+@pytest.mark.parametrize(
+    "beside",
+    [{"x-label": "args"}, {"$anchor": "root"}, {"$DEFS": {}}, {"$comment": "c", "title": "t"}],
+    ids=["extension", "anchor", "unknown", "annotations"],
+)
+def test_a_root_reference_beside_keywords_asserting_nothing_names_its_object(beside):
+    # A keyword the compiler does not read is no assertion, nor is an anchor or an annotation:
+    # the root is a bare reference to the object schema, whatever of them stands beside it.
+    defs = {"$defs": {"Args": {"type": "object", "required": ["a"]}}}
+    tool = read_tool({"name": "t", "inputSchema": {"$ref": "#/$defs/Args", **defs, **beside}})
+    assert tool.arguments.is_valid({"a": 1})
+    assert not tool.arguments.is_valid({})
+
+
+def test_a_root_reference_beside_an_assertion_names_no_object():
+    # A bare reference is followed; one an assertion stands beside is a schema of its own, which
+    # does not itself state its type.
+    defs = {"$defs": {"Args": {"type": "object"}}}
+    with pytest.raises(Unsupported, match="names no object"):
+        read_tool(
+            {"name": "t", "inputSchema": {"$ref": "#/$defs/Args", **defs, "minProperties": 1}}
+        )

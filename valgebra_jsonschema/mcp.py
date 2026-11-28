@@ -13,7 +13,8 @@ from typing import Any
 
 from valgebra_jsonschema._valgebra import Validator
 from valgebra_jsonschema.schema import (
-    ANNOTATIONS,
+    REFUSED,
+    SUPPORTED,
     Compiler,
     Unsupported,
     compile_schema,
@@ -31,15 +32,22 @@ class Tool:
     result: Validator[Any] | None
 
 
+#: The keywords a schema asserts with or that refuse it, but those that only name a place or a
+#: resource: beside one of them a root's `$ref` is not bare. A keyword the compiler does not read
+#: is no assertion, as one it reads as an annotation is none.
+_ASSERTING = (SUPPORTED | REFUSED) - {"$ref", "$id", "$anchor", "$dynamicAnchor"}
+
+
 def _names_an_object(schema: object) -> bool:
     """Return whether a root schema is an object schema, following bare references.
 
     The protocol has ``inputSchema`` state ``type: "object"``. A schema naming it is an object
     schema whatever stands beside it, since a ``$ref`` is an applicator its siblings meet
     (draft 2020-12, section 8.2.3.1). A root that is a bare ``$ref`` names one where its target
-    does, as a generated schema's named root does, however long the chain. A chain that meets a
-    reference twice names none: `compile_schema`, which runs first, refuses such a cycle as not
-    contractive, and the walk ends on one whatever it was handed.
+    does, as a generated schema's named root does, however long the chain: bare, no keyword
+    beside it asserts, though an anchor or an annotation, an ``x-`` key among them, may stand
+    there. A chain that meets a reference twice names none: `compile_schema`, which runs first,
+    refuses such a cycle as not contractive, and the walk ends on one whatever it was handed.
     """
     draft = older(schema)
     root = upgrade(schema, draft) if draft is not None else schema
@@ -48,7 +56,7 @@ def _names_an_object(schema: object) -> bool:
     while isinstance(here, dict) and "$ref" in here:
         if here.get("type") in ("object", ["object"]):
             return True
-        if set(here) - ANNOTATIONS - {"$ref", "$id", "$defs", "definitions"}:
+        if set(here) & _ASSERTING:
             return False
         reference = here["$ref"]
         if reference in followed:

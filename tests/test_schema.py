@@ -3087,3 +3087,22 @@ def test_a_field_evaluated_through_a_dynamic_reference_is_no_unevaluated_one():
         assert Compiler(schema).keywords_failed({"a": 1, "b": 2}, ()) == [
             ("unevaluatedProperties", "/unevaluatedProperties")
         ]
+
+
+@pytest.mark.parametrize(
+    ("value", "spelled"),
+    [
+        (math.nan, []),
+        (math.inf, [math.inf]),
+        (0, [0, 0.0, -0.0]),
+        (1, [1, 1.0]),
+        (2.5, [2.5]),
+        (True, [True]),
+        ("a", ["a"]),
+    ],
+)
+def test_a_listed_value_is_spelled_as_each_python_value_membership_can_admit(value, spelled):
+    # `finite` keeps only the spellings the compiled set admits, and no set admits NaN, nor
+    # `-0.0` beside a number other than zero, so a spelling too many never shows there: the
+    # call names the speller directly.
+    assert _spelled_as(schema_module._spelled(value)) == _spelled_as(spelled)

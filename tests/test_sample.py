@@ -331,3 +331,68 @@ def test_a_class_s_end_is_read_past_its_escapes_and_an_empty_class_ends_at_once(
     assert sample_module._class_end(r"[\]a]b", 0) == 4
     assert sample_module._class_end("[]a]", 0) == 1
     assert sample_module._class_end(r"x[a\]", 1) == -1
+
+
+# A pattern reader only proposes, and membership rejects a misread proposal, so a draw never
+# shows a misreading: each reader is asked directly what it reads.
+
+
+@pytest.mark.parametrize(
+    ("pattern", "read"),
+    [("^abc$", "abc"), ("^X-1$", "X-1"), (r"^a\.b$", "a.b"), (r"^\(\)$", "()")],
+    ids=["letters", "capital", "escaped-dot", "escaped-parentheses"],
+)
+def test_a_flat_pattern_draws_each_literal_and_escaped_character_as_written(pattern, read):
+    # A pattern the flat reader gives up on falls to the group reader, which draws the same
+    # string, so only the flat reader's own result shows that it read the pattern.
+    assert sample_module._flat_pattern(pattern, random.Random(0)) == read
+
+
+def test_a_class_escape_ending_a_flat_pattern_draws_from_its_class():
+    assert sample_module._flat_pattern(r"^\d$", random.Random(0)) in set("0123456789")
+
+
+def test_a_backslash_ending_a_flat_pattern_is_drawn_as_itself():
+    # ECMA-262 refuses a trailing backslash, and the compiler with it, so no pattern a drawn
+    # schema holds reaches this arm, and the call names the reader directly: the backslash
+    # escapes nothing past the pattern's end, which the reader does not read past.
+    assert sample_module._flat_pattern("a\\", random.Random(0)) == "a\\"
+
+
+def test_an_open_ended_count_in_a_flat_pattern_sometimes_runs_long():
+    # A long run serves a cell a length bound elsewhere carves out; seeds 1 and 14 draw 130
+    # characters and seed 18 draws 210.
+    drawn = [sample_module._flat_pattern("^a+$", random.Random(n)) for n in range(20)]
+    assert sorted({len(value) for value in drawn if value is not None}) == [1, 2, 3, 4, 130, 210]
+    assert all(value is not None and set(value) == {"a"} for value in drawn)
+
+
+@pytest.mark.parametrize(
+    ("pattern", "i", "atom", "end"),
+    [
+        ("X", 0, "X", 1),
+        (r"\d", 0, "0123456789", 2),
+        (r"a\.", 1, ".", 3),
+        ("[xy]", 0, "xy", 4),
+        ("z[xy]", 1, "xy", 5),
+        ("(?:a)(b)", 5, [[("b", 1, 1)]], 8),
+    ],
+    ids=["literal", "class-escape", "escaped-dot", "class", "class-after-a-literal", "group"],
+)
+def test_an_atom_is_the_characters_it_draws_one_of_and_ends_past_itself(pattern, i, atom, end):
+    # The last case is a capturing group after a non-capturing one: only the group at `i`
+    # decides whether it is a lookaround.
+    assert sample_module._atom(pattern, i) == (atom, end)
+
+
+@pytest.mark.parametrize(
+    ("pattern", "i"),
+    [("a\\", 1), (r"\P{L}", 0)],
+    ids=["trailing-backslash", "negated-property-escape"],
+)
+def test_an_atom_the_group_reader_does_not_read_is_refused(pattern, i):
+    # ECMA-262 refuses a trailing backslash, and the compiler with it, so no schema reaches
+    # that case, and the call names the reader directly; the reader builds no property's
+    # characters, negated or not.
+    with pytest.raises(sample_module._UnreadError):
+        sample_module._atom(pattern, i)

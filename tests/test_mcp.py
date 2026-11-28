@@ -251,3 +251,53 @@ def test_a_chain_of_bare_references_meeting_one_twice_names_no_object():
     assert mcp_module._names_an_object(cycle) is False
     with pytest.raises(Unsupported, match="not contractive"):
         read_tool({"name": "t", "inputSchema": cycle})
+
+
+def test_a_sibling_of_a_root_reference_is_read_as_the_dialect_reads_it():
+    # Draft-07 drops a `$ref`'s siblings, so a root reference beside `type: "string"` names the
+    # object it points to; draft 2019-09 keeps them, and the same root names none.
+    draft7 = {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "$ref": "#/definitions/Args",
+        "type": "string",
+        "definitions": {"Args": _ARGUMENTS},
+    }
+    tool = read_tool({"name": "t", "inputSchema": draft7})
+    assert tool.arguments.is_valid({"location": "Paris"})
+    assert not tool.arguments.is_valid({})
+    draft2019 = {
+        "$schema": "https://json-schema.org/draft/2019-09/schema",
+        "$ref": "#/$defs/Args",
+        "type": "string",
+        "$defs": {"Args": _ARGUMENTS},
+    }
+    with pytest.raises(Unsupported, match="names no object"):
+        read_tool({"name": "t", "inputSchema": draft2019})
+
+
+@pytest.mark.parametrize(
+    "root",
+    [
+        {"type": ["object"]},
+        {"type": ["object"], "$ref": "#/$defs/Args", "$defs": {"Args": _ARGUMENTS}},
+        {"$ref": "#/$defs/Args", "$defs": {"Args": {"type": ["object"]}}},
+    ],
+    ids=["alone", "beside-a-reference", "at-a-reference"],
+)
+def test_a_type_listing_object_alone_names_an_object(root):
+    # A `type` listing one kind admits what the kind written alone does.
+    tool = read_tool({"name": "t", "inputSchema": root})
+    assert tool.arguments.is_valid({"location": "Paris"})
+    assert not tool.arguments.is_valid([])
+
+
+def test_an_id_beside_a_root_reference_leaves_it_bare():
+    # An `$id` asserts nothing: it sets the base the reference resolves against.
+    root = {
+        "$id": "https://example.com/tool",
+        "$ref": "#/$defs/Args",
+        "$defs": {"Args": _ARGUMENTS},
+    }
+    tool = read_tool({"name": "t", "inputSchema": root})
+    assert tool.arguments.is_valid({"location": "Paris"})
+    assert not tool.arguments.is_valid({})

@@ -12,6 +12,7 @@ site/
 .pytest_cache/
 .ruff_cache/
 .hypothesis/
+.coverage
 .vscode/
 *.swp
 

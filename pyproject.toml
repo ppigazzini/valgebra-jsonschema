@@ -51,6 +51,7 @@ test = [
 dev = [
     { include-group = "test" },
     "pre-commit>=4.7.0",
+    "pytest-cov>=7.1.0",
     "ruff>=0.17.6",
     "ty>=0.0.112",
 ]
@@ -98,6 +99,23 @@ testpaths = ["tests"]
 filterwarnings = ["error::EncodingWarning"]
 faulthandler_timeout = 600
 faulthandler_exit_on_timeout = true
+
+[tool.coverage.run]
+# What the gate's `--cov` measures: the package, by branch, so a conditional the suite takes one
+# way only is a miss the line count would not show. `sysmon` reads the run through PEP 669's
+# events, which cost a run a part of what a trace function does.
+source = ["valgebra_jsonschema"]
+branch = true
+core = "sysmon"
+
+[tool.coverage.report]
+# The floor the suite's coverage may not fall under: a change leaving a line or a branch it adds
+# untested fails the gate, rather than wearing the figure down unread. It is the figure a runner
+# reads, where Hypothesis draws derandomized (`CI` set).
+fail_under = 89.37
+precision = 2
+show_missing = true
+skip_covered = true
 
 [tool.ty.environment]
 python-version = "3.11"

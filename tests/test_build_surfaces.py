@@ -131,3 +131,15 @@ def test_the_tested_set_is_the_lock_s() -> None:
     pinned = dict(re.findall(r"^([A-Za-z0-9._-]+)==(\S+)$", written, re.MULTILINE))
     assert "valgebra" in pinned
     assert {name: locked.get(name) for name in pinned} == pinned
+
+
+def test_the_gate_holds_the_package_s_branch_coverage_to_a_floor() -> None:
+    """The gate's suite runs under `--cov`, over the package by branch, failing under a floor."""
+    assert "uv run --no-sync python -X warn_default_encoding -m pytest --cov" in _gate()
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    coverage = project["tool"]["coverage"]
+    assert coverage["run"]["source"] == ["valgebra_jsonschema"]
+    assert coverage["run"]["branch"] is True
+    assert coverage["report"]["fail_under"] >= 89
+    dev = project["dependency-groups"]["dev"]
+    assert any(isinstance(dep, str) and dep.startswith("pytest-cov") for dep in dev)

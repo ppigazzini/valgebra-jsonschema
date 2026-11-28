@@ -28,6 +28,9 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   The corpus study's values checked move with the draws, Github_easy from 86,280 to 86,274,
   Github_medium from 87,753 to 87,755 and JsonSchemaStore from 19,646 to 19,647, and the
   disagreements are the 13 they were.
+- `read_tool` reads an `inputSchema` that is a chain of bare references ending at an object schema
+  however long the chain runs, where 0.0.9 followed eight and refused a longer one as naming no
+  object.
 
 ## [0.0.9] - 2026-11-28
 

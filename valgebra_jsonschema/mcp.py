@@ -37,19 +37,24 @@ def _names_an_object(schema: object) -> bool:
     The protocol has ``inputSchema`` state ``type: "object"``. A schema naming it is an object
     schema whatever stands beside it, since a ``$ref`` is an applicator its siblings meet
     (draft 2020-12, section 8.2.3.1). A root that is a bare ``$ref`` names one where its target
-    does, as a generated schema's named root does.
+    does, as a generated schema's named root does, however long the chain. A chain that meets a
+    reference twice names none: `compile_schema`, which runs first, refuses such a cycle as not
+    contractive, and the walk ends on one whatever it was handed.
     """
     draft = older(schema)
     root = upgrade(schema, draft) if draft is not None else schema
     here = root
-    for _ in range(8):
-        if not (isinstance(here, dict) and "$ref" in here):
-            break
+    followed: set[str] = set()
+    while isinstance(here, dict) and "$ref" in here:
         if here.get("type") in ("object", ["object"]):
             return True
         if set(here) - ANNOTATIONS - {"$ref", "$id", "$defs", "definitions"}:
             return False
-        here = Compiler(root).resolve(here["$ref"])
+        reference = here["$ref"]
+        if reference in followed:
+            return False
+        followed.add(reference)
+        here = Compiler(root).resolve(reference)
     return isinstance(here, dict) and here.get("type") in ("object", ["object"])
 
 

@@ -15,6 +15,7 @@ from valgebra_jsonschema import (
     compile_schema,
     read_tool,
 )
+from valgebra_jsonschema import mcp as mcp_module
 
 
 class TestDialects:
@@ -232,3 +233,21 @@ class TestWhatPydanticEmits:
     def test_format_is_an_annotation_the_default_leaves_unread(self):
         compiled = compile_schema(Order.model_json_schema())
         assert compiled.is_valid(_order(id="not a uuid"))
+
+
+def test_a_chain_of_bare_references_names_an_object_however_long_it_runs():
+    # The root and forty definitions each a bare reference to the next, the last an object.
+    defs: dict[str, object] = {f"d{k}": {"$ref": f"#/$defs/d{k + 1}"} for k in range(1, 41)}
+    defs["d41"] = {"type": "object", "required": ["a"]}
+    tool = read_tool({"name": "t", "inputSchema": {"$ref": "#/$defs/d1", "$defs": defs}})
+    assert tool.arguments.is_valid({"a": 1})
+    assert not tool.arguments.is_valid({})
+
+
+def test_a_chain_of_bare_references_meeting_one_twice_names_no_object():
+    # `read_tool` compiles first, which refuses the cycle as not contractive, so no tool list
+    # reaches the walk with one, and the call hands it one directly: the walk ends on it.
+    cycle = {"$defs": {"a": {"$ref": "#/$defs/b"}, "b": {"$ref": "#/$defs/a"}}, "$ref": "#/$defs/a"}
+    assert mcp_module._names_an_object(cycle) is False
+    with pytest.raises(Unsupported, match="not contractive"):
+        read_tool({"name": "t", "inputSchema": cycle})

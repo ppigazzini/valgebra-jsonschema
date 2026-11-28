@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import re
+import sys
 import tomllib
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent.parent / "tools"))
+import mutation
 
 ROOT = Path(__file__).parent.parent
 SETUP = ("uv lock --check", "uv sync --locked", "uv sync --locked --group docs")
@@ -143,3 +147,41 @@ def test_the_gate_holds_the_package_s_branch_coverage_to_a_floor() -> None:
     assert coverage["report"]["fail_under"] == 100
     dev = project["dependency-groups"]["dev"]
     assert any(isinstance(dep, str) and dep.startswith("pytest-cov") for dep in dev)
+
+
+def test_the_mutation_lanes_are_valgebra_s_and_sweep_with_the_pinned_tester() -> None:
+    """A push sweeps the functions it touches, the night every one, in shards, as valgebra's CI.
+
+    The plan lists the functions; the push's shards gate their new survivors and the night's
+    shards report to one ratchet, each shard count spelled where the matrix and the sweep read
+    it. A baseline names mutants as one release of the tester numbers and writes them, so the
+    group pins that release and the gate refuses a report another wrote.
+    """
+    text = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert re.search(r"^  schedule:\n    - cron: ", text, re.MULTILINE)
+    assert re.search(r"^      nightly:\n(?:.*\n)*?        default: true$", text, re.MULTILINE)
+    plan = _job_text("mutants-plan")
+    assert "python3 tools/change_base.py" in plan
+    assert "python3 tools/code_changes.py" in plan
+    for job, sweep, count in (
+        ("mutants-diff", "--patterns touched.txt ", 4),
+        ("nightly-mutants", "", 8),
+    ):
+        body = _job_text(job)
+        shards = re.search(r"shard: \[([\d, ]+)\]", body)
+        assert shards
+        assert [int(n) for n in shards[1].split(",")] == list(range(count))
+        assert f'tools/mutation.py {sweep}--shard "$SHARD/{count}"' in body
+    assert "tools/mutation_gate.py --new-only --report mutants.json" in _job_text("mutants-diff")
+    ratchet = _job_text("nightly-mutants-ratchet")
+    assert 'SHARDS: "8"' in ratchet
+    assert "tools/mutation_gate.py --report shards/*/mutants.json" in ratchet
+    assert not (ROOT / ".github" / "workflows" / "mutation.yml").exists()
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    assert mutation.TOOL.replace(" ", "==") in project["dependency-groups"]["mutation"]
+    # A test of a mutant's run fails past its bound, inside mutmut's limit on the run, at least
+    # `timeout_constant` x 15 x 2 CPU seconds: a mutant that never ends is caught, not unjudged.
+    mutmut = project["tool"]["mutmut"]
+    assert {"--timeout=60", "--timeout-method=signal"} <= set(mutmut["pytest_add_cli_args"])
+    assert any(d.startswith("pytest-timeout") for d in project["dependency-groups"]["mutation"])
+    assert mutmut["timeout_constant"] * 15 * 2 > 60

@@ -13,6 +13,8 @@ site/
 .ruff_cache/
 .hypothesis/
 .coverage
+# What a mutation sweep writes beside the tree (`tools/mutation.py`).
+mutants/
 .vscode/
 *.swp
 

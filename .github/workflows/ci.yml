@@ -1,30 +1,47 @@
 name: CI
 
-# A push to `main` or `github_ci` runs the job, and so do a pull request into `main` and a
-# manual dispatch. A tag or another branch runs nothing: the commit a tag names ran on the
-# branch that carries it.
+# A push to `main` or `github_ci` runs the jobs, and so do a pull request into `main`, the night
+# and a manual dispatch, as valgebra's CI runs its own. A tag or another branch runs nothing: the
+# commit a tag names ran on the branch that carries it.
 on:
   push:
     branches: [main, github_ci]
   pull_request:
     branches: [main]
+  schedule:
+    - cron: "37 4 * * *"
   workflow_dispatch:
+    inputs:
+      # On unless cleared: a dispatch that sets no input runs what the schedule runs, the night
+      # on the branch it names.
+      nightly:
+        description: >-
+          Run the nightly lanes: the mutation sweep of every function of the package and its
+          ratchet. A dispatch for a reading clears it.
+        type: boolean
+        default: true
 
 # The job reads the repository and writes nothing back.
 permissions:
   contents: read
 
-# A newer push to the same ref supersedes a run still going.
+# A newer push to the same ref supersedes a run still going. Keyed by event too, so a push to
+# `main` does not share a group with the night (both resolve `github.ref` to `refs/heads/main`)
+# and cancel it mid-run, and a dispatched night is keyed apart from other dispatches.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: >-
+    ${{ github.workflow }}-${{ github.ref }}-${{
+    inputs.nightly && 'nightly' || github.event_name }}
   cancel-in-progress: true
 
 # A job is what GitHub's concurrency limit counts, and the limit is the account's, shared by every
 # repository on it, with five macOS jobs at once: past it a job more waits, and pays its own
 # checkout, uv setup and sync when it starts. So the push runs five jobs: the gate at the newest
 # interpreter, the suite on every interpreter on Linux, the newest on macOS and on Windows, and the
-# other checks. Each job's name says the interpreters it runs. The suite and the platforms wait for the
-# gate, so a commit that fails it takes no macOS or Windows runner.
+# other checks; beside them the mutation lanes valgebra runs, a plan reading the functions the push
+# touches and the shards sweeping them, which start only where the plan names one. Each job's name
+# says the interpreters it runs. The suite and the platforms wait for the gate, so a commit that
+# fails it takes no macOS or Windows runner.
 
 jobs:
   test:
@@ -254,3 +271,140 @@ jobs:
           mkdir "$RUNNER_TEMP/audit"
           uv export --locked --format pylock.toml --no-emit-project --all-groups -o "$RUNNER_TEMP/audit/pylock.toml"
           uvx pip-audit==2.10.1 --strict --locked "$RUNNER_TEMP/audit"
+
+  # The mutation lanes, valgebra's: a push mutates the functions it touches and is judged against
+  # `tools/mutation_baseline.json` on its new survivors alone; the night mutates every function
+  # and ratchets the whole set. `tools/change_base.py` names what a push is measured from, the tip
+  # it replaced, and `tools/code_changes.py` the functions its code lines lie in.
+  mutants-plan:
+    name: mutants plan
+    # The plan and the ratchet run the runner's own Python: the tools they run read git and JSON
+    # with the standard library alone, and a uv cache a job never fills fails the step saving it.
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    outputs:
+      touched: ${{ steps.diff.outputs.touched }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          # The diff is taken against a base the shallow default clone does not carry.
+          fetch-depth: 0
+      - name: List the functions the diff touches
+        id: diff
+        # A dispatch and a night list none: they sweep every function. The event's values reach
+        # the script through the environment rather than through template expansion, so nothing
+        # from the event can be read as shell.
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = workflow_dispatch ] || [ "$EVENT" = schedule ]; then
+            : > touched.txt
+          else
+            base="$(python3 tools/change_base.py)"
+            python3 tools/code_changes.py "$base" > touched.txt
+          fi
+          echo "touched=$([ -s touched.txt ] && echo yes || echo no)" >> "$GITHUB_OUTPUT"
+          echo "functions touched: $(wc -l < touched.txt)"
+
+  mutants-diff:
+    name: mutants ${{ matrix.shard }}
+    needs: mutants-plan
+    # A condition naming no status function holds only where the plan succeeded.
+    if: needs['mutants-plan'].outputs.touched == 'yes'
+    # Sharded because a window's push touches more functions than one job sweeps in time; a
+    # shard takes every fourth function in name order. The ceiling is twice the slowest shard a
+    # push that moves `main` over a window reads, the rule valgebra states for a sharded sweep:
+    # a job that reaches its ceiling is canceled, and a canceled job is red.
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v10.4.0
+        with: { version: "0.13.10", python-version: "3.15", enable-cache: true }
+      - run: uv sync --locked --group mutation
+      - name: List the functions the diff touches
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          base="$(python3 tools/change_base.py)"
+          python3 tools/code_changes.py "$base" > touched.txt
+      - name: Sweep this shard of the functions the change touches
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: uv run --no-sync python tools/mutation.py --patterns touched.txt --shard "$SHARD/4" --report mutants.json
+      - name: Gate the shard's new survivors against the baseline
+        run: uv run --no-sync python tools/mutation_gate.py --new-only --report mutants.json
+
+  nightly-mutants:
+    name: nightly mutation sweep ${{ matrix.shard }}
+    # mutmut over every function of the package, auditing whether the suite registers an injected
+    # defect. Scheduled and manual only, never a merge gate. Sharded, as the push's sweep is: the
+    # package's mutants are more than one job's ceiling holds, and a job that times out is
+    # canceled, so the ratchet after it never runs. Each shard sweeps its every eighth function
+    # and uploads its report; the job after merges them and ratchets once.
+    if: inputs.nightly || github.event_name == 'schedule'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.4.0
+        with: { version: "0.13.10", python-version: "3.15", enable-cache: true }
+      - run: uv sync --locked --group mutation
+      - name: Sweep this shard of every function
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: uv run --no-sync python tools/mutation.py --shard "$SHARD/8" --report mutants.json
+      - name: Keep the shard's report
+        if: ${{ success() || failure() }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: mutants-${{ matrix.shard }}
+          path: mutants.json
+          if-no-files-found: error
+
+  nightly-mutants-ratchet:
+    name: nightly mutation report
+    needs: nightly-mutants
+    if: >-
+      always() && needs['nightly-mutants'].result != 'skipped' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: mutants-*
+          path: shards
+      - name: Count the shards
+        env:
+          SHARDS: "8"
+        run: |
+          found=$(find shards -name mutants.json | wc -l)
+          if [ "$found" -ne "$SHARDS" ]; then
+            echo "::error::the sweep has $found of $SHARDS shards; the ratchet needs all of them"
+            exit 2
+          fi
+      - name: Ratchet the survivors against the baseline
+        run: python3 tools/mutation_gate.py --report shards/*/mutants.json

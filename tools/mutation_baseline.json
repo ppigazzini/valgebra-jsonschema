@@ -1,0 +1,6 @@
+{
+  "_comment": "Mutation survivors accepted as a baseline for the package's sweep. The nightly ratchet fails when a survivor appears outside this set, and when an entry is no longer a survivor; a push fails on a survivor of a function it touches outside it. Regenerate with `python tools/mutation_gate.py --report <the night's reports> --update` after a sweep, and only ever let this set shrink. Entries are the survivor's file, function and change, without a line, so they survive unrelated code motion, with its place among the alike mutants of one function, `#2`, where there are several; each carries its argument under `_accepted`.",
+  "format": 1,
+  "tool": "mutmut 3.9.0",
+  "survivors": []
+}

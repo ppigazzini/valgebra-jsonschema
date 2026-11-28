@@ -89,7 +89,8 @@ window is `git log --oneline "v$LAST"..HEAD`.
 **A push, a dispatch, a tag and an advisory each wait for the maintainer's word.** A word given
 for one is not given for the next, and a request to run the tests is none for `main`: a push
 there deploys the site and puts the changelog's `Security` entries in public. A push to
-`github_ci` or a dispatch of `ci.yml` runs the same jobs on a branch.
+`github_ci` runs the same jobs on a branch, and a dispatch of `ci.yml` runs them with the
+night's mutation sweep in place of the push's, or with none where `nightly` is cleared.
 
 **Dependencies, tools and actions**, in one `build` commit. Each moves to its latest tagged
 release; the commit names each one held back, and why.

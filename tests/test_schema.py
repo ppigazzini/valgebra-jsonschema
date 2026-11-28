@@ -3439,3 +3439,57 @@ class TestUnplacedUnderAnAbsoluteRoot:
         assert compiler.compile(shared).is_valid(1)
         assert not compiler.compile(shared).is_valid("s")
         assert compiler.resolve("#/$defs/x", within=shared) == {"type": "integer"}
+
+
+class TestPlacesAndArounds:
+    """The two walks place every subschema, under every keyword holding one, and the bases."""
+
+    def test_a_property_of_a_resource_with_a_relative_id_reads_its_resolved_base(self):
+        # `sub/inner` resolves against the root's URI to `https://example.com/a/sub/inner`, the
+        # base around the resource's own properties; read from no base it would be `sub/inner`,
+        # a document the compiler does not hold.
+        resource = {
+            "$id": "sub/inner",
+            "properties": {"b": {"$ref": "#/$defs/y"}},
+            "$defs": {"y": {"type": "boolean"}},
+        }
+        root = {"$id": "https://example.com/a/root", "$defs": {"r": resource}, "$ref": "sub/inner"}
+        compiler = Compiler(root)
+        held = compiler.compile(resource["properties"]["b"])
+        assert held.is_valid(True)
+        assert not held.is_valid(1)
+        assert compiler.resolve("#/$defs/y", within=resource["properties"]["b"]) == {
+            "type": "boolean"
+        }
+
+    def test_a_root_with_a_relative_id_resolves_within_itself_from_its_own_uri(self):
+        # Asked within the root, a reference reads the root's base once resolved, not its `$id`
+        # resolved against itself again, `tools/tools/root.json`.
+        root = {"$id": "tools/root.json", "$defs": {"x": {"type": "string"}}}
+        assert Compiler(root).resolve("#/$defs/x", within=root) == {"type": "string"}
+
+    @pytest.mark.parametrize(
+        ("pointer", "defs"),
+        [
+            ("/$defs/t/prefixItems/1", {"t": {"prefixItems": [{}, {"maximum": 1}]}}),
+            ("/$defs/p/properties/k", {"p": {"properties": {"k": {"maximum": 1}, "j": True}}}),
+            ("/$defs/q/allOf/0", {"q": {"allOf": [{"maximum": 1}, True]}}),
+        ],
+        ids=["prefixItems", "a-map-before-a-boolean", "a-list-before-a-boolean"],
+    )
+    def test_a_location_inside_a_resource_names_the_pointer_under_each_keyword(self, pointer, defs):
+        # Each keyword holding subschemas is walked, a boolean after the object in it, which the
+        # walk meets first, changing nothing: past the reference, the failure's absolute
+        # location is the resource's URI and the pointer to the keyword (draft 2020-12, section
+        # 12.3.2).
+        resource = {"$id": "https://example.com/r", "$defs": defs}
+        root = {
+            "$id": "https://example.com/root",
+            "$defs": {"r": resource, "w": {"enum": [1]}},
+            "properties": {"pos": {"$ref": f"https://example.com/r#{pointer}"}},
+        }
+        compiler = Compiler(root)
+        with pytest.raises(ValidationError) as refused:
+            compiler.compile(root).validate({"pos": 2})
+        located = compiler.located(refused.value.errors[0], {"pos": 2})
+        assert located["absoluteKeywordLocation"] == f"https://example.com/r#{pointer}/maximum"

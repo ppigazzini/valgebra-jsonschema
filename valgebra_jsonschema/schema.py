@@ -519,8 +519,8 @@ class Compiler:
         #: document, by identity, read at the first `at` crossing a reference (`_places`).
         self._placed: dict[int, tuple[str, str]] | None = None
         #: The base URI around each schema object of the document, None for one placed under
-        #: two (`_places`).
-        self._around: dict[int, str | None] = {}
+        #: two (`_arounds`), read at the first subschema compiled or reference resolved within.
+        self._around: dict[int, str | None] | None = None
         #: What each location names, and its absolute location (`_walked`).
         self._walks: dict[str, tuple[object, str | None]] = {}
         #: Each pair of ``oneOf`` branches asked whether it meets (`exactly_one`).
@@ -685,8 +685,7 @@ class Compiler:
         """
         if not isinstance(schema, dict) or schema is self.root:
             return self._parts(schema)
-        self._places()
-        around = self._around.get(id(schema))
+        around = self._arounds().get(id(schema))
         self._bases.append(self._root_base if around is None else around)
         try:
             return self._parts(schema)
@@ -1245,13 +1244,13 @@ class Compiler:
         bases, it resolves against the root's, as a pointer from the root, an anchor and an
         absolute URI read.
         """
-        base = self._root_base
-        if isinstance(within, dict) and within is not self.root:
-            placed = self._places()
-            # An object held under two bases has no one base of its own, and reads the root's.
-            if self._around.get(id(within)) is not None:
-                base = placed[id(within)][0]
-        return self._locate(reference, base)[0]
+        if within is None or within is self.root or not isinstance(within, dict):
+            return self._locate(reference, self._root_base)[0]
+        # An object held under two bases has no one base of its own, and reads the root's.
+        around = self._arounds().get(id(within))
+        return self._locate(
+            reference, self._root_base if around is None else _within(around, within)
+        )[0]
 
     def below(self, path: Sequence[str | _Item]) -> Validator[Any]:
         """Return the values a member of the root holds at ``path``, wherever it holds one.
@@ -1408,12 +1407,39 @@ class Compiler:
             return found, None
         return found, f"{base}#{quote(pointer, safe=_FRAGMENT)}"
 
+    def _arounds(self) -> dict[int, str | None]:
+        """Return the base URI around each schema object of the document, by its identity.
+
+        Read once, over the subschemas `_places` walks, and no pointer written, since `compile`
+        and `resolve` read the base alone: an object held under two bases is None, with no one
+        base around it.
+        """
+        if self._around is None:
+            around: dict[int, str | None] = {}
+            pending: list[tuple[object, str]] = [(self.root, self._root_base)]
+            while pending:
+                node, base = pending.pop()
+                if not isinstance(node, dict):
+                    continue
+                if around.setdefault(id(node), base) != base:
+                    around[id(node)] = None
+                if "$id" in node and node is not self.root:
+                    base = _within(base, node)
+                for key, value in node.items():
+                    if key in _ONE or key in _ONE_BESIDE:
+                        pending.append((value, base))
+                    elif key in _MAP and isinstance(value, dict):
+                        pending += [(v, base) for v in value.values()]
+                    elif (key in _MANY or key == "prefixItems") and isinstance(value, list):
+                        pending += [(v, base) for v in value]
+            self._around = around
+        return self._around
+
     def _places(self) -> dict[int, tuple[str, str]]:
         """Return the base URI and the pointer from its resource's root of each schema object.
 
         Read once, over the document the compiler holds: an object a reference names is placed
-        by its identity, wherever the reference named it from. The base URI around each, which
-        `compile` reads a subschema under, is kept beside it in ``_around``.
+        by its identity, wherever the reference named it from.
         """
         if self._placed is None:
             self._placed = {}
@@ -1422,10 +1448,6 @@ class Compiler:
                 node, base, pointer = pending.pop()
                 if not isinstance(node, dict):
                     continue
-                # One object held under two bases has no one base around it.
-                around = self._around.setdefault(id(node), base)
-                if around != base:
-                    self._around[id(node)] = None
                 if "$id" in node and node is not self.root:
                     base, pointer = _within(base, node), ""
                 self._placed[id(node)] = (base, pointer)

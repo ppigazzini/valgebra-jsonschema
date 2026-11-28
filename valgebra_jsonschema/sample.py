@@ -304,7 +304,7 @@ def _flat_pattern(pattern: str, rng: random.Random) -> str | None:
             pool = _ESCAPES.get(body[i + 1], body[i + 1])
             i += 2
         elif ch == "[":
-            end = body.find("]", i)
+            end = _class_end(body, i)
             if end < 0:
                 return None
             pool = _expand_class(body[i + 1 : end])
@@ -369,7 +369,7 @@ def _atom(pattern: str, i: int) -> tuple[str | list[_Sequence], int]:
         escaped = pattern[i + 1]
         return ("" if escaped in "bB" else _ESCAPES.get(escaped, escaped)), i + 2
     if ch == "[":
-        close = pattern.find("]", i + 2 if pattern.startswith("[]", i) else i + 1)
+        close = _class_end(pattern, i)
         if close < 0:
             raise _UnreadError
         return _expand_class(pattern[i + 1 : close]), close + 1
@@ -392,6 +392,23 @@ def _emit(sequence: _Sequence, rng: random.Random, out: list[str]) -> None:
 
 _PRINTABLE = string.ascii_letters + string.digits + "_-.@!~+"
 _ESCAPES = {"d": string.digits, "w": string.ascii_letters + string.digits + "_", "s": " \t"}
+
+
+def _class_end(pattern: str, start: int) -> int:
+    r"""Return where the class opening at ``pattern[start]`` closes, or -1 where it does not.
+
+    A class closes at its first ``]`` no backslash escapes, as ECMA-262 reads one (section
+    22.2.1): ``[\]]`` holds ``]``, and ``[]`` is the empty class, which no character matches.
+    """
+    j = start + 1
+    while j < len(pattern):
+        if pattern[j] == "\\":
+            j += 2
+        elif pattern[j] == "]":
+            return j
+        else:
+            j += 1
+    return -1
 
 
 def _expand_class(spec: str) -> str:

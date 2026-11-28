@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from valgebra_jsonschema import compile_schema
+from valgebra_jsonschema import Unsupported, compile_schema
 from valgebra_jsonschema import sample as sample_module
 from valgebra_jsonschema.sample import Sampler
 
@@ -288,8 +288,8 @@ def test_a_pattern_s_string_is_no_longer_than_the_sampler_builds():
 
 @pytest.mark.parametrize(
     "pattern",
-    [r"^(?:\w|[\])])$", r"^(?:\w|[])]?$", r"^(.)\x41?$", r"^(?:[]|.)$", r"^(?:[\w\]?*])$"],
-    ids=["unread-tail", "unclosed-group", "hex-escape", "unclosed-class", "count-alone"],
+    [r"^(.)\x41?$", r"^(?=.)\w$", r"^(.)\p{L}?$", r"^(.)\cA?$"],
+    ids=["hex-escape", "lookahead", "property-escape", "control-escape"],
 )
 def test_a_pattern_the_group_reader_leaves_is_drawn_as_the_fallback_text(pattern):
     # Each pattern holds a construct the group reader does not read, so the text drawn under
@@ -300,7 +300,34 @@ def test_a_pattern_the_group_reader_leaves_is_drawn_as_the_fallback_text(pattern
     assert all(compile_schema(schema).is_valid(value) for value in drawn)
 
 
+@pytest.mark.parametrize(
+    "pattern",
+    ["a)(b", "(a|b", "(a|[b", "(*)"],
+    ids=["unmatched-close", "unclosed-group", "unclosed-class", "count-alone"],
+)
+def test_a_pattern_no_regular_expression_spells_leaves_the_group_reader(pattern):
+    # The compiler refuses each before a sampler is asked to draw under it, so no schema
+    # reaches these guards, and the call names the reader directly.
+    with pytest.raises(Unsupported):
+        compile_schema({"pattern": pattern})
+    assert sample_module._from_pattern(pattern, random.Random(0)) is None
+
+
 def test_a_word_boundary_is_read_as_nothing_in_a_pattern_of_literals():
     # A flat pattern holding `\b` is the group reader's, which draws no character for it.
     assert _first_tries({"type": "string", "pattern": r"\bfoo\b"}) == ["foo"] * 20
     assert _first_tries({"type": "string", "pattern": r"^a\Bb$"}) == ["ab"] * 20
+
+
+@pytest.mark.parametrize("pattern", [r"^[\]]$", r"^(x|[\]])$"], ids=["flat", "grouped"])
+def test_a_class_closes_at_its_first_bracket_no_backslash_escapes(pattern):
+    # `[\]]` holds one character, `]`: neither reader ends the class at the escaped bracket.
+    drawn = _first_tries({"type": "string", "pattern": pattern})
+    assert "]" in drawn
+    assert set(drawn) <= {"]", "x"}
+
+
+def test_a_class_s_end_is_read_past_its_escapes_and_an_empty_class_ends_at_once():
+    assert sample_module._class_end(r"[\]a]b", 0) == 4
+    assert sample_module._class_end("[]a]", 0) == 1
+    assert sample_module._class_end(r"x[a\]", 1) == -1

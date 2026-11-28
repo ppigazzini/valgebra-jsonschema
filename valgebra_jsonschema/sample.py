@@ -290,14 +290,16 @@ def _flat_pattern(pattern: str, rng: random.Random) -> str | None:
     r"""Build a string for a pattern of literals, classes and escapes, or None.
 
     Covers an anchored sequence of literals, character classes and ``\\d``/``\\w`` with
-    ``+``, ``*``, ``?`` and ``{m}``/``{m,n}`` counts. A group, an alternation or ``.`` is
-    left to `_from_pattern`.
+    ``+``, ``*``, ``?`` and ``{m}``/``{m,n}`` counts. A group, an alternation, ``.`` and a word
+    boundary are left to `_from_pattern`, which reads the boundary as nothing.
     """
     body = pattern.removeprefix("^").removesuffix("$")
     out: list[str] = []
     i = 0
     while i < len(body):
         ch = body[i]
+        if ch == "\\" and body[i + 1 : i + 2] in ("b", "B"):
+            return None
         if ch == "\\" and i + 1 < len(body):
             pool = _ESCAPES.get(body[i + 1], body[i + 1])
             i += 2

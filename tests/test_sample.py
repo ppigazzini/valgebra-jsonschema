@@ -298,3 +298,9 @@ def test_a_pattern_the_group_reader_leaves_is_drawn_as_the_fallback_text(pattern
     drawn = _drawn(schema)
     assert len(drawn) >= 20
     assert all(compile_schema(schema).is_valid(value) for value in drawn)
+
+
+def test_a_word_boundary_is_read_as_nothing_in_a_pattern_of_literals():
+    # A flat pattern holding `\b` is the group reader's, which draws no character for it.
+    assert _first_tries({"type": "string", "pattern": r"\bfoo\b"}) == ["foo"] * 20
+    assert _first_tries({"type": "string", "pattern": r"^a\Bb$"}) == ["ab"] * 20

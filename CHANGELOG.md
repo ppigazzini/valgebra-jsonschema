@@ -20,6 +20,9 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 - Two `type` lists the sampler merges meet on `integer` only where one names an integer and the
   other a number: `["integer", "number", "null"]` beside `["string", "null"]` draws `null` on its
   first try, where 0.0.9 proposed an integer the set refuses.
+- The sampler reads a word boundary, `\b` or `\B`, in a pattern of literals as the nothing it
+  matches, so `\bfoo\b` draws `"foo"`, where 0.0.9 drew the letter `b` beside it and found no
+  value.
 
 ## [0.0.9] - 2026-11-28
 

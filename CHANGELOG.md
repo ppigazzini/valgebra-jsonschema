@@ -15,6 +15,12 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   than it gave, raise `StudyError` before a byte is written, where 0.0.9 checked the shape alone
   and wrote them.
 
+### Fixed
+
+- Two `type` lists the sampler merges meet on `integer` only where one names an integer and the
+  other a number: `["integer", "number", "null"]` beside `["string", "null"]` draws `null` on its
+  first try, where 0.0.9 proposed an integer the set refuses.
+
 ## [0.0.9] - 2026-11-28
 
 A release of two answers to ask for, two readings changed and two fixes, tested on valgebra

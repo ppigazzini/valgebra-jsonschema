@@ -225,6 +225,28 @@ def test_two_types_naming_no_number_meet_in_the_kinds_both_name():
     assert _first_tries(schema) == [None] * 20
 
 
+@pytest.mark.parametrize(
+    ("first", "second", "met"),
+    [
+        (["integer", "number"], "string", []),
+        (["integer", "number", "null"], ["string", "null"], ["null"]),
+        ("integer", "number", ["integer"]),
+        ("number", ["integer", "string"], ["integer"]),
+        (["integer", "number"], ["number"], ["integer", "number"]),
+    ],
+)
+def test_two_types_meet_on_an_integer_only_where_one_names_it_and_the_other_a_number(
+    first, second, met
+):
+    # One side naming both an integer and a number gives the other no integer.
+    assert sample_module._kinds(first, second) == met
+
+
+def test_a_conjunction_of_types_sharing_only_null_draws_null_on_its_first_try():
+    schema = {"allOf": [{"type": ["integer", "number", "null"]}, {"type": ["string", "null"]}]}
+    assert _first_tries(schema) == [None] * 20
+
+
 def test_a_bound_that_is_no_number_leaves_the_first():
     # The compiler refuses a bound that is no number, so no schema it reads reaches this arm,
     # and the call names one directly.

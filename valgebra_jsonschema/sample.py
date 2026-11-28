@@ -241,8 +241,9 @@ def _kinds(first: object, second: object) -> list[str]:
     a = set(first) if isinstance(first, list) else {first}
     b = set(second) if isinstance(second, list) else {second}
     met = a & b
-    if {"integer", "number"} <= a | b and ("integer" in a or "integer" in b):
-        met |= {"integer"} if "number" in a | b else set()
+    # An integer one side names is a number the other admits.
+    if ("integer" in a and "number" in b) or ("integer" in b and "number" in a):
+        met.add("integer")
     return sorted(k for k in met if isinstance(k, str))
 
 

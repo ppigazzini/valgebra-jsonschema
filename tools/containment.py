@@ -37,7 +37,6 @@ from jsonschema_specifications import REGISTRY
 from valgebra_jsonschema._valgebra import Validator
 from valgebra_jsonschema.schema import Compiler, Unsupported, constants, upgrade
 from valgebra_jsonschema.study import (
-    CONTAINMENT,
     ContainmentRow,
     ContainmentStudy,
     dumps,
@@ -210,7 +209,7 @@ def main(argv: list[str]) -> int:
     study = measure(CACHE, args.jobs)
     print(table(study))
     if args.json:
-        args.json.write_text(dumps(study, CONTAINMENT), encoding="utf-8")
+        args.json.write_text(dumps(study, load_containment), encoding="utf-8")
     if args.check:
         expected = load_containment(args.check.read_text(encoding="utf-8"))
         if expected != study:

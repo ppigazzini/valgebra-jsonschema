@@ -6,6 +6,15 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- `study.dumps(study, load)` takes the study's loader where it took its validator, and reads the
+  text it writes back through it, so a study `--json` writes is one `--check` reads: a corpus
+  subset whose outcomes miss its schemas or that disagrees on more values than it checks, and a
+  containment row whose answers miss its questions or that counts more answers against a label
+  than it gave, raise `StudyError` before a byte is written, where 0.0.9 checked the shape alone
+  and wrote them.
+
 ## [0.0.9] - 2026-11-28
 
 A release of two answers to ask for, two readings changed and two fixes, tested on valgebra

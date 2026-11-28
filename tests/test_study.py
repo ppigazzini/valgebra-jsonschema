@@ -11,9 +11,6 @@ import pytest
 from valgebra import ValidationError
 
 from valgebra_jsonschema.study import (
-    CONTAINMENT,
-    CORPUS,
-    SUITE,
     StudyError,
     dumps,
     load_containment,
@@ -116,16 +113,16 @@ def _text(study):
 
 
 KINDS = [
-    pytest.param(_suite, load_suite, SUITE, id="suite"),
-    pytest.param(_corpus, load_corpus, CORPUS, id="corpus"),
-    pytest.param(_containment, load_containment, CONTAINMENT, id="containment"),
+    pytest.param(_suite, load_suite, id="suite"),
+    pytest.param(_corpus, load_corpus, id="corpus"),
+    pytest.param(_containment, load_containment, id="containment"),
 ]
 
 
-@pytest.mark.parametrize(("build", "load", "schema"), KINDS)
-def test_a_study_written_by_dumps_reads_back_as_the_study_it_was(tmp_path, build, load, schema):
+@pytest.mark.parametrize(("build", "load"), KINDS)
+def test_a_study_written_by_dumps_reads_back_as_the_study_it_was(tmp_path, build, load):
     path = tmp_path / "study.json"
-    path.write_text(dumps(build(), schema), encoding="utf-8")
+    path.write_text(dumps(build(), load), encoding="utf-8")
     text = path.read_text(encoding="utf-8")
     assert load(text) == build()
     assert text.endswith("}\n")
@@ -133,21 +130,21 @@ def test_a_study_written_by_dumps_reads_back_as_the_study_it_was(tmp_path, build
 
 
 @pytest.mark.parametrize(
-    ("name", "load", "schema"),
+    ("name", "load"),
     [
         *(
-            pytest.param(path.name, load_suite, SUITE, id=path.name)
+            pytest.param(path.name, load_suite, id=path.name)
             for path in sorted(STUDIES.glob("json-schema-test-suite*.json"))
         ),
-        pytest.param("jsonschemabench.json", load_corpus, CORPUS, id="jsonschemabench.json"),
-        pytest.param("containment.json", load_containment, CONTAINMENT, id="containment.json"),
+        pytest.param("jsonschemabench.json", load_corpus, id="jsonschemabench.json"),
+        pytest.param("containment.json", load_containment, id="containment.json"),
     ],
 )
-def test_every_committed_study_writes_back_to_its_own_bytes(name, load, schema):
+def test_every_committed_study_writes_back_to_its_own_bytes(name, load):
     # `--check` reads what `--json` wrote: a committed study holds its rules between fields,
     # and `dumps` writes it again to the bytes the tools committed.
     text = (STUDIES / name).read_text(encoding="utf-8")
-    assert dumps(load(text), schema) == text
+    assert dumps(load(text), load) == text
 
 
 @pytest.mark.parametrize("load", [load_suite, load_corpus, load_containment])
@@ -276,18 +273,61 @@ def test_a_containment_row_with_more_answers_against_a_label_than_answers_is_ref
 
 
 @pytest.mark.parametrize(
-    ("build", "schema", "where", "value", "path"),
+    ("build", "load", "where", "value", "path"),
     [
-        (_suite, SUITE, ("files", 0, "passed"), True, "files[0].passed"),
-        (_corpus, CORPUS, ("subsets", 1, "values"), -1, "subsets[1].values"),
-        (_containment, CONTAINMENT, ("rows", 0, "draft"), "2019-09", "rows[0].draft"),
+        (_suite, load_suite, ("files", 0, "passed"), True, "files[0].passed"),
+        (_corpus, load_corpus, ("subsets", 1, "values"), -1, "subsets[1].values"),
+        (_containment, load_containment, ("rows", 0, "draft"), "2019-09", "rows[0].draft"),
     ],
     ids=["suite", "corpus", "containment"],
 )
-def test_dumps_refuses_a_study_this_code_should_never_have_built(build, schema, where, value, path):
+def test_dumps_refuses_a_study_this_code_should_never_have_built(build, load, where, value, path):
     study = build()
     records, index, field = where
     study[records][index][field] = value
     with pytest.raises(StudyError, match=re.escape(f"at {path}:")) as excinfo:
-        dumps(study, schema)
+        dumps(study, load)
     assert isinstance(excinfo.value.__cause__, ValidationError)
+
+
+CONTRADICTIONS = [
+    pytest.param(
+        _corpus,
+        load_corpus,
+        ("subsets", 0, "compiled"),
+        "corpus subset Github_easy contradicts itself",
+        id="outcomes",
+    ),
+    pytest.param(
+        _corpus,
+        load_corpus,
+        ("subsets", 1, "disagreed"),
+        "corpus subset Kubernetes contradicts itself",
+        id="disagreed",
+    ),
+    pytest.param(
+        _containment,
+        load_containment,
+        ("rows", 0, "proven"),
+        "containment row 7/valid does not add up",
+        id="answers",
+    ),
+    pytest.param(
+        _containment,
+        load_containment,
+        ("rows", 1, "refuted_against"),
+        "containment row 4/nonvalid contradicts itself",
+        id="against",
+    ),
+]
+
+
+@pytest.mark.parametrize(("build", "load", "where", "message"), CONTRADICTIONS)
+def test_dumps_refuses_a_study_whose_counts_contradict_each_other(build, load, where, message):
+    # Each count is a count, so the shape holds; the rules between the fields refuse it, and
+    # a study `--json` would write is one the next `--check` would refuse.
+    study = build()
+    records, index, field = where
+    study[records][index][field] += 1
+    with pytest.raises(StudyError, match=f"^{re.escape(message)}$"):
+        dumps(study, load)

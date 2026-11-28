@@ -37,7 +37,7 @@ from jsonschema_specifications import REGISTRY
 
 from valgebra_jsonschema.sample import Sampler
 from valgebra_jsonschema.schema import Unsupported, compile_schema, older, upgrade
-from valgebra_jsonschema.study import CORPUS, CorpusStudy, CorpusSubset, Refusal, dumps, load_corpus
+from valgebra_jsonschema.study import CorpusStudy, CorpusSubset, Refusal, dumps, load_corpus
 
 #: Values no schema's own draw lands on: outside every kind and at the edges of common bounds.
 GENERIC: tuple[Any, ...] = (
@@ -233,7 +233,7 @@ def main(argv: list[str]) -> int:
     study = measure(CACHE, args.jobs)
     print(table(study))
     if args.json:
-        args.json.write_text(dumps(study, CORPUS), encoding="utf-8")
+        args.json.write_text(dumps(study, load_corpus), encoding="utf-8")
     if args.check:
         expected = load_corpus(args.check.read_text(encoding="utf-8"))
         if expected != study:

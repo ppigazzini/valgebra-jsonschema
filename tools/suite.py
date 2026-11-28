@@ -15,7 +15,7 @@ from typing import Literal, cast
 
 from jsonschema_specifications import REGISTRY
 
-from valgebra_jsonschema.study import SUITE, SuiteFile, SuiteStudy, dumps, load_suite
+from valgebra_jsonschema.study import SuiteFile, SuiteStudy, dumps, load_suite
 from valgebra_jsonschema.suite import remotes, run, run_formats, run_older
 
 ROOT = Path(__file__).parent.parent
@@ -133,7 +133,7 @@ def main(argv: list[str]) -> int:
     study = measure(cast("Draft", args.draft))
     print(table(study))
     if args.json:
-        args.json.write_text(dumps(study, SUITE), encoding="utf-8")
+        args.json.write_text(dumps(study, load_suite), encoding="utf-8")
     if args.check:
         expected = load_suite(args.check.read_text(encoding="utf-8"))
         if expected != study:

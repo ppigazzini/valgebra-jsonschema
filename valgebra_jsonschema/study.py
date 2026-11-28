@@ -10,6 +10,7 @@ failure is reported at once with its path.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from typing import Annotated, Literal, TypeVar
 
 from annotated_types import Ge
@@ -149,10 +150,13 @@ def load_containment(text: str) -> ContainmentStudy:
     return study
 
 
-def dumps(study: T, schema: Validator[T]) -> str:
-    """Serialize a study, refusing one this code should never have built."""
-    try:
-        schema.validate(study)
-    except ValidationError as exc:
-        raise StudyError(str(exc)) from exc
-    return json.dumps(study, indent=1) + "\n"
+def dumps(study: T, load: Callable[[str], T]) -> str:
+    """Serialize a study, refusing one this code should never have built.
+
+    The text is read back through the study's loader, `load`, so a study `--json` writes is one
+    `--check` reads: its shape and the rules between its fields alike, a corpus subset whose
+    outcomes miss its schemas among them, raise `StudyError` before a byte is written.
+    """
+    text = json.dumps(study, indent=1) + "\n"
+    load(text)
+    return text

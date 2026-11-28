@@ -3095,9 +3095,14 @@ def finite(schema: object, root: object = None, depth: int = 0) -> list[Any] | N
 
 
 def _spelled(value: object) -> list[Any]:
-    """Return the Python values membership can admit for one listed JSON value."""
+    """Return the Python values membership can admit for one listed JSON value.
+
+    NaN is none: `json.loads` builds one only from the token ``NaN``, and no schema admits it.
+    An infinity is `json.loads`'s reading of a number past the float range, such as ``1e400``,
+    and its one spelling.
+    """
     if isinstance(value, float) and not math.isfinite(value):
-        return []
+        return [] if math.isnan(value) else [value]
     if not isinstance(value, (int, float)) or isinstance(value, bool):
         return [value]
     return [*spellings(value), -0.0] if value == 0 else spellings(value)

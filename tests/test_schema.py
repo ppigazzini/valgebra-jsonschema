@@ -3057,3 +3057,18 @@ class TestOrderBounds:
     def test_two_bounds_past_2_to_the_120_are_decided_both_ways(self, narrow, wide):
         assert compile_schema(narrow).relation_to(compile_schema(wide)) == "subset"
         assert compile_schema(wide).relation_to(compile_schema(narrow)) == "not_subset"
+
+
+@pytest.mark.parametrize(
+    ("schema", "values"),
+    [
+        ({"const": json.loads("1e400")}, [math.inf]),
+        ({"enum": [-math.inf, 1, math.inf], "maximum": 1}, [-math.inf, 1, 1.0]),
+    ],
+)
+def test_an_infinity_a_schema_lists_is_a_value_it_admits(schema, values):
+    # An infinity stands for a number past the float range, so a cell holding one is not
+    # empty: the list holds each value the compiled set admits.
+    listed = finite(schema)
+    assert _spelled_as(listed) == _spelled_as(values)
+    assert all(compile_schema(schema).is_valid(value) for value in values)

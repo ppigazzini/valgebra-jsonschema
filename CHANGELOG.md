@@ -31,6 +31,9 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 - `read_tool` reads an `inputSchema` that is a chain of bare references ending at an object schema
   however long the chain runs, where 0.0.9 followed eight and refused a longer one as naming no
   object.
+- `finite` lists an infinity a schema lists, `json.loads`'s reading of a number past the float
+  range such as `1e400`, which the compiled set admits: `finite({"const": 1e400})` is `[inf]`,
+  where 0.0.9 gave `[]` and a cell holding it could be called empty.
 
 ## [0.0.9] - 2026-11-28
 

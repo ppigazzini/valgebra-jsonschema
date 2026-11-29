@@ -47,7 +47,8 @@ class Sampler:
         self.depth = depth
         #: The documents a reference may name beside the root, as `compile_schema` takes them.
         self.documents = documents
-        self.compiler = Compiler(root, documents=documents)
+        #: The compiler of the schema last drawn, which `draw` sets before it draws a value.
+        self.compiler: Compiler
 
     def draw(self, schema: object, tries: int = 40) -> list[Any]:
         """Return up to ``tries`` distinct candidates that the compiled schema admits."""
@@ -65,7 +66,8 @@ class Sampler:
 
     def _value(self, schema: object, depth: int) -> Any:  # noqa: C901, PLR0911, PLR0912
         rng = self.rng
-        if schema is True or not isinstance(schema, dict):
+        # `true`, `false` and any other schema that is no object draw one of each kind alike.
+        if not isinstance(schema, dict):
             return rng.choice([None, True, 0, 1.5, "a", [], {}])
         if isinstance(schema.get("$ref"), str) and schema["$ref"].startswith("#/"):
             try:
@@ -92,8 +94,6 @@ class Sampler:
             # Members naming no kind in common: the conjunction is empty, and nothing is drawn.
             return None
         kind = rng.choice(kinds) if isinstance(kinds, list) else kinds
-        if kind == "null":
-            return None
         if kind == "boolean":
             return rng.random() < 0.5  # noqa: PLR2004
         if kind in {"integer", "number"}:
@@ -104,6 +104,7 @@ class Sampler:
             return self._array(schema, depth)
         if kind == "object":
             return self._object(schema, depth)
+        # `null`, and a kind no reading above names, draws None.
         return None
 
     def _number(self, schema: dict[str, Any], *, integer: bool) -> int | float:
@@ -356,9 +357,8 @@ def _atom(pattern: str, i: int) -> tuple[str | list[_Sequence], int]:
     """Return the atom at ``pattern[i]``, characters to draw one of or a group, and its end."""
     ch = pattern[i]
     if ch == "(":
+        # A lookaround or a named group is refused at its `?`, which no atom is.
         start = i + 3 if pattern.startswith("(?:", i) else i + 1
-        if pattern.startswith("(?", i) and start == i + 1:
-            raise _UnreadError
         group, i = _alternation(pattern, start)
         if i >= len(pattern) or pattern[i] != ")":
             raise _UnreadError
@@ -411,22 +411,23 @@ def _class_end(pattern: str, start: int) -> int:
     return -1
 
 
+#: A bracket class's parts, read from its start: an escaped character, a range, or one
+#: character, a backslash ending the class among them.
+_CLASS_PART = re.compile(r"\\(.)|(.)-(.)|(.)", re.DOTALL)
+
+
 def _expand_class(spec: str) -> str:
     """Return the characters a bracket class admits, from a printable stock for ``[^...]``."""
     negated = spec.startswith("^")
     body = spec[1:] if negated else spec
     chars: list[str] = []
-    j = 0
-    while j < len(body):
-        if body[j] == "\\" and j + 1 < len(body):
-            chars.extend(_ESCAPES.get(body[j + 1], body[j + 1]))
-            j += 2
-        elif j + 2 < len(body) and body[j + 1] == "-":
-            chars.extend(chr(c) for c in range(ord(body[j]), ord(body[j + 2]) + 1))
-            j += 3
+    for escaped, low, high, single in _CLASS_PART.findall(body):
+        if escaped:
+            chars.extend(_ESCAPES.get(escaped, escaped))
+        elif low:
+            chars.extend(chr(c) for c in range(ord(low), ord(high) + 1))
         else:
-            chars.append(body[j])
-            j += 1
+            chars.append(single)
     if negated:
         return "".join(c for c in _PRINTABLE if c not in chars) or "a"
     return "".join(chars) or "a"

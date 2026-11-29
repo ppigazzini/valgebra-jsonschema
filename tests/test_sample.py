@@ -1,5 +1,6 @@
 """The values drawn from a schema: each one the compiled set admits, and enough of them."""
 
+import hashlib
 import json
 import random
 from typing import Any
@@ -396,3 +397,365 @@ def test_an_atom_the_group_reader_does_not_read_is_refused(pattern, i):
     # characters, negated or not.
     with pytest.raises(sample_module._UnreadError):
         sample_module._atom(pattern, i)
+
+
+#: The document the recorded stream's references resolve in.
+STREAM_ROOT = {
+    "$defs": {
+        "digit": {"type": "integer", "minimum": 0, "maximum": 9},
+        "deep": {"type": "array", "items": {"$ref": "#/$defs/deep"}},
+    }
+}
+#: A schema for each reading a draw makes: a reference beside a keyword and one that recurses,
+#: a constant, an enum, a branch, a conjunction, each kind and its bounds, a pattern of each
+#: shape the generator reads, and the containers at their defaults and their depth.
+STREAM: list[object] = [
+    True,
+    {"$ref": "#/$defs/digit", "maximum": 5},
+    {"$ref": "#/$defs/deep"},
+    {"const": {"a": 1}},
+    {"enum": ["x", 2, None]},
+    {
+        "anyOf": [
+            {"type": "integer", "minimum": 0, "maximum": 3},
+            {"type": "string", "maxLength": 2},
+        ],
+        "minimum": 1,
+    },
+    {"oneOf": [{"const": 1}, {"const": "b"}]},
+    {"allOf": [{"type": "integer", "minimum": 0}, {"maximum": 4}, {"minimum": 2}]},
+    {},
+    {
+        "properties": {"p": {"type": "integer", "minimum": 0, "maximum": 3}},
+        "items": {"type": "null"},
+    },
+    {"items": {"type": "null"}, "maxItems": 2},
+    {"type": ["null", "boolean"]},
+    {"type": "boolean"},
+    {"type": "integer", "exclusiveMinimum": 10, "exclusiveMaximum": 20, "multipleOf": 3},
+    {"type": "number", "minimum": 5000, "maximum": 5003},
+    {"type": "number", "minimum": 2**1023, "maximum": 2**1023},
+    {"type": "number"},
+    {"type": "string"},
+    {"type": "string", "minLength": 2, "maxLength": 4},
+    {"type": "string", "minLength": 3},
+    {"type": "string", "pattern": "^[a-c]{2}x\\d+$"},
+    {"type": "string", "pattern": "^(ab|c)+(?:d|e)?$"},
+    {"type": "string", "pattern": "[^a-y]\\w*z"},
+    {"type": "string", "pattern": "a{2,}b{1,3}c{2}"},
+    {"type": "string", "pattern": "^[\\]\\-x]+$"},
+    {"type": "string", "pattern": "^x*y?z+$"},
+    {"type": "string", "pattern": "^(x{2,}|y{1,2})z{3}$"},
+    {
+        "type": "array",
+        "prefixItems": [{"const": 1}, {"type": "string", "maxLength": 1}],
+        "items": {"type": "boolean"},
+        "maxItems": 4,
+    },
+    {"type": "array"},
+    {
+        "type": "array",
+        "items": {"type": "array", "items": {"type": "array", "items": {"type": "array"}}},
+    },
+    {
+        "type": "object",
+        "properties": {
+            "a": {"type": "integer", "minimum": 0, "maximum": 9},
+            "b": {"type": "string", "maxLength": 2},
+        },
+    },
+    {
+        "type": "object",
+        "required": ["a", "z"],
+        "properties": {"a": {"type": "boolean"}},
+        "additionalProperties": {"type": "integer", "minimum": 0, "maximum": 2},
+    },
+    {
+        "type": "object",
+        "required": ["k"],
+        "additionalProperties": {
+            "type": "object",
+            "required": ["k"],
+            "additionalProperties": {"type": "array", "maxItems": 2},
+        },
+    },
+    {
+        "allOf": [
+            {
+                "type": "object",
+                "required": ["a"],
+                "properties": {"a": {"type": "integer", "minimum": 0}},
+            },
+            {"properties": {"a": {"maximum": 3}, "b": {"const": 1}}, "required": ["b"]},
+        ]
+    },
+    {
+        "allOf": [
+            {"type": ["integer", "string"], "maxLength": 3, "minimum": 1},
+            {"type": "number", "maximum": 6},
+        ]
+    },
+    {"allOf": [{"enum": [1, 2, 3, "a"]}, {"enum": [3, "a", 4]}]},
+    {"allOf": [{"allOf": [{"minimum": 1}]}, {"allOf": [{"maximum": 2}]}, {"type": "integer"}]},
+    {
+        "type": "array",
+        "items": {"type": "array", "items": {"type": "array", "items": {"$ref": "#/$defs/digit"}}},
+    },
+    {
+        "type": "array",
+        "items": {
+            "type": "array",
+            "items": {"type": "array", "items": {"type": "array", "items": {"type": "array"}}},
+        },
+    },
+    {
+        "type": "object",
+        "properties": {
+            "a": {
+                "type": "object",
+                "properties": {
+                    "a": {
+                        "type": "object",
+                        "properties": {
+                            "a": {
+                                "type": "object",
+                                "properties": {
+                                    "a": {
+                                        "type": "object",
+                                        "properties": {"a": {"type": "integer"}},
+                                    }
+                                },
+                            }
+                        },
+                    }
+                },
+            }
+        },
+    },
+    {
+        "type": "object",
+        "required": ["k"],
+        "additionalProperties": {
+            "type": "object",
+            "required": ["k"],
+            "additionalProperties": {
+                "type": "object",
+                "required": ["k"],
+                "additionalProperties": {
+                    "type": "object",
+                    "required": ["k"],
+                    "additionalProperties": {"type": "array"},
+                },
+            },
+        },
+    },
+    {"allOf": [{"type": "integer"}, False]},
+    {
+        "allOf": [
+            {"type": "array", "items": {"type": "integer", "minimum": 0}, "maxItems": 3},
+            {"items": {"maximum": 3}},
+        ]
+    },
+    {"allOf": [{"const": {"a": 1}}, {"const": {"a": 1}}]},
+    {
+        "allOf": [
+            {"type": "array", "prefixItems": [{"const": 1}], "maxItems": 2},
+            {"prefixItems": [{"const": 2}]},
+        ]
+    },
+    {"type": "string", "pattern": "^(aX|b)+$"},
+    {"type": "string", "pattern": "^[^-a]x$"},
+    {"type": "string", "pattern": "^a[]?b$"},
+    {"type": "string", "pattern": "^[^a-zA-Z0-9_.@!~+-]?x$"},
+    {"type": "string", "pattern": "^aXb$"},
+]
+#: The first twelve hexadecimal digits of the SHA-256 of each schema's draws, `repr` written.
+RECORDED = [
+    "6fff4a1955b1",
+    "0f9af7ee7905",
+    "4f53cda18c2b",
+    "335f3dfe5fc4",
+    "7febc8b7d749",
+    "cb622113e149",
+    "669b845de718",
+    "c2e059e6e8eb",
+    "f4bba066f11b",
+    "eb47d8e4f458",
+    "60daa319e7da",
+    "6df1a7d4cea0",
+    "b8d09808ff0f",
+    "c3ceed8cf8c2",
+    "38db653d2760",
+    "04467f47c77d",
+    "17d0ea494ac0",
+    "aa688fee4c7e",
+    "bb1aa49d8c24",
+    "ab7bfd40af9d",
+    "137497376df0",
+    "a8167f0f9308",
+    "8db537d8c69b",
+    "9776cc7db090",
+    "0515a3c8572e",
+    "4d2cd8102df4",
+    "7d614004561a",
+    "6c7653e3ca01",
+    "30e313fc2566",
+    "540490fcfd06",
+    "ab6aa6c9ce54",
+    "7b5f8b33af1e",
+    "665c59abe55e",
+    "3f29b2bba774",
+    "f5fece50808b",
+    "0fe398d76a1f",
+    "22e7e927f660",
+    "11bc06caa1fa",
+    "30df1d38821a",
+    "9dd9a7bb9144",
+    "f7d0f519c938",
+    "4f53cda18c2b",
+    "494da5f29eff",
+    "335f3dfe5fc4",
+    "cf1cbb66a638",
+    "146fda60d2cf",
+    "2bdd7488443a",
+    "2d523fb329a5",
+    "2fe4f815b61d",
+    "e2af7aad17b4",
+]
+
+
+def test_one_seed_draws_one_stream():
+    # A draw is a function of the seed and of the schemas asked before it: one sampler draws
+    # every schema above from one stream, so a reading that moves draws other values, or reads
+    # the stream a different number of times, at its schema and at each one after it.
+    sampler = Sampler(STREAM_ROOT, random.Random(2024))
+    drawn = [sampler.draw(schema, tries=5) for schema in STREAM]
+    assert [hashlib.sha256(repr(values).encode()).hexdigest()[:12] for values in drawn] == RECORDED
+
+
+def test_a_value_at_the_longest_the_sampler_builds_is_drawn():
+    (text,) = _drawn({"type": "string", "minLength": 4096}, tries=1)
+    assert len(text) >= 4096
+    (items,) = _drawn({"type": "array", "minItems": 16}, tries=1)
+    assert len(items) >= 16
+
+
+def test_two_numeric_bounds_meet_in_the_tighter_and_one_that_is_no_number_is_kept():
+    assert sample_module._met("minimum", 1, 3) == 3
+    assert sample_module._met("maximum", 9, 5) == 5
+    assert sample_module._met("minimum", True, 3) is True
+    assert sample_module._met("maximum", 5, True) == 5
+
+
+class _Ends(random.Random):
+    """A stream drawing the upper end of every range, and one half for a uniform draw."""
+
+    def randint(self, a: int, b: int) -> int:  # noqa: ARG002 - the lower end is not drawn
+        return b
+
+    def random(self) -> float:
+        return 0.5
+
+
+def test_a_draw_of_one_half_falls_on_the_upper_side():
+    # A uniform draw is below one half half the time: one half itself is not.
+    sampler = Sampler(True, _Ends())
+    assert sampler._value({"type": "boolean"}, 4) is False
+    assert sampler._object({"properties": {"a": {}}}, 4) == {}
+    # The default range ends at 1000, and a number drawn not integral is one half past it.
+    assert sampler._number({}, integer=False) == 1000.5
+    assert sampler._number({}, integer=True) == 1000
+
+
+def test_a_step_that_is_no_positive_integer_steps_nothing():
+    # The compiler refuses a `multipleOf` of 0, so no schema it reads reaches this arm, and the
+    # call names one directly.
+    assert Sampler(True, _Ends())._number({"multipleOf": 0}, integer=True) == 1000
+
+
+def test_a_string_past_the_longest_the_sampler_builds_is_drawn_empty():
+    assert Sampler(True, _Ends())._string({"minLength": 4097}) == ""
+
+
+@pytest.mark.parametrize(
+    ("body", "counted"),
+    [
+        ("*", (0, 4, 1)),
+        ("+", (1, 4, 1)),
+        ("?", (0, 1, 1)),
+        ("{2}", (2, 2, 3)),
+        ("{2,}", (2, 5, 4)),
+        ("{2,3}", (2, 3, 5)),
+        ("x", (1, 1, 0)),
+    ],
+)
+def test_a_count_is_read_as_its_range_and_where_it_ends(body: str, counted: tuple[int, int, int]):
+    assert sample_module._count(body, 0) == counted
+
+
+def test_an_escaped_letter_is_itself_and_a_word_boundary_is_nothing():
+    # The compiler refuses `\X` under `u`, so no pattern a draw reads holds it, and the call
+    # names one directly.
+    assert sample_module._atom("\\X", 0) == ("X", 2)
+    assert sample_module._atom("\\b", 0) == ("", 2)
+
+
+def test_a_schema_naming_no_type_is_drawn_as_each_scalar_and_the_container_it_reads():
+    scalars = ["null", "boolean", "integer", "number", "string"]
+    assert sample_module._kind_of({}) == scalars
+    assert sample_module._kind_of({"items": {}}) == [*scalars, "array"]
+    assert sample_module._kind_of({"properties": {}, "items": {}}) == [*scalars, "object"]
+
+
+def test_an_empty_enum_draws_nothing():
+    assert _drawn({"enum": []}) == []
+
+
+def test_a_draw_tries_forty_candidates_unless_told_otherwise():
+    wide = {"type": "integer", "minimum": 0, "maximum": 10**9}
+    assert len(Sampler(wide, random.Random(0)).draw(wide)) == 40
+    assert len(Sampler(wide, random.Random(0)).draw(wide, tries=3)) == 3
+
+
+def test_a_draw_reads_a_remote_document_the_sampler_is_given():
+    odd = {"type": "integer", "multipleOf": 2}
+    schema = {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 5,
+        "not": {"$ref": "https://example.com/even"},
+    }
+    sampler = Sampler(schema, random.Random(0), documents={"https://example.com/even": odd})
+    assert sorted(set(sampler.draw(schema))) == [1, 3, 5]
+
+
+class _Low(_Ends):
+    """A stream drawing the upper end of every range, and zero for a uniform draw."""
+
+    def random(self) -> float:
+        return 0.0
+
+
+def test_an_optional_key_is_drawn_above_the_last_depth_one_deeper():
+    # At the last depth no optional key is drawn; above it the key's value is drawn one deeper,
+    # where an array takes its least length.
+    sampler = Sampler(True, _Low())
+    assert sampler._object({"properties": {"a": {}}}, 0) == {}
+    assert sampler._object({"properties": {"a": {"type": "array"}}}, 1) == {"a": []}
+
+
+def test_a_conjunction_with_false_is_false_on_either_side():
+    assert sample_module._conjoin({"type": "integer"}, False) is False
+    assert sample_module._conjoin(False, {"type": "integer"}) is False
+
+
+def test_a_class_s_negation_reads_past_its_caret_and_an_empty_class_draws_a():
+    # `[^-x]` is neither `-` nor `x`: read with its caret, `^-x` would be a range.
+    negated = sample_module._expand_class("^-x")
+    assert "-" not in negated
+    assert "x" not in negated
+    assert "_" in negated
+    assert sample_module._expand_class("") == "a"
+    # Every printable character, its `-` last, where it is no range.
+    every = sample_module._PRINTABLE.replace("-", "") + "-"
+    assert sample_module._expand_class("^" + every) == "a"

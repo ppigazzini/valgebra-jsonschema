@@ -2327,11 +2327,11 @@ class TestKeys:
 
 
 def _either(words: list[str]) -> str:
-    """Join phrases as fishtest's refusal does: `"mug", "bottle" or "box"`."""
+    """Join phrases with `or` before the last: `"mug", "bottle" or "box"`."""
     return words[0] if len(words) == 1 else f"{', '.join(words[:-1])} or {words[-1]}"
 
 
-#: Input schemas of a robot's skills, as the MADE proof of concept publishes them.
+#: Input schemas of four robot skills, each keyword `admitted` words read at least once.
 OBJECT_ID = {"type": "string", "pattern": "^obj_[0-9]{1,6}$", "description": "an id"}
 METERS: dict[str, Any] = {
     "type": "object",
@@ -2374,7 +2374,7 @@ SKILLS: dict[str, dict[str, Any]] = {
 
 
 class TestAdmitted:
-    """What a schema admits is worded as both its adopters word it where the schema decides."""
+    """What a schema admits is worded at the keyword that refuses a value, where it decides."""
 
     @pytest.mark.parametrize(
         ("skill", "arguments", "worded"),
@@ -2420,9 +2420,9 @@ class TestAdmitted:
 
         assert found == worded
 
-    def test_the_phrases_join_into_each_adopters_words(self):
-        # fishtest joins with "or"; the proof of concept writes "one of" before a list and
-        # "exactly" before one value: the joining is the caller's, the phrases the schema's.
+    def test_the_phrases_join_into_whatever_words_a_caller_writes(self):
+        # A caller joins them with "or", or writes "one of" before a list and "exactly" before one
+        # value: the joining is the caller's, the phrases the schema's.
         label = admitted(SKILLS["detect_object"]["properties"]["label"])
         assert label is not None
         assert _either(label) == '"mug", "bottle" or "box"'

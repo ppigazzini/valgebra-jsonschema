@@ -1012,7 +1012,7 @@ class Compiler:
         ``docs/conformance.md`` records why no error is raised for a URI two documents
         claim.
         """
-        self._resources[self._root_base] = (root, "")
+        # `_resource` names the root at its own base before reading what is recorded here.
         # The schema object that claimed each URI and anchor first, and its document.
         first: dict[str | tuple[str, str], tuple[object, object]] = {}
         stack: list[tuple[object, str, object]] = [(root, "", root)]

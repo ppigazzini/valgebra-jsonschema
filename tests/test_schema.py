@@ -2263,6 +2263,15 @@ _TAG = {"enum": ["a", "b"]}
             ("f",),
             {"type": ["string", "integer"]},
         ),
+        (
+            {
+                "if": {"properties": {"f": {"properties": {"g": {"type": "string"}}}}},
+                "then": {},
+                "else": {"properties": {"f": {"properties": {"g": {"type": "integer"}}}}},
+            },
+            ("f", "g"),
+            {"type": ["string", "integer"]},
+        ),
     ],
     ids=[
         "a field an allOf declares",
@@ -2288,6 +2297,7 @@ _TAG = {"enum": ["a", "b"]}
         "a field each branch of a oneOf declares",
         "a field every member of an allOf narrows",
         "a field an if without then and its else declare",
+        "a field of a field an if and its else declare",
     ],
 )
 def test_below_reads_what_each_keyword_says_of_a_field_or_an_item(schema, path, read):

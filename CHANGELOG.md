@@ -6,6 +6,14 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A schema holding an object key that is no string, in a `const` or an `enum`, or naming a field
+  of `properties`, `patternProperties`, `dependentSchemas` or `dependentRequired`, is refused as
+  `Unsupported`, naming the key, since no JSON object holds one, where 0.0.10 raised
+  `AttributeError` or `TypeError`; `Compiler.below` and `keywords_failed` refuse a
+  `patternProperties` key alike.
+
 ## [0.0.10] - 2026-11-29
 
 A release of one security fix, nine fixes, an answer added and a writer changed, tested on

@@ -1518,8 +1518,49 @@ def test_a_type_name_no_kind_holds_is_refused_where_the_keyword_compiles():
 
 
 def test_a_property_name_with_a_lone_surrogate_is_refused():
-    with pytest.raises(Unsupported, match="lone surrogate"):
-        compile_schema({"properties": {"\ud800": {}}})
+    words = r"^property name 'a\\ud800' holds a lone surrogate, which is no Unicode text$"
+    with pytest.raises(Unsupported, match=words):
+        compile_schema({"properties": {"a\ud800": {}}})
+
+
+def test_a_property_name_past_ascii_with_no_surrogate_is_a_name():
+    s = compile_schema({"properties": {"é": {"type": "integer"}}})
+    assert s.is_valid({"é": 1})
+    assert not s.is_valid({"é": "1"})
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"const": {"f": {1: 2}}},
+        {"enum": [{1: 2}]},
+        {"properties": {1: {}}},
+        {"patternProperties": {1: {}}},
+        {"dependentSchemas": {1: {}}},
+        {"dependentRequired": {1: ["a"]}},
+        {"unevaluatedProperties": False, "dependentSchemas": {1: {}}},
+    ],
+    ids=[
+        "const",
+        "enum",
+        "properties",
+        "patternProperties",
+        "dependentSchemas",
+        "dependentRequired",
+        "dependentSchemas beside unevaluatedProperties",
+    ],
+)
+def test_a_key_that_is_no_string_is_refused_as_no_json_value(schema):
+    with pytest.raises(Unsupported, match=r"^(property name|pattern) 1 is no string, as a JSON"):
+        compile_schema(schema)
+
+
+def test_a_pattern_key_that_is_no_string_is_refused_where_the_document_is_read():
+    compiler = Compiler({"patternProperties": {1: {}}})
+    with pytest.raises(Unsupported, match=r"^pattern 1 is no string"):
+        compiler.below(("a",))
+    with pytest.raises(Unsupported, match=r"^pattern 1 is no string"):
+        compiler.keywords_failed({"a": 1}, ("a",))
 
 
 def test_a_draft_07_document_compiles_only_through_upgrade():

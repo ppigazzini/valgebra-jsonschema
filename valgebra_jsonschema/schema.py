@@ -322,7 +322,10 @@ def _carried(required: Iterable[str]) -> list[Validator[Any]]:
     return [has(key) for key in required if key.endswith("?")]
 
 
-def _field(key: str) -> str:
+def _field(key: object) -> str:
+    if not isinstance(key, str):
+        msg = f"property name {key!r} is no string, as a JSON object's every key is"
+        raise Unsupported(msg)
     # Scan only a key holding a code point past ASCII, as no surrogate is one: `isascii`
     # reads a flag the string carries, and the scan reads each character in Python.
     if not key.isascii() and any(ord(ch) in _SURROGATES for ch in key):
@@ -1164,7 +1167,8 @@ class Compiler:
     ) -> list[Case]:
         cases = [_NOTHING]
         for key, node in dependents.items():
-            present = [([has(key), *conds], done) for conds, done in self._inside(node, here, seen)]
+            held = has(_field(key))
+            present = [([held, *conds], done) for conds, done in self._inside(node, here, seen)]
             cases = _product(cases, [*present, _NOTHING])
         return cases
 
@@ -2469,6 +2473,9 @@ def _search(pattern: str, written: dict[str, set[str]] | None = None) -> Validat
     under the schema's text; the parts a lookaround is read as are not the pattern, and a
     failure names the part.
     """
+    if not isinstance(pattern, str):
+        msg = f"pattern {pattern!r} is no string, as a JSON object's every key is"
+        raise Unsupported(msg)
     try:
         if "(?=" not in pattern and "(?!" not in pattern:
             return _one_text(pattern, written)

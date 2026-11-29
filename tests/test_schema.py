@@ -2793,7 +2793,61 @@ _DEFINED = {
 }
 
 
+def _patterned(depth):
+    value = {"type": "string"} if depth == 0 else _patterned(depth - 1)
+    patterns = {f"^{c}": value for c in "abcd"}
+    return {"type": "object", "patternProperties": patterns, "additionalProperties": False}
+
+
 class TestPastTheLimit:
+    @pytest.mark.parametrize(
+        ("schema", "options", "admitted", "refused"),
+        [
+            (
+                # Past the limit by clauses, `t`'s patterns are predicates, and `^b`'s
+                # reaches `t` again, so it is compiled again at membership.
+                {
+                    "$defs": {
+                        "t": {
+                            "type": "object",
+                            "patternProperties": {"^a": _patterned(4), "^b": {"$ref": "#/$defs/t"}},
+                        }
+                    },
+                    "$ref": "#/$defs/t",
+                },
+                (False, False),
+                [{"b": {}}, {"b": {"b": {}}}],
+                [{"b": 1}],
+            ),
+            (
+                # Past it by both, `t`'s `oneOf` is counted, and its second branch reaches `t`.
+                {
+                    "$defs": {
+                        "t": {
+                            "oneOf": [
+                                _nested_one_of(6),
+                                {"type": "object", "properties": {"next": {"$ref": "#/$defs/t"}}},
+                            ]
+                        }
+                    },
+                    "$ref": "#/$defs/t",
+                },
+                (False, True),
+                [{}, {"next": {}}, {"next": {"next": {}}}],
+                [{"next": "s"}],
+            ),
+        ],
+        ids=["by clauses", "exactly"],
+    )
+    def test_a_set_compiled_again_at_membership_is_read_the_way_its_compiler_reads(
+        self, schema, options, admitted, refused
+    ):
+        # Read the default way, each set compiled again is past valgebra's limit.
+        compiler, s = compile_with_fallbacks(schema, schema)
+        assert (compiler.by_clauses, compiler.by_predicate) == options
+        assert [s.is_valid(v) for v in admitted] == [True] * len(admitted)
+        assert [s.is_valid(v) for v in refused] == [False] * len(refused)
+
     def test_a_one_of_past_the_limit_is_counted_at_membership(self):
         import jsonschema  # noqa: PLC0415 - the second implementation, a test dependency
 

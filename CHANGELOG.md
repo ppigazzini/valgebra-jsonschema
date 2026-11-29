@@ -6,6 +6,16 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `Compiler.at` returns the schema object a keyword sits in at a location ending on that keyword,
+  one holding a subschema as `additionalProperties`, `items`, `not`, `contains` or
+  `unevaluatedProperties` does among them, as its docstring and the recipes page state and
+  python-jsonschema's `ValidationError.schema` gives: a location names the validating keyword
+  (draft 2020-12, section 12.3.1). `at("/additionalProperties")` returned the `false` it holds;
+  a location ending on a member of a map or a list of subschemas, or on `$ref`, still returns the
+  subschema it names.
+
 ## [0.0.11] - 2026-11-29
 
 A release of four fixes, tested on valgebra 0.0.37. A schema holding an object key that is no

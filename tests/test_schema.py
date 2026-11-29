@@ -11,6 +11,7 @@ from collections.abc import Callable
 from fractions import Fraction
 from typing import Annotated, Any, ClassVar
 
+import jsonschema
 import pytest
 from annotated_types import MinLen
 from valgebra import Regex, ValidationError, Validator, complement, intersection, nothing, union
@@ -3685,6 +3686,45 @@ class TestLocated:
             for keyword, where in compiler.keywords_failed(value, path):
                 held = compiler.at(where)
                 assert held is False or (isinstance(held, dict) and keyword in held)
+
+    @pytest.mark.parametrize(
+        ("schema", "value"),
+        [
+            ({"properties": {"a": {}}, "additionalProperties": False}, {"a": 1, "b": 2}),
+            ({"prefixItems": [{}], "items": False}, [1, 2]),
+            ({"not": {"type": "integer"}}, 1),
+            ({"contains": {"type": "string"}}, [1]),
+            ({"properties": {"a": {}}, "unevaluatedProperties": False}, {"a": 1, "b": 2}),
+        ],
+    )
+    def test_a_location_ending_on_a_keyword_holding_a_subschema_gives_the_object_holding_it(
+        self, schema: dict[str, Any], value: object
+    ):
+        # A failure's location names the validating keyword (draft 2020-12, section 12.3.1),
+        # so `at` gives the object it sits in, as python-jsonschema gives the failure's schema,
+        # and not the subschema the keyword holds.
+        compiler = Compiler(schema)
+        with pytest.raises(ValidationError) as refused:
+            compiler.compile(schema).validate(value)
+        location = compiler.located(refused.value.errors[0], value)["keywordLocation"]
+        assert isinstance(location, str)
+        assert compiler.at(location) is schema
+        (reference,) = jsonschema.Draft202012Validator(schema).iter_errors(value)
+        assert reference.schema is schema
+
+    def test_a_location_ending_on_a_reference_or_a_member_gives_the_subschema_it_names(self):
+        # A location ending on `$ref` names the schema the reference resolves to, as evaluation
+        # reads it; one ending on a member of a map or a list of subschemas names that member.
+        schema = {
+            "$defs": {"no": False},
+            "properties": {"x": {"$ref": "#/$defs/no"}},
+            "allOf": [{"minimum": 0}, False],
+        }
+        compiler = Compiler(schema)
+        assert compiler.at("/properties/x/$ref") is False
+        assert compiler.at("/properties/x") is schema["properties"]["x"]
+        assert compiler.at("/allOf/1") is False
+        assert compiler.at("/allOf/0/minimum") is schema["allOf"][0]
 
     def test_a_location_ending_on_a_subschema_gives_it_and_one_naming_nothing_is_refused(self):
         compiler = Compiler(self.ARM)

@@ -1350,10 +1350,13 @@ class Compiler:
         Such a location passes through ``$ref`` as through a keyword, so a JSON Pointer walk of
         the document may not resolve it (draft 2020-12, section 12.3.1); each ``$ref`` on the way
         is resolved here against the base URI around it, as evaluation resolved it. A location
-        ending on a keyword returns the schema object the keyword sits in, as python-jsonschema's
-        ``ValidationError.schema`` gives the schema its failing keyword sits in; one ending on a
-        subschema, as a ``false`` under ``properties``, returns that subschema, and the empty
-        pointer the root. Raises `Unsupported` for a location naming nothing in the document.
+        ending on a keyword returns the schema object the keyword sits in, a keyword holding a
+        subschema as ``additionalProperties`` does among them, since the location names the
+        validating keyword (draft 2020-12, section 12.3.1), as python-jsonschema's
+        ``ValidationError.schema`` gives the schema its failing keyword sits in. One ending on a
+        member of a map or a list of subschemas, as a ``false`` under ``properties``, returns
+        that subschema, one ending on ``$ref`` the schema it names, and the empty pointer the
+        root. Raises `Unsupported` for a location naming nothing in the document.
         """
         return self._walked(location)[0]
 
@@ -1381,23 +1384,27 @@ class Compiler:
             raise Unsupported(msg)
         node, base, pointer, kind = self.root, self._root_base, "", "schema"
         holder: object
+        # Whether the last step names a keyword, rather than a member of a map or a list of
+        # subschemas or a `$ref`'s target.
+        keyword = False
         for raw in location.split("/")[1:]:
             step = raw.replace("~1", "/").replace("~0", "~")
             if kind == "schema" and isinstance(node, dict) and step == "$ref" and step in node:
                 # The target's place is its resource's, its own `$id` already read there.
                 node, base = self._locate(node["$ref"], base)
                 base, pointer = self._places().get(id(node), (base, None))
+                keyword = False
                 continue
             if kind == "schema" and isinstance(node, dict) and step in node:
                 holder, node = node, node[step]
-                kind = _HOLDS.get(step)
+                kind, keyword = _HOLDS.get(step), True
             elif kind == "map" and isinstance(node, dict) and step in node:
-                node, kind = node[step], "schema"
+                node, kind, keyword = node[step], "schema", False
             elif kind == "list" and isinstance(node, list) and _INDEX.fullmatch(step):
                 if int(step) >= len(node):
                     msg = f"location {location!r} names nothing in the document"
                     raise Unsupported(msg)
-                node, kind = node[int(step)], "schema"
+                node, kind, keyword = node[int(step)], "schema", False
             else:
                 msg = f"location {location!r} names nothing in the document"
                 raise Unsupported(msg)
@@ -1405,9 +1412,9 @@ class Compiler:
                 pointer = f"{pointer}/{raw}"
             if kind == "schema" and isinstance(node, dict) and "$id" in node:
                 base, pointer = _within(base, node), ""
-        # A location ending on a keyword, one holding schemas as `oneOf` does among them, names
-        # the keyword: the object holding it is the one returned.
-        found = node if kind == "schema" else holder
+        # A location ending on a keyword names it, one holding schemas as `oneOf` does or one
+        # subschema as `not` does among them: the object holding it is the one returned.
+        found = holder if keyword else node
         if pointer is None or ":" not in base:
             return found, None
         return found, f"{base}#{quote(pointer, safe=_FRAGMENT)}"

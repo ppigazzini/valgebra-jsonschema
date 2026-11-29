@@ -295,6 +295,52 @@ class TestUnevaluated:
         assert [s.is_valid(v) for v in admitted] == [True] * len(admitted)
         assert [s.is_valid(v) for v in refused] == [False] * len(refused)
 
+    @pytest.mark.parametrize(
+        ("schema", "admitted", "refused"),
+        [
+            (
+                {"anyOf": [{"$ref": "#/$defs/a"}], "properties": {}},
+                [{"a": 1}],
+                [{"b": 1}],
+            ),
+            (
+                {"properties": {"k": True}, "dependentSchemas": {"k": {"$ref": "#/$defs/a"}}},
+                [{"k": 1, "a": 1}],
+                [{"a": 1}],
+            ),
+        ],
+        ids=["anyOf", "dependentSchemas"],
+    )
+    def test_a_key_a_subschema_evaluates_through_a_reference_is_evaluated(
+        self, schema, admitted, refused
+    ):
+        defs = {"a": {"properties": {"a": True}}}
+        s = compile_schema({"$defs": defs, **schema, "unevaluatedProperties": False})
+        assert [s.is_valid(v) for v in admitted] == [True] * len(admitted)
+        assert [s.is_valid(v) for v in refused] == [False] * len(refused)
+
+    def test_an_item_a_contains_through_a_reference_holds_is_evaluated(self):
+        s = compile_schema(
+            {
+                "$defs": {"n": {"type": "integer"}},
+                "contains": {"$ref": "#/$defs/n"},
+                "unevaluatedItems": False,
+            }
+        )
+        assert s.is_valid([1, 2])
+        assert not s.is_valid([1, "a"])
+
+    def test_sixty_four_cases_are_read(self):
+        # Six `oneOf`s of two branches each are 64 cases, the most an `unevaluated*` reads.
+        s = compile_schema(
+            {
+                "allOf": [{"oneOf": [_keyed("a", 1), _keyed("b", 1)]}] * 6,
+                "unevaluatedProperties": False,
+            }
+        )
+        assert s.is_valid({"a": 1})
+        assert not s.is_valid({"a": 1, "c": 1})
+
     def test_a_key_an_if_and_its_branches_evaluate_through_references_is_evaluated(self):
         defs = {
             "k": {"properties": {"k": {"const": 1}}, "required": ["k"]},
@@ -1744,8 +1790,11 @@ def test_below_reads_no_keyword_it_cannot_narrow_by_as_narrowing():
     # `not` and a lone `if` constrain the field, but no subschema holds what they leave.
     for schema in ({"not": {"properties": {"f": {"type": "string"}}}}, {"if": True, "then": {}}):
         assert Compiler(schema).below(("f",)).is_equivalent(compile_schema(True))
-    with pytest.raises(Unsupported):
+    with pytest.raises(Unsupported, match=r"^a draft-07 document is read through `upgrade` first$"):
         Compiler({"$schema": "http://json-schema.org/draft-07/schema#"}).below(("f",))
+    newer = {"$schema": "https://json-schema.org/draft/2019-09/schema"}
+    with pytest.raises(Unsupported, match=r"^a draft-2019-09 document is read through"):
+        Compiler(newer).below(("f",))
     with pytest.raises(UnsupportedDialect, match="this dialect is not supported"):
         Compiler({"$schema": "https://example.com/dialect"}).below(("f",))
 

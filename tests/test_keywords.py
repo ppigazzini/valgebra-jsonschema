@@ -109,6 +109,21 @@ def test_a_dialect_leaving_out_an_asserting_vocabulary_is_refused() -> None:
         compile_schema({"$schema": META}, documents=documents, vocabularies={ROBOT: UNIT})
 
 
+@pytest.mark.parametrize("supplied", ["https://example.com/metaX", "https://example.com/metaX#"])
+def test_a_meta_schema_is_found_by_its_uri_with_or_without_an_empty_fragment(supplied: str) -> None:
+    documents = {supplied: _meta({**STANDARD, ROBOT: False})}
+    schema = {"$schema": "https://example.com/metaX#", **QUATERNION}
+    assert compile_schema(schema, documents=documents).is_valid([0, 0, 0, 5])
+
+
+def test_an_older_drafts_uri_names_that_draft_whatever_document_it_is_supplied_with() -> None:
+    draft7 = "http://json-schema.org/draft-07/schema#"
+    documents = {draft7: {"$vocabulary": {}}}
+    reading = compile_schema({"$schema": draft7, "maximum": 3}, documents=documents)
+    assert reading.is_valid(2)
+    assert not reading.is_valid(4)
+
+
 def test_a_meta_schema_no_document_holds_is_refused_as_before() -> None:
     with pytest.raises(UnsupportedDialect, match="this dialect is not supported"):
         compile_schema({"$schema": META, **QUATERNION}, vocabularies={ROBOT: UNIT})

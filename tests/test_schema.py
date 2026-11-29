@@ -1946,6 +1946,107 @@ def test_four_branches_of_an_any_of_beside_unevaluated_properties_are_read():
     assert not s.is_valid({"b": 1})
 
 
+def test_an_integer_a_float_rounds_has_no_float_spelling():
+    assert spellings(2**53 + 1) == [2**53 + 1]
+
+
+def test_a_type_list_naming_no_kind_lists_no_constants():
+    assert constants({"enum": [1], "type": ["foo"]}) is None
+
+
+def test_upgrade_reads_draft_07_by_default():
+    assert upgrade({"items": [_STR]}) == {"prefixItems": [_STR]}
+
+
+def test_an_embedded_resource_declaring_another_dialect_is_refused_in_its_words():
+    draft7 = "http://json-schema.org/draft-07/schema#"
+    schema = {"$defs": {"e": {"$id": "http://e/e", "$schema": draft7}}, "$ref": "#/$defs/e"}
+    words = "keyword '$id' starts a resource that declares another dialect"
+    with pytest.raises(Unsupported, match=f"^{re.escape(words)}$"):
+        compile_schema(schema)
+
+
+def test_a_pattern_opening_on_a_quantifier_is_refused():
+    with pytest.raises(Unsupported, match="quantifier with nothing to repeat"):
+        compile_schema({"pattern": "*a"})
+
+
+def test_a_bound_of_2_53_is_written_in_full_and_a_fractional_step_in_no_words():
+    assert admitted({"type": "integer", "maximum": 2**53}) == [
+        "an integer of at most 9007199254740992"
+    ]
+    assert admitted({"type": "integer", "multipleOf": 0.5}) is None
+
+
+def test_an_id_with_an_empty_fragment_is_its_base():
+    inner = {"$id": "http://e/e#", "$defs": {"a": _STR}, "$ref": "#/$defs/a"}
+    s = compile_schema({"$defs": {"e": inner}, "$ref": "#/$defs/e"})
+    assert s.is_valid("s")
+    assert not s.is_valid(1)
+
+
+def test_what_an_all_of_member_evaluates_reads_its_references_under_its_own_base():
+    member = {"$id": "http://e/m", "$defs": {"p": _EVALUATES_A}, "$ref": "#/$defs/p"}
+    s = compile_schema({"allOf": [member], "unevaluatedProperties": False})
+    assert s.is_valid({"a": 1})
+    assert not s.is_valid({"b": 1})
+
+
+def test_whether_a_definition_reaches_itself_is_asked_of_each():
+    # `a` reaches nothing; `t`, at the same base, reaches itself and is a fixpoint.
+    defs = {
+        "a": {"type": "string", "maxLength": 2},
+        "t": {"type": "object", "properties": {"n": {"$ref": "#/$defs/t"}}},
+    }
+    refs = {"x": {"$ref": "#/$defs/a"}, "y": {"$ref": "#/$defs/t"}}
+    s = compile_schema({"$defs": defs, "properties": refs})
+    assert s.is_valid({"y": {"n": {}}})
+    assert not s.is_valid({"y": {"n": 1}})
+
+
+def test_a_reference_naming_nothing_leaves_the_others_read_for_a_cycle():
+    # The string under `default` looks like a reference and names nothing; the one under
+    # `properties` reaches `t` again.
+    t = {
+        "default": {"$ref": "#/nowhere"},
+        "type": "object",
+        "properties": {"n": {"$ref": "#/$defs/t"}},
+    }
+    s = compile_schema({"$defs": {"t": t}, "$ref": "#/$defs/t"})
+    assert s.is_valid({"n": {"n": {}}})
+    assert not s.is_valid({"n": 1})
+
+
+def test_a_format_read_by_predicate_is_named_as_the_opaque_keyword():
+    compiler = Compiler({"format": "email"}, assert_format=True)
+    compiler.compile(compiler.root)
+    assert compiler.opaque == {"format email"}
+
+
+def test_the_dynamic_scope_kept_counts_each_dynamic_anchor_once():
+    tree = {
+        "$id": "http://example.com/tree",
+        "$dynamicAnchor": "node",
+        "type": "object",
+        "properties": {"children": {"items": {"$dynamicRef": "#node"}}},
+    }
+    strict = {"$id": "http://example.com/strict", "$dynamicAnchor": "node", "$ref": "tree"}
+    compiler = Compiler(strict, documents={"http://example.com/tree": tree})
+    compiler.compile(strict)
+    assert compiler.dynamic_anchors("node") == 2
+
+
+def test_an_applicator_inside_an_embedded_resource_is_asked_under_its_base():
+    # The `anyOf` is asked whether it holds as a set of its own, under x's base.
+    x = {"$id": "http://e/x", "$defs": {"s": _STR}, "anyOf": [False, {"$ref": "#/$defs/s"}]}
+    compiler = Compiler({"$id": "http://e/r", "properties": {"x": x}})
+    assert compiler.keywords_failed({"x": 1}, ("x",)) == [
+        ("anyOf", "/properties/x/anyOf"),
+        ("anyOf", "/properties/x/anyOf/0"),
+        ("type", "/properties/x/anyOf/1/$ref/type"),
+    ]
+
+
 def test_two_hundred_definitions_compile_in_place():
     # Each fixpoint is a valgebra definition, and a set admits 128.
     schema = {

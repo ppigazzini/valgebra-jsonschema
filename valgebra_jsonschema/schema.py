@@ -379,7 +379,8 @@ def _body(parts: list[object]) -> Validator[Any]:
     """
     if len(parts) == 1 and isinstance(only := parts[0], Validator):
         return only
-    return intersection(*parts) if parts else anything
+    # valgebra's meet of none is `anything`.
+    return intersection(*parts)
 
 
 def _past_valgebras_limit(exc: ValueError) -> Unsupported:
@@ -888,7 +889,7 @@ class Compiler:
             if name not in bound:
                 self._bound[id(node), around] = (node, around)
                 added.append((name, (id(node), around)))
-        return tuple(sorted((*scope, *added))) if added else scope
+        return tuple(sorted((*scope, *added)))
 
     def dynamic_target(
         self, reference: str, base: str | None = None
@@ -1705,7 +1706,8 @@ class Compiler:
 
     def _resource(self, uri: str, reference: str) -> tuple[object, str]:
         """Return the resource ``uri`` names, and the base URI around it."""
-        if uri == self._root_base and not self._indexed:
+        # The index records the root at its own base first: it is named alike before and after.
+        if uri == self._root_base:
             return self.root, ""
         if uri in self._claimed_twice:
             msg = (
@@ -2115,8 +2117,7 @@ def _items(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
     rest = c.compile(s["items"]) if "items" in s else JSON
     if not prefix:
         return c.guard("array", Validator([rest, ...]))
-    shapes: list[object] = [Validator([])]
-    shapes += [fixed(prefix[:n]) for n in range(1, len(prefix))]
+    shapes: list[object] = [fixed(prefix[:n]) for n in range(len(prefix))]
     shapes.append(Validator([*prefix, rest, ...]))
     return c.guard("array", union(*shapes))
 

@@ -1738,7 +1738,7 @@ class Compiler:
             return self._anchors[uri, fragment]
         for raw in fragment.split("/")[1:]:
             part = raw.replace("~1", "/").replace("~0", "~")
-            inside = _within(around, node) if isinstance(node, dict) and "$id" in node else around
+            inside = _within(around, node)
             if isinstance(node, dict) and part in node:
                 node = node[part]
             elif isinstance(node, dict) and part == "items" and "prefixItems" in node:

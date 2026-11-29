@@ -373,6 +373,13 @@ class TestUnevaluated:
         refused = ({"k": 1, "b": 1}, {"a": 1}, {"k": 2, "b": 1})
         assert [s.is_valid(v) for v in refused] == [False, False, False]
 
+    def test_a_count_of_contained_items_is_named_as_the_opaque_keyword_pair(self):
+        compiler = Compiler({"contains": _INT, "minContains": 2})
+        s = compiler.compile(compiler.root)
+        assert compiler.opaque == {"minContains/maxContains"}
+        assert s.is_valid([1, 2])
+        assert not s.is_valid([1, "a"])
+
     def test_an_item_is_evaluated_by_a_prefix_or_a_contains(self):
         s = compile_schema(
             {"prefixItems": [_STR], "contains": {"const": 9}, "unevaluatedItems": False}
@@ -1260,6 +1267,21 @@ class TestFinite:
         listed = finite({"enum": [1, 2], "$ref": "#/$defs/big"}, root)
         assert _spelled_as(listed) == ["2", "2.0"]
 
+    def test_a_listed_schema_inside_an_all_of_reads_its_references_in_the_root(self):
+        root = {"$defs": {"big": {"minimum": 2}}}
+        listed = finite({"allOf": [{"enum": [1, 2], "$ref": "#/$defs/big"}]}, root)
+        assert _spelled_as(listed) == ["2", "2.0"]
+
+    def test_a_listed_schema_with_no_root_given_is_its_own(self):
+        schema = {"enum": [1, 2], "$ref": "#/$defs/big", "$defs": {"big": {"minimum": 2}}}
+        assert _spelled_as(finite(schema)) == ["2", "2.0"]
+
+    def test_an_all_of_nested_to_the_last_compiled_depth_lists_its_values(self):
+        schema: object = {"enum": [1]}
+        for _ in range(schema_module.MAX_SCHEMA_DEPTH - 1):
+            schema = {"allOf": [schema]}
+        assert _spelled_as(finite(schema)) == ["1", "1.0"]
+
     def test_an_all_of_nested_past_valgebras_depth_lists_nothing(self):
         schema: object = {"enum": [1]}
         for _ in range(schema_module.MAX_SCHEMA_DEPTH + 1):
@@ -1731,6 +1753,46 @@ def test_an_integral_step_past_the_exact_ones_is_its_integer():
     assert s.is_valid(2e30)
 
 
+@pytest.mark.parametrize(
+    ("root", "schema"),
+    [
+        (True, {"$id": "http://e/x", "type": "string"}),
+        (
+            {"$schema": "http://json-schema.org/draft-07/schema#"},
+            {
+                "$id": "http://e/x",
+                "$schema": "http://json-schema.org/draft-07/schema#",
+                "type": "string",
+            },
+        ),
+    ],
+    ids=["a root that is no object", "a root naming another dialect"],
+)
+def test_an_embedded_resource_in_the_roots_dialect_reads_as_its_keywords_do(root, schema):
+    s = Compiler(root).compile(schema)
+    assert s.is_valid("a")
+    assert not s.is_valid(1)
+
+
+def test_an_anchor_inside_items_and_a_prefix_names_its_schema():
+    s = compile_schema(
+        {
+            "items": {"$anchor": "i", **_STR},
+            "prefixItems": [{"$anchor": "p", **_INT}],
+            "properties": {"a": {"$ref": "#i"}, "b": {"$ref": "#p"}},
+        }
+    )
+    assert [s.is_valid(v) for v in ({"a": "s"}, {"b": 1})] == [True, True]
+    assert [s.is_valid(v) for v in ({"a": 1}, {"b": "s"})] == [False, False]
+
+
+@pytest.mark.parametrize("reference", ["#/nothing", "#/prefixItems/1"])
+def test_a_pointer_past_what_the_document_holds_names_nothing(reference):
+    schema = {"prefixItems": [_STR], "properties": {"a": {"$ref": reference}}}
+    with pytest.raises(Unsupported, match=re.escape(f"$ref {reference!r} names nothing in the")):
+        compile_schema(schema)
+
+
 def test_two_hundred_definitions_compile_in_place():
     # Each fixpoint is a valgebra definition, and a set admits 128.
     schema = {
@@ -1908,6 +1970,7 @@ _TAG = {"enum": ["a", "b"]}
         ({"enum": [[1, 2], [3], "x"]}, (ITEM,), {"enum": [1, 2, 3]}),
         ({"enum": [{"f": {"g": 1}}, {"f": 2}, 3]}, ("f", "g"), {"const": 1}),
         ({"$defs": {"s": _STR}, "properties": {"f": {"$ref": "#/$defs/s"}}}, ("f",), _STR),
+        ({"const": {"f": [1]}}, ("f",), {"const": [1]}),
         ({"properties": {"f": False}}, ("f", "g"), False),
         (
             {"oneOf": [{"properties": {"f": {"const": 1}}}, {"properties": {"f": {"const": 2}}}]},
@@ -1951,6 +2014,7 @@ _TAG = {"enum": ["a", "b"]}
         "items listed arrays hold",
         "a field of a field listed objects hold",
         "a field a reference declares",
+        "a field a listed object holds",
         "a field below one no value holds",
         "a field each branch of a oneOf declares",
         "a field every member of an allOf narrows",
@@ -2997,6 +3061,19 @@ class TestKeys:
         leaf = {"a": {"b": {"c": {"d": {"a": "s"}}}}}
         assert compiled.is_valid(leaf)
         assert not compiled.is_valid({"e": 1})
+
+    def test_a_key_no_pattern_of_a_predicate_matches_takes_the_additional_schema(self):
+        patterns = {f"^p{i}": {"type": "integer"} for i in range(5)}
+        typed = compile_schema({"patternProperties": patterns, "additionalProperties": _STR})
+        assert typed.is_valid({"z": "s"})
+        assert not typed.is_valid({"z": 1})
+        assert compile_schema({"patternProperties": patterns}).is_valid({"z": 1})
+
+    def test_a_pattern_read_by_predicate_is_recorded_by_the_text_valgebra_reads(self):
+        # A failure is named by the schema's own text of a pattern, read back from here.
+        compiler = Compiler({"patternProperties": {"^x": _INT}}, by_clauses=False)
+        compiler.compile(compiler.root)
+        assert compiler.patterns == {"(?s:.*)(?:^x)(?s:.*)": {"^x"}}
 
     def test_a_predicate_past_the_cells_reads_properties_and_required(self):
         # Five patterns are past what the cells hold, so the object is checked by a callback:

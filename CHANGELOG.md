@@ -15,6 +15,12 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   (draft 2020-12, section 12.3.1). `at("/additionalProperties")` returned the `false` it holds;
   a location ending on a member of a map or a list of subschemas, or on `$ref`, still returns the
   subschema it names.
+- `Compiler.located` names no keyword for a failure no schema makes, a value nested past
+  valgebra's depth bound, one holding itself, one changed while the walk read it or a document the
+  parser refused, and returns it without searching the schema. It named `type` for a JSON document
+  the parser refused, and a keyword deep in the walk for a value past the bound, read again on a
+  value no keyword had refused; on a filter nested 95 levels the search took 2.4 ms where the
+  check takes 0.4.
 
 ## [0.0.11] - 2026-11-29
 

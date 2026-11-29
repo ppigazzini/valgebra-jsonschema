@@ -3712,6 +3712,58 @@ class TestLocated:
         (reference,) = jsonschema.Draft202012Validator(schema).iter_errors(value)
         assert reference.schema is schema
 
+    @pytest.mark.parametrize(
+        ("code", "named"),
+        [
+            ("recursion_limit", None),
+            ("recursion_loop", None),
+            ("mutated_during_validation", None),
+            ("json_invalid", None),
+            ("int_type", ("type", "/properties/a/type")),
+        ],
+    )
+    def test_a_failure_no_schema_makes_is_named_by_no_keyword(
+        self, code: str, named: tuple[str, str] | None
+    ):
+        # The four codes are valgebra's walk's and parser's, made by no schema: a keyword read
+        # on the value again, `a`'s `type` here, did not make the failure, and is not named.
+        schema = {"properties": {"a": {"type": "integer"}}}
+        failure = {"code": code, "path": ("a",), "message": "", "expected": ""}
+        found = Compiler(schema).located(failure, {"a": "x"})
+        if named is None:
+            assert found == failure
+        else:
+            assert (found["keyword"], found["keywordLocation"]) == named
+
+    def test_a_document_refused_or_nested_past_the_bound_is_located_without_a_search(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        # A document the parser refused, and a value past the walk's depth bound, reach
+        # `located` as valgebra reports them, and no keyword is searched for either.
+        nested = {
+            "$defs": {"n": {"type": "object", "properties": {"x": {"$ref": "#/$defs/n"}}}},
+            "$ref": "#/$defs/n",
+        }
+        compiler = Compiler(nested)
+        validator = compiler.compile(nested)
+        deep: dict[str, object] = {}
+        node = deep
+        for _ in range(400):
+            node["x"] = node = {}
+        refused = []
+        for check in (lambda: validator.validate_json(b'{"x": '), lambda: validator.validate(deep)):
+            with pytest.raises(ValidationError) as caught:
+                check()
+            refused.append(caught.value.errors[0])
+        assert [failure["code"] for failure in refused] == ["json_invalid", "recursion_limit"]
+
+        def searched(*_: object) -> list[tuple[str, str]]:
+            raise AssertionError
+
+        monkeypatch.setattr(compiler, "keywords_failed", searched)
+        for failure in refused:
+            assert compiler.located(failure, deep) == dict(failure)
+
     def test_a_location_ending_on_a_reference_or_a_member_gives_the_subschema_it_names(self):
         # A location ending on `$ref` names the schema the reference resolves to, as evaluation
         # reads it; one ending on a member of a map or a list of subschemas names that member.

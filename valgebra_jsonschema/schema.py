@@ -1332,9 +1332,15 @@ class Compiler:
         The failure gains ``keyword`` and ``keywordLocation``, the first of `keywords_failed`
         at its ``path``, as JSON Schema's output names an error (draft 2020-12, section 12.3),
         the location a JSON Pointer from the root, the empty pointer the root itself; a
-        failure no keyword is found for gains neither. Every other key is valgebra's.
+        failure no keyword is found for gains neither. A failure whose code no schema makes
+        gains neither without a search: a value nested past the walk's bound, one holding
+        itself, one changed while the walk read it, and a document the parser refused before
+        any schema saw it, each valgebra's walk or parser reports, and a keyword read on the
+        value again would name one that did not make it. Every other key is valgebra's.
         """
         out = dict(failure)
+        if failure.get("code") in _NO_KEYWORD:
+            return out
         path = failure.get("path")
         found = self.keywords_failed(instance, path if isinstance(path, tuple) else ())
         if found:
@@ -3476,6 +3482,13 @@ def _same(a: object, b: object) -> bool:
 
 
 _ONE = frozenset({"not", "if", "then", "else", "additionalProperties", "contains", "propertyNames"})
+#: The codes valgebra's walk and parser write for a failure no schema makes (its error model,
+#: "The set of codes"): a value nested past the walk's bound, one holding itself, one changed
+#: while the walk read it, a document the parser refused. `Compiler.located` names no keyword
+#: for one.
+_NO_KEYWORD = frozenset(
+    {"recursion_limit", "recursion_loop", "mutated_during_validation", "json_invalid"}
+)
 #: The keywords holding one subschema beside those `_ONE` names: draft 2020-12's ``items``,
 #: the two ``unevaluated`` keywords and ``contentSchema``.
 _ONE_BESIDE = frozenset({"items", "unevaluatedItems", "unevaluatedProperties", "contentSchema"})

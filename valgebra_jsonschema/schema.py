@@ -3160,7 +3160,9 @@ def finite(schema: object, root: object = None, depth: int = 0) -> list[Any] | N
     """
     if not isinstance(schema, dict):
         return [] if schema is False else None
-    if depth > MAX_SCHEMA_DEPTH:
+    # Counted from 0, the object at `MAX_SCHEMA_DEPTH` is the first past the depth
+    # `Compiler._compile_object` takes, so no compiled schema holds it.
+    if depth >= MAX_SCHEMA_DEPTH:
         return None
     if "enum" in schema:
         listed = list(schema["enum"])

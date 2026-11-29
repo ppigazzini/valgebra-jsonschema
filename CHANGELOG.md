@@ -13,6 +13,9 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   `Unsupported`, naming the key, since no JSON object holds one, where 0.0.10 raised
   `AttributeError` or `TypeError`; `Compiler.below` and `keywords_failed` refuse a
   `patternProperties` key alike.
+- `finite` lists nothing for an `allOf` nested 128 deep, the first depth the compiler
+  refuses, where 0.0.10 raised `Unsupported` from that compile; 127 deep it lists the values,
+  and past 128 it listed nothing already.
 
 ## [0.0.10] - 2026-11-29
 

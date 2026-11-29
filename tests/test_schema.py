@@ -1282,10 +1282,16 @@ class TestFinite:
             schema = {"allOf": [schema]}
         assert _spelled_as(finite(schema)) == ["1", "1.0"]
 
-    def test_an_all_of_nested_past_valgebras_depth_lists_nothing(self):
+    @pytest.mark.parametrize(
+        "depth", [schema_module.MAX_SCHEMA_DEPTH, schema_module.MAX_SCHEMA_DEPTH + 1]
+    )
+    def test_an_all_of_nested_past_valgebras_depth_lists_nothing(self, depth):
+        # The compiler refuses the schema at that depth, as a root and as a subschema.
         schema: object = {"enum": [1]}
-        for _ in range(schema_module.MAX_SCHEMA_DEPTH + 1):
+        for _ in range(depth):
             schema = {"allOf": [schema]}
+        with pytest.raises(Unsupported, match="nests past"):
+            Compiler({}).compile(schema)
         assert finite(schema) is None
 
 

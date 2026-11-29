@@ -1738,6 +1738,8 @@ class TestLookaheads:
             ("^(?!pattern$).*$", ["patterns", ""], ["pattern"]),
             ("^(?=[^=]+$)(?!\\s+$)(.|\\n)+$", ["ab", " a "], ["a=b", "   "]),
             ("^((?!mode)(?!Mode).)*$", ["abc", ""], ["a mode b", "Moder", "a\nb"]),
+            ("^(?=a)\\w+$", ["ab"], ["ba"]),
+            ("^(?:(?!ab).)*$", ["ba", ""], ["xab"]),
         ],
     )
     def test_a_lookahead_opening_a_pattern_or_tempering_its_dot_is_a_set(
@@ -1755,6 +1757,8 @@ class TestLookaheads:
             "^((?!x?).)*$",  # `x?` matches the empty string
             "^((?!\\b$).)*$",  # `\b$` matches at the end of "ab" alone, which the loop never tests
             "^((?!a).)+$",  # the loop runs once at least
+            "^((?!\\ba).)*$",  # a boundary opening the body asserts a position
+            "^((?!a\\b).)*$",  # and one closing it
             "a(?!b)",  # a lookahead past the start
         ],
     )
@@ -1871,6 +1875,86 @@ class TestEcmaDialect:
         with pytest.raises(Unsupported, match=re.escape(f"pattern {pattern!r} {refusal}")):
             compile_schema({"pattern": pattern})
 
+    @pytest.mark.parametrize(
+        ("pattern", "written"),
+        [
+            (r"^a{2}\u{41}$", r"^a{2}\x{41}$"),
+            (r"\u{41}\u{42}", r"\x{41}\x{42}"),
+            (r"\u{41}b", r"\x{41}b"),
+            (r"\u{10FFFF}", r"\x{10FFFF}"),
+            ("\\u0041b", r"\x{41}b"),
+            ("\\uD83D\\uDE00a", r"\x{1F600}a"),
+            # A lead surrogate pairs with a trail alone, and with no `\u` before it.
+            ("\\u0041\\uDE00", r"\x{41}\x{DE00}"),
+            (r"\uD83DxxDE00", r"\x{D83D}xxDE00"),
+            (r"\P{L}", r"\P{L}"),
+            (r"[\p{L}\p{N}]", r"[\p{L}\p{N}]"),
+            (r"[a-]", r"[\x{61}\x{2D}]"),
+            (r"[a-a]", r"[\x{61}]"),
+            (r"[\b]", r"[\x{8}]"),
+            (r"a\-b", r"a\x{2D}b"),
+            ("X*", "X*"),
+            ("a{", r"a\x{7B}"),
+            ("a}", r"a\x{7D}"),
+            ("a]", r"a\x{5D}"),
+            (r"\x41b", r"\x{41}b"),
+            (r"\cAb", r"\x{1}b"),
+            (r"\p{gc=L}", r"\p{gc=L}"),
+            (r"\p{General_Category=Lu}", r"\p{General_Category=Lu}"),
+            ("a{2,2}", "a{2,2}"),
+            ("a+?b", "a+?b"),
+            # `[]` holds nothing and `[^]` everything; a `]` right after `[^` closes the class.
+            ("[]a", r"[^\s\S]a"),
+            ("[^]a", "(?s:.)a"),
+            ("a[^]]x", r"a(?s:.)\x{5D}x"),
+            (r"[\]]x", r"[\x{5D}]x"),
+        ],
+    )
+    def test_each_reading_is_written_in_valgebra_s_dialect(self, pattern, written):
+        assert schema_module.ecma(pattern) == written
+
+    @pytest.mark.parametrize(
+        ("pattern", "what"),
+        [
+            (r"\u{}", r"a malformed \u{...} escape"),
+            (r"\u{110000}", r"a malformed \u{...} escape"),
+            (r"\u{12", r"a malformed \u{...} escape"),
+            (r"\u12", r"a \u escape without four hex digits"),
+            ("a\\", "a trailing backslash"),
+            (r"\X", r"the escape \X"),
+            ("*a", "a quantifier with nothing to repeat"),
+            (r"\b+", "a quantifier with nothing to repeat"),
+            ("(?=*a)", "a quantifier with nothing to repeat"),
+            ("a{,3}", "a count with no lower bound"),
+            ("a)", "an unmatched )"),
+            ("(a", "an unclosed group"),
+            ("(?i)a", "a group form other than (?:, a lookaround or a name"),
+            (r"[\d-z]", "a class range with a class escape at an end"),
+            ("[z-a]", "a class range whose ends are out of order"),
+            ("x{2,1}", "the count {2,1} out of order"),
+            (r"\pL", "the property escape " + repr("\\p")),
+            (r"\p{}", "the property escape " + repr("\\p{}")),
+            (r"\p{Foo}", "the property escape " + repr("\\p{Foo}")),
+        ],
+    )
+    def test_each_refusal_names_the_pattern_and_what_it_holds(self, pattern, what):
+        said = f"pattern {pattern!r} holds {what}, which ECMA-262 refuses under `u`"
+        with pytest.raises(Unsupported, match=f"^{re.escape(said)}$"):
+            schema_module.ecma(pattern)
+
+    @pytest.mark.parametrize(
+        "pattern",
+        # Refused whole, in a tempered dot's body, and in an opening lookahead's.
+        ["a(?!b)", "^((?!a(?!b)).)*$", "^(?!a(?!b))c"],
+    )
+    def test_a_part_valgebra_s_engine_refuses_names_the_whole_pattern(self, pattern):
+        said = (
+            f"pattern {pattern!r} is outside valgebra's regex dialect: invalid regular expression"
+        )
+        with pytest.raises(Unsupported, match=f"^{re.escape(said)}") as refused:
+            compile_schema({"pattern": pattern})
+        assert isinstance(refused.value.__cause__, ValueError)
+
     def test_the_complement_of_ranges_touching_a_segments_ends_holds_no_empty_range(self):
         # Its one caller complements `\d`, `\w` and `\s`, whose ranges touch no end of a scalar
         # segment and no neighbor; these touch the start, each other, and the last code point.
@@ -1889,6 +1973,11 @@ def _failed(schema: object, value: object) -> tuple[Compiler, dict[str, object]]
 
 
 class TestPatternWording:
+    def test_a_pattern_spelling_a_lookahead_in_a_class_is_named_in_the_schemas_text(self):
+        # `[(?=]` holds the three characters, no lookahead: one text valgebra matches whole.
+        compiler, failure = _failed({"type": "string", "pattern": "^[(?=]$"}, "x")
+        assert compiler.reworded(failure)["expected"] == "a string matching '^[(?=]$'"
+
     def test_a_failed_pattern_is_named_in_the_schemas_text(self):
         # The client holds the schema's text, which the `jsonschema` package words with.
         compiler, failure = _failed({"type": "string", "pattern": "^[a-f0-9]{24}$"}, "nope")
@@ -2430,6 +2519,29 @@ class TestAdmitted:
             found.append((named["keyword"], admitted(compiler.at(location))))
 
         assert found == worded
+
+    @pytest.mark.parametrize(
+        ("schema", "words"),
+        [
+            (
+                {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 5},
+                "a number greater than 0 and less than 5",
+            ),
+            (
+                {"type": "number", "minimum": 0, "exclusiveMaximum": 5},
+                "a number at least 0 and less than 5",
+            ),
+            (
+                {"type": "number", "exclusiveMinimum": 0, "maximum": 5},
+                "a number greater than 0 and at most 5",
+            ),
+            ({"type": "number", "maximum": 5}, "a number of at most 5"),
+            ({"type": "number", "exclusiveMaximum": 5}, "a number less than 5"),
+            ({"type": "number", "multipleOf": 2}, "a number, a multiple of 2"),
+        ],
+    )
+    def test_a_range_open_at_either_end_is_worded_by_each_bound(self, schema, words):
+        assert admitted(schema) == [words]
 
     def test_the_phrases_join_into_whatever_words_a_caller_writes(self):
         # A caller joins them with "or", or writes "one of" before a list and "exactly" before one

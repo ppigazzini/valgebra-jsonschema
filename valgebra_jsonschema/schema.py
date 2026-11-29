@@ -2173,8 +2173,9 @@ _LEADS, _TRAILS = range(0xD800, 0xDC00), range(0xDC00, 0xE000)
 #: ECMA-262's ``.``: every code point but its four line terminators.
 _DOT = r"[^\x{A}\x{D}\x{2028}\x{2029}]"
 #: The control escapes; inside a class ``\b`` is a backspace and ``\-`` a hyphen too.
-_CONTROL = {"f": 0x0C, "n": 0x0A, "r": 0x0D, "t": 0x09, "v": 0x0B}
-_IN_CLASS = {"b": 0x08, "-": 0x2D}
+#: The control escapes, and `\b`, a backspace where `_code` reads it: in a class, since outside
+#: one `_token` reads it first, as a word boundary.
+_CONTROL = {"f": 0x0C, "n": 0x0A, "r": 0x0D, "t": 0x09, "v": 0x0B, "b": 0x08}
 #: What an escape makes literal under the ``u`` flag: ``SyntaxCharacter`` and ``/``.
 _SYNTAX = frozenset("^$\\.*+?()[]{}|/")
 #: The General_Category values ECMA-262 names, short, long and alias, which valgebra's
@@ -2255,17 +2256,22 @@ def _unicode_escape(pattern: str, i: int) -> tuple[int, int]:
     return lead, i + 6
 
 
+#: A property escape's letter, its braces and the name between them, read past the backslash.
+_PROPERTY_NAME = re.compile(r"[pP]\{([^}]*)\}")
+
+
 def _property(pattern: str, i: int) -> tuple[str, int]:
     r"""Read ``\p{...}`` or ``\P{...}`` at ``i``, refusing a name ECMA-262 does not define."""
-    close = pattern.find("}", i + 3) if pattern.startswith("{", i + 2) else -1
-    name = pattern[i + 3 : close] if close > 0 else ""
+    braced = _PROPERTY_NAME.match(pattern, i + 1)
+    name = braced[1] if braced else ""
+    end = braced.end() if braced else i + 2
     category = name.removeprefix("General_Category=").removeprefix("gc=")
     if category not in _CATEGORIES and not _SCRIPT.fullmatch(name):
-        raise _refuse(pattern, f"the property escape {pattern[i : max(close + 1, i + 2)]!r}")
-    return pattern[i : close + 1], close + 1
+        raise _refuse(pattern, f"the property escape {pattern[i:end]!r}")
+    return pattern[i:end], end
 
 
-def _escape(pattern: str, i: int, *, in_class: bool) -> tuple[_Atom, int]:
+def _escape(pattern: str, i: int) -> tuple[_Atom, int]:
     r"""Read the escape at ``i``: a code point, a set of ranges, or a property escape.
 
     Every escape ECMA-262 defines under ``u`` is read as it says. An escape of any other
@@ -2286,13 +2292,13 @@ def _escape(pattern: str, i: int, *, in_class: bool) -> tuple[_Atom, int]:
     if nxt in "123456789" or pattern.startswith("k<", i + 1):
         msg = f"pattern {pattern!r} holds a backreference, which valgebra's engine does not read"
         raise Unsupported(msg)
-    code = _code(pattern, i, in_class=in_class)
+    code = _code(pattern, i)
     if code is None:
         raise _refuse(pattern, f"the escape \\{nxt}")
     return code
 
 
-def _code(pattern: str, i: int, *, in_class: bool) -> tuple[int, int] | None:
+def _code(pattern: str, i: int) -> tuple[int, int] | None:
     """Return the code point a one-character escape at ``i`` spells and the index after it."""
     nxt, after = pattern[i + 1], pattern[i + 2 : i + 3]
     if nxt == "x" and (code := _hex(pattern, i + 2, 2)) is not None:
@@ -2301,9 +2307,8 @@ def _code(pattern: str, i: int, *, in_class: bool) -> tuple[int, int] | None:
         return ord(after) % 32, i + 3
     if nxt == "0" and not after.isdigit():
         return 0, i + 2
-    simple = _CONTROL | (_IN_CLASS if in_class else {})
-    if nxt in simple:
-        return simple[nxt], i + 2
+    if nxt in _CONTROL:
+        return _CONTROL[nxt], i + 2
     if nxt in _SYNTAX or not nxt.isalnum():
         return ord(nxt), i + 2
     return None
@@ -2347,7 +2352,7 @@ def _token(pattern: str, i: int, *, repeatable: bool) -> tuple[str, int, bool]:
     if ch == "\\":
         if pattern[i + 1 : i + 2] in ("b", "B"):
             return f"(?-u:\\{pattern[i + 1]})", i + 2, False
-        atom, end = _escape(pattern, i, in_class=False)
+        atom, end = _escape(pattern, i)
         return _atom(atom), end, True
     if ch == "[":
         close = _class_end(pattern, i)
@@ -2395,9 +2400,8 @@ def _class_end(pattern: str, start: int) -> int:
     In ECMA-262 a ``]`` right after ``[`` or ``[^`` closes the class -- ``[]`` matches
     nothing and ``[^]`` anything -- and an escaped ``]`` does not close it.
     """
+    # A `^` opening the class is read as any character the loop passes, which no `]` is.
     i = start + 1
-    if pattern.startswith("^", i):
-        i += 1
     while i < len(pattern):
         if pattern[i] == "\\":
             i += 2
@@ -2443,7 +2447,7 @@ def _class(pattern: str, start: int, close: int) -> str:
 
 def _class_atom(pattern: str, i: int) -> tuple[_Atom, int]:
     if pattern[i] == "\\":
-        return _escape(pattern, i, in_class=True)
+        return _escape(pattern, i)
     return ord(pattern[i]), i + 1
 
 
@@ -2462,25 +2466,30 @@ def _search(pattern: str, written: dict[str, set[str]] | None = None) -> Validat
     under the schema's text; the parts a lookaround is read as are not the pattern, and a
     failure names the part.
     """
-    if "(?=" not in pattern and "(?!" not in pattern:
+    try:
+        if "(?=" not in pattern and "(?!" not in pattern:
+            return _one_text(pattern, written)
+        if (bodies := _tempered(pattern)) is not None:
+            return intersection(
+                _regex(f"{_DOT}*"),
+                *(complement(_regex(f"(?s:.*)(?:{ecma(a)})(?s:.*)")) for a in bodies),
+            )
+        if (split := _lookaheads(pattern)) is not None:
+            looks, rest = split
+            return intersection(
+                _regex(f"(?s:.*)(?:{ecma(rest)})(?s:.*)"),
+                *(
+                    _regex(f"(?:{ecma(a)})(?s:.*)")
+                    if positive
+                    else complement(_regex(f"(?:{ecma(a)})(?s:.*)"))
+                    for positive, a in looks
+                ),
+            )
         return _one_text(pattern, written)
-    if (bodies := _tempered(pattern)) is not None:
-        return intersection(
-            _regex(pattern, f"{_DOT}*"),
-            *(complement(_regex(pattern, f"(?s:.*)(?:{ecma(a)})(?s:.*)")) for a in bodies),
-        )
-    if (split := _lookaheads(pattern)) is not None:
-        looks, rest = split
-        return intersection(
-            _regex(pattern, f"(?s:.*)(?:{ecma(rest)})(?s:.*)"),
-            *(
-                _regex(pattern, f"(?:{ecma(a)})(?s:.*)")
-                if positive
-                else complement(_regex(pattern, f"(?:{ecma(a)})(?s:.*)"))
-                for positive, a in looks
-            ),
-        )
-    return _one_text(pattern, written)
+    except _OutsideDialectError as outside:
+        refused = outside.__cause__
+        msg = f"pattern {pattern!r} is outside valgebra's regex dialect: {refused}"
+        raise Unsupported(msg) from refused
 
 
 def _one_text(pattern: str, written: dict[str, set[str]] | None) -> Validator[Any]:
@@ -2488,16 +2497,19 @@ def _one_text(pattern: str, written: dict[str, set[str]] | None) -> Validator[An
     body = f"(?s:.*)(?:{ecma(pattern)})(?s:.*)"
     if written is not None:
         written.setdefault(body, set()).add(pattern)
-    return _regex(pattern, body)
+    return _regex(body)
 
 
-def _regex(pattern: str, body: str) -> Validator[Any]:
-    """Return the strings ``body`` matches whole, read from ``pattern``."""
+class _OutsideDialectError(Exception):
+    """A text valgebra's engine refuses, its refusal the cause; `_search` names the pattern."""
+
+
+def _regex(body: str) -> Validator[Any]:
+    """Return the strings ``body`` matches whole."""
     try:
         return Validator(Annotated[str, Regex(body)])
     except Exception as exc:
-        msg = f"pattern {pattern!r} is outside valgebra's regex dialect: {exc}"
-        raise Unsupported(msg) from exc
+        raise _OutsideDialectError from exc
 
 
 def _tokens(pattern: str) -> list[tuple[int, str]]:
@@ -2572,7 +2584,7 @@ def _tempered(pattern: str) -> list[str] | None:
         k = end
     if not bodies or [part for _, part in tokens[k:]] != [_DOT, ")", "*", "$", ""]:
         return None
-    if any(_regex(pattern, ecma(a)).is_valid("") for a in bodies):
+    if any(_regex(ecma(a)).is_valid("") for a in bodies):
         return None
     return bodies
 

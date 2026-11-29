@@ -1492,6 +1492,31 @@ _TAG = {"enum": ["a", "b"]}
             {"type": "integer"},
         ),
         ({"enum": [[1, 2], [3], "x"]}, (ITEM,), {"enum": [1, 2, 3]}),
+        ({"enum": [{"f": {"g": 1}}, {"f": 2}, 3]}, ("f", "g"), {"const": 1}),
+        ({"properties": {"f": False}}, ("f", "g"), False),
+        (
+            {"oneOf": [{"properties": {"f": {"const": 1}}}, {"properties": {"f": {"const": 2}}}]},
+            ("f",),
+            {"enum": [1, 2]},
+        ),
+        (
+            {
+                "allOf": [
+                    {"properties": {"f": {"type": "string"}}},
+                    {"properties": {"f": {"maxLength": 1}}},
+                ]
+            },
+            ("f",),
+            {"type": "string", "maxLength": 1},
+        ),
+        (
+            {
+                "if": {"properties": {"f": {"type": "string"}}},
+                "else": {"properties": {"f": {"type": "integer"}}},
+            },
+            ("f",),
+            {"type": ["string", "integer"]},
+        ),
     ],
     ids=[
         "a field an allOf declares",
@@ -1509,6 +1534,11 @@ _TAG = {"enum": ["a", "b"]}
         "a field two levels down a recursive tree",
         "a field the schema its own presence applies declares",
         "items listed arrays hold",
+        "a field of a field listed objects hold",
+        "a field below one no value holds",
+        "a field each branch of a oneOf declares",
+        "a field every member of an allOf narrows",
+        "a field an if without then and its else declare",
     ],
 )
 def test_below_reads_what_each_keyword_says_of_a_field_or_an_item(schema, path, read):
@@ -2801,6 +2831,47 @@ class TestLocated:
         value = {"a": {"b": 1}}
         assert compiler.keywords_failed(value, ("a", "b")) == []
         assert compiler.keywords_failed(value, ("a",)) == [("properties", "/properties/a")]
+
+    @pytest.mark.parametrize(
+        ("schema", "value", "named"),
+        [
+            ({"allOf": [True, False]}, 1, [("allOf", "/allOf/1")]),
+            ({"$defs": {"no": False}, "$ref": "#/$defs/no"}, 1, [("$ref", "/$ref")]),
+            (
+                {"$defs": {"s": {"type": "string"}}, "anyOf": [False, {"$ref": "#/$defs/s"}]},
+                1,
+                [("anyOf", "/anyOf"), ("anyOf", "/anyOf/0"), ("type", "/anyOf/1/$ref/type")],
+            ),
+            (
+                {"$defs": {"s": {"type": "string"}}, "if": {"$ref": "#/$defs/s"}, "then": False},
+                "a",
+                [("then", "/then")],
+            ),
+            (
+                {"$defs": {"s": {"maxLength": 1}}, "if": True, "then": {"$ref": "#/$defs/s"}},
+                "ab",
+                [("maxLength", "/then/$ref/maxLength")],
+            ),
+            (
+                {
+                    "$defs": {"s": {"required": ["b"]}},
+                    "dependentSchemas": {"a": False, "c": {"$ref": "#/$defs/s"}},
+                },
+                {"a": 1, "c": 2},
+                [
+                    ("dependentSchemas", "/dependentSchemas/a"),
+                    ("required", "/dependentSchemas/c/$ref/required"),
+                ],
+            ),
+        ],
+        ids=["allOf", "$ref", "anyOf", "if", "then", "dependentSchemas"],
+    )
+    def test_a_subschema_applied_in_place_is_named_by_its_applicator_and_read_at_its_base(
+        self, schema: dict[str, Any], value: object, named: list[tuple[str, str]]
+    ):
+        # A `false` applied in place is named by the keyword applying it; a reference inside
+        # an applied subschema resolves against the base URI around it.
+        assert Compiler(schema).keywords_failed(value, ()) == named
 
     def test_a_step_neither_a_key_nor_an_index_reaches_no_subschema(self):
         # No JSON object holds a key that is no string, and valgebra's path names a key by

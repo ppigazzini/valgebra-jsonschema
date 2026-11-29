@@ -1600,7 +1600,7 @@ class Compiler:
         if kind != "node":
             return reading
         _, node, around = reading
-        if node is True or not isinstance(node, dict):
+        if not isinstance(node, dict):
             return _ANY if node is not False else _NONE
         target = (id(node), around)
         if target in seen:
@@ -1613,7 +1613,7 @@ class Compiler:
                 read = tuple(self._step(("node", m, base), step, seen) for m in node[keyword])
                 parts.append(("all" if keyword == "allOf" else "any", read))
         if "if" in node and "else" in node:
-            then = self._step(("node", node.get("then", True), base), step, seen)
+            then = self._step(("node", node["then"], base), step, seen) if "then" in node else _ANY
             taken = ("all", (self._step(("node", node["if"], base), step, seen), then))
             parts.append(("any", (taken, self._step(("node", node["else"], base), step, seen))))
         if isinstance(node.get("$ref"), str):

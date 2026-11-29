@@ -1535,6 +1535,60 @@ def test_a_definition_built_inside_another_fixpoint_is_built_again_outside_it():
     assert [s.is_valid(v) for v in refused] == [False, False, False]
 
 
+_SHORT = {"type": "string", "maxLength": 3}
+_NATURAL = {"type": "integer", "minimum": 0}
+_PICK = {"oneOf": [{"$ref": "#/$defs/T"}, {"$ref": "#/$defs/U"}]}
+_RESOURCE = {
+    "$id": "http://e/r",
+    "$dynamicAnchor": "n",
+    "$defs": {"T": _SHORT, "U": _NATURAL},
+    "properties": {"self": {"$dynamicRef": "#n"}, "inner": _PICK},
+}
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {
+            # `#c` builds the index between the two uses, which reads the dynamic anchor
+            # of the targets' resource; outside the dynamic scope no anchor keys a target.
+            "$defs": {"T": {"$dynamicAnchor": "x", **_SHORT}, "U": _NATURAL, "c": {"$anchor": "c"}},
+            "properties": {"p": _PICK, "q": {"$ref": "#c"}, "r": _PICK},
+        },
+        {
+            # The targets are read inside `F` after its placeholder is used, and need none.
+            "$defs": {
+                "F": {
+                    "type": "object",
+                    "properties": {"self": {"$ref": "#/$defs/F"}, "pick": _PICK},
+                },
+                "T": _SHORT,
+                "U": _NATURAL,
+            },
+            "properties": {"f": {"$ref": "#/$defs/F"}, "g": _PICK},
+        },
+        {
+            # Under the dynamic scope, the targets are read from inside their resource and
+            # from outside it: entering the resource, both read in one scope.
+            "$defs": {"r": _RESOURCE, "s": {"$id": "http://e/s", "$dynamicAnchor": "n"}},
+            "properties": {
+                "viaR": {"$ref": "http://e/r"},
+                "outer": {
+                    "oneOf": [{"$ref": "http://e/r#/$defs/T"}, {"$ref": "http://e/r#/$defs/U"}]
+                },
+            },
+        },
+    ],
+    ids=["across the index", "inside a fixpoint", "across the dynamic scope"],
+)
+def test_a_target_named_at_two_uses_is_compiled_once_and_its_one_of_asked_once(schema):
+    # Each target compiles to one set object, so the two `oneOf`s naming them ask valgebra
+    # whether the two meet once.
+    compiler = Compiler(schema)
+    compiler.compile(schema)
+    assert len(compiler.asked) == 1
+
+
 def test_a_schema_nested_to_the_depth_limit_compiles_and_one_past_it_is_refused():
     schema: object = True
     for _ in range(schema_module.MAX_SCHEMA_DEPTH):

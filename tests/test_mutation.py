@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from coverage import CoverageData
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "tools"))
 import change_base
@@ -228,3 +229,41 @@ def test_a_shard_takes_every_n_th_function_and_a_name_its_function_s_mutants_alo
     assert mutation.named("m.x_a__mutmut_12", "m.x_a__mutmut_*")
     assert not mutation.named("m.x_ab__mutmut_1", "m.x_a__mutmut_*")
     assert all(p.startswith("valgebra_jsonschema.") for p in mutation.every_pattern())
+
+
+def test_a_sweep_runs_the_tests_that_run_a_line_of_its_functions(tmp_path: Path) -> None:
+    # A context is a test's node id and its phase. A test running a line of the function is
+    # chosen; one running a line outside it, a file `[tool.mutmut]` leaves out, and a line run at
+    # collection, in no test, are not.
+    module = Path(mutation.ROOT, "valgebra_jsonschema", "mcp.py")
+    spans = mutation.functions(module.read_text(encoding="utf-8"), "valgebra_jsonschema.mcp")
+    span = spans["valgebra_jsonschema.mcp.x__names_an_object"]
+    data = CoverageData(str(tmp_path / ".coverage"))
+    for context, line in (
+        ("tests/test_mcp.py::test_inside[one]|run", span.start + 1),
+        ("tests/test_mcp.py::test_outside|run", span.start - 1),
+        ("tests/test_docs.py::test_left_out|run", span.start + 1),
+        ("", span.start),
+    ):
+        data.set_context(context)
+        data.add_lines({str(module): [line]})
+    # Coverage on Windows writes the file by its own separator.
+    data.set_context("tests/test_mcp.py::test_on_windows|run")
+    data.add_lines({"C:\\work\\valgebra_jsonschema\\mcp.py": [span.start + 1]})
+    data.write()
+    pattern = "valgebra_jsonschema.mcp.x__names_an_object__mutmut_*"
+    assert mutation.selected([pattern], tmp_path / ".coverage") == [
+        "tests/test_mcp.py::test_inside[one]",
+        "tests/test_mcp.py::test_on_windows",
+    ]
+
+
+def test_a_coverage_file_with_no_test_s_context_is_refused(tmp_path: Path) -> None:
+    module = Path(mutation.ROOT, "valgebra_jsonschema", "mcp.py")
+    data = CoverageData(str(tmp_path / ".coverage"))
+    data.add_lines({str(module): [1]})
+    data.write()
+    with pytest.raises(ValueError, match="holds no test's context"):
+        mutation.selected(
+            ["valgebra_jsonschema.mcp.x__names_an_object__mutmut_*"], tmp_path / ".coverage"
+        )

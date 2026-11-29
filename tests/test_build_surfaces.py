@@ -160,6 +160,10 @@ def test_the_mutation_lanes_are_valgebra_s_and_sweep_with_the_pinned_tester() ->
     text = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     assert re.search(r"^  schedule:\n    - cron: ", text, re.MULTILINE)
     assert re.search(r"^      nightly:\n(?:.*\n)*?        default: true$", text, re.MULTILINE)
+    gate = _job_text("test")
+    assert "PYTEST_ADDOPTS: --cov-context=test" in gate
+    assert "COVERAGE_CORE: ctrace" in gate
+    assert "name: contexts" in gate
     plan = _job_text("mutants-plan")
     assert "python3 tools/change_base.py" in plan
     assert "python3 tools/code_changes.py" in plan
@@ -171,7 +175,10 @@ def test_the_mutation_lanes_are_valgebra_s_and_sweep_with_the_pinned_tester() ->
         shards = re.search(r"shard: \[([\d, ]+)\]", body)
         assert shards
         assert [int(n) for n in shards[1].split(",")] == list(range(count))
-        assert f'tools/mutation.py {sweep}--shard "$SHARD/{count}"' in body
+        assert f'tools/mutation.py {sweep}--shard "$SHARD/{count}" --contexts .coverage' in body
+        # Each shard runs the tests its functions run, read from the gate's coverage contexts.
+        assert re.search(r"^    needs: (\[mutants-plan, test\]|test)$", body, re.MULTILINE)
+        assert "name: contexts" in body
     assert "tools/mutation_gate.py --new-only --report mutants.json" in _job_text("mutants-diff")
     ratchet = _job_text("nightly-mutants-ratchet")
     assert 'SHARDS: "8"' in ratchet

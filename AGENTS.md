@@ -50,12 +50,13 @@ them; each shard fails on a survivor `tools/mutation_baseline.json` does not acc
 function in eight shards, and `nightly-mutants-ratchet` gates the whole set: a new survivor, an
 accepted one no mutant answers to, one without its argument under `_accepted`, one naming a file
 the tree does not track, each fails it, and a mutant left without a verdict, a timeout among them,
-is a rig fault, exit 2. A test past a minute fails a mutant's run, so a mutant that never ends, a
-loop's step undone, is caught, and mutmut's own limit lies past it. A survivor is a test to write,
-and only an equivalent mutant, one no input tells from the code, enters the baseline, with its
-argument under `_accepted`. mutmut 3.9.0 is the tester, its group synced by the sweeping jobs
-alone, and `[tool.mutmut]` leaves the tests of the repository's own text and tools out of every
-mutant's copy.
+is a rig fault, exit 2. Each shard runs only the tests that run its functions, read from the
+per-test coverage contexts the gate job records, so no shard runs the whole suite. A test past a
+minute fails a mutant's run, so a mutant that never ends, a loop's step undone, is caught, and
+mutmut's own limit lies past it. A survivor is a test to write, and only an equivalent mutant, one
+no input tells from the code, enters the baseline, with its argument under `_accepted`. mutmut
+3.9.0 is the tester, its group synced by the sweeping jobs alone, and `[tool.mutmut]` leaves the
+tests of the repository's own text and tools out of every mutant's copy.
 
 ## Conventions
 

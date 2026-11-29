@@ -7,6 +7,11 @@ in name order. `tools/mutation_gate.py` reads the reports against the baseline.
     uv run --no-sync python tools/mutation.py --report shard.json --shard 0/8
     uv run --no-sync python tools/mutation.py --report shard.json --patterns touched.txt --shard 0/4
 
+With `--contexts`, a coverage file recorded with a context for each test (`--cov-context=test`),
+mutmut is handed the tests whose run executed a line of a function the shard sweeps, and its
+stats, its clean run and every mutant run those alone: a test that runs no line of a function
+calls no mutant of it, so no other can catch one, and no shard runs the whole suite.
+
 A report names each mutant mutmut ran, its status, and for a survivor the lines its mutation
 changes, read in the interpreter that swept: the tester is the mutation group's alone, which the
 type check's environment does not hold. A shard holding no function writes a report of none.
@@ -17,8 +22,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
+import tomllib
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -34,11 +41,19 @@ TOOL = "mutmut 3.9.0"
 #: a depth bound meets `RecursionError` before the bound it tests: the limit is raised three
 #: times, here and in every mutant's run, which mutmut forks from this process.
 _SWEEP = """
+import os
 import sys
 
 sys.setrecursionlimit(3 * sys.getrecursionlimit())
+
+from mutmut import configuration
 from mutmut.__main__ import cli
 
+# The tests the shard's functions run, one node id a line, in place of every test.
+if os.environ.get("MUTATION_TESTS"):
+    with open(os.environ["MUTATION_TESTS"], encoding="utf-8") as listed:
+        chosen = [line for line in listed.read().splitlines() if line]
+    configuration.config().pytest_add_cli_args_test_selection[:] = chosen
 cli()
 """
 #: What reads each mutant's status and a survivor's change, once mutmut has run.
@@ -89,15 +104,67 @@ def report(patterns: Sequence[str], mutants: Sequence[Mapping[str, Any]]) -> dic
     return {"format": FORMAT, "tool": TOOL, "patterns": list(patterns), "mutants": list(mutants)}
 
 
-def run(out: Path, patterns: Sequence[str]) -> int:
-    """Run mutmut over the functions ``patterns`` name and write the report to ``out``."""
+def selected(patterns: Sequence[str], contexts: Path) -> list[str]:
+    """Return the tests whose run executed a line of a function ``patterns`` name.
+
+    ``contexts`` is a coverage file holding a context for each test, as pytest-cov's
+    ``--cov-context=test`` names one, its node id and the phase. A line run outside every test,
+    a module read at collection, is in no context. A test file `[tool.mutmut]` leaves out of
+    every mutant's copy is left out here.
+    """
+    from coverage import CoverageData  # noqa: PLC0415 - the sweep's environment alone holds it
+
+    data = CoverageData(str(contexts))
+    data.read()
+    if not any(data.measured_contexts() - {""}):
+        message = f"{contexts} holds no test's context; record it with --cov-context=test"
+        raise ValueError(message)
+    wanted = {pattern.removesuffix("__mutmut_*") for pattern in patterns}
+    spans: dict[str, list[range]] = {}
+    for path in sorted((ROOT / PACKAGE).rglob("*.py")):
+        relative = path.relative_to(ROOT).as_posix()
+        module = relative.removesuffix(".py").replace("/", ".").removesuffix(".__init__")
+        for name, span in functions(path.read_text("utf-8"), module).items():
+            if name in wanted:
+                spans.setdefault(relative, []).append(span)
+    left_out = _left_out()
+    tests: set[str] = set()
+    for measured in data.measured_files():
+        # Coverage writes a file by the platform's own separator, `\\` on Windows.
+        written = measured.replace("\\", "/")
+        relative = next((r for r in spans if written.endswith("/" + r)), None)
+        if relative is None:
+            continue
+        for line, names in data.contexts_by_lineno(measured).items():
+            if any(line in span for span in spans[relative]):
+                tests |= {name.rpartition("|")[0] or name for name in names if name}
+    return sorted(test for test in tests if test.partition("::")[0] not in left_out)
+
+
+def _left_out() -> set[str]:
+    """Return the test files `[tool.mutmut]` leaves out of every mutant's run."""
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    arguments = project["tool"]["mutmut"].get("pytest_add_cli_args", [])
+    return {a.removeprefix("--ignore=") for a in arguments if a.startswith("--ignore=")}
+
+
+def run(out: Path, patterns: Sequence[str], tests: Sequence[str] = ()) -> int:
+    """Run mutmut over the functions ``patterns`` name and write the report to ``out``.
+
+    ``tests``, where given, are the only tests mutmut runs, its stats among them.
+    """
     if not patterns:
         out.write_text(json.dumps(report([], [])) + "\n", encoding="utf-8")
         print("no function in this shard: no mutant to run")
         return 0
     # mutmut and this interpreter from this environment, on the checkout: no input names either.
+    environment = dict(os.environ)
+    if tests:
+        chosen = out.with_name(out.name + ".tests")
+        chosen.write_text("".join(f"{test}\n" for test in tests), encoding="utf-8")
+        environment["MUTATION_TESTS"] = str(chosen.resolve())
     swept = subprocess.run(  # noqa: S603
-        [sys.executable, "-c", _SWEEP, "run", *patterns], cwd=ROOT, check=False
+        [sys.executable, "-c", _SWEEP, "run", *patterns], cwd=ROOT, env=environment, check=False
     )
     read = subprocess.run(  # noqa: S603
         [sys.executable, "-c", _READ, *SURVIVED],
@@ -130,12 +197,17 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--report", type=Path, required=True, help="where the report is written")
     parser.add_argument("--patterns", type=Path, help="the functions to sweep, one per line")
     parser.add_argument("--shard", default="0/1", help="the shard K/N of them to sweep")
+    parser.add_argument("--contexts", type=Path, help="a coverage file with each test's context")
     args = parser.parse_args(argv)
     if args.patterns is None:
         asked = every_pattern()
     else:
         asked = args.patterns.read_text(encoding="utf-8").split()
-    return run(args.report, shard(asked, args.shard))
+    swept = shard(asked, args.shard)
+    tests = selected(swept, args.contexts) if args.contexts is not None and swept else ()
+    if tests:
+        print(f"{len(tests)} tests run a line of the shard's {len(swept)} functions")
+    return run(args.report, swept, tests)
 
 
 if __name__ == "__main__":

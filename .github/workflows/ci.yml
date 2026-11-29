@@ -68,7 +68,20 @@ jobs:
       - run: uv run --no-sync python tools/check_markdown.py
       # The package's branch coverage, held to `[tool.coverage.report]`'s floor: measured on the
       # one interpreter this job runs, as the other jobs run the suite unmeasured.
+      # The coverage run records each line's tests too, under the trace core, which keeps every
+      # test's context where `sysmon` keeps a line's first: the mutation shards read from it the
+      # tests that run their functions, and run those alone.
       - run: uv run --no-sync python -X warn_default_encoding -m pytest --cov
+        env:
+          COVERAGE_CORE: ctrace
+          PYTEST_ADDOPTS: --cov-context=test
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: contexts
+          path: .coverage
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
       # Every published count is one this code still produces.
       - run: uv run --no-sync python tools/suite.py --check docs/studies/json-schema-test-suite.json
       - run: uv run --no-sync python tools/suite.py --draft 2019-09 --check docs/studies/json-schema-test-suite-draft2019-09.json
@@ -312,7 +325,7 @@ jobs:
 
   mutants-diff:
     name: mutants ${{ matrix.shard }}
-    needs: mutants-plan
+    needs: [mutants-plan, test]
     # A condition naming no status function holds only where the plan succeeded.
     if: needs['mutants-plan'].outputs.touched == 'yes'
     # Sharded because a window's push touches more functions than one job sweeps in time; a
@@ -333,6 +346,9 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.0
         with: { version: "0.13.10", python-version: "3.15", enable-cache: true }
       - run: uv sync --locked --group mutation
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: contexts
       - name: List the functions the diff touches
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -344,7 +360,7 @@ jobs:
       - name: Sweep this shard of the functions the change touches
         env:
           SHARD: ${{ matrix.shard }}
-        run: uv run --no-sync python tools/mutation.py --patterns touched.txt --shard "$SHARD/4" --report mutants.json
+        run: uv run --no-sync python tools/mutation.py --patterns touched.txt --shard "$SHARD/4" --contexts .coverage --report mutants.json
       - name: Gate the shard's new survivors against the baseline
         run: uv run --no-sync python tools/mutation_gate.py --new-only --report mutants.json
 
@@ -355,6 +371,7 @@ jobs:
     # package's mutants are more than one job's ceiling holds, and a job that times out is
     # canceled, so the ratchet after it never runs. Each shard sweeps its every eighth function
     # and uploads its report; the job after merges them and ratchets once.
+    needs: test
     if: inputs.nightly || github.event_name == 'schedule'
     runs-on: ubuntu-26.04
     timeout-minutes: 120
@@ -369,10 +386,13 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.0
         with: { version: "0.13.10", python-version: "3.15", enable-cache: true }
       - run: uv sync --locked --group mutation
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: contexts
       - name: Sweep this shard of every function
         env:
           SHARD: ${{ matrix.shard }}
-        run: uv run --no-sync python tools/mutation.py --shard "$SHARD/8" --report mutants.json
+        run: uv run --no-sync python tools/mutation.py --shard "$SHARD/8" --contexts .coverage --report mutants.json
       - name: Keep the shard's report
         if: ${{ success() || failure() }}
         uses: actions/upload-artifact@v7.0.2

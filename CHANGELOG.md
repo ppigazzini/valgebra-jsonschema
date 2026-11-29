@@ -6,6 +6,19 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.0.11] - 2026-11-29
+
+A release of four fixes, tested on valgebra 0.0.37. A schema holding an object key that is no
+string, in a `const`, an `enum` or a keyword naming fields, is refused as `Unsupported` naming the
+key, where 0.0.10 raised `AttributeError` or `TypeError`; `finite` lists nothing at the first depth
+the compiler refuses, where it raised at one; a `contains` with no `minContains` or `maxContains` is
+decided against a list of subschemas, where the relation declined; and `Compiler.located` gives
+`absoluteKeywordLocation` for a failure in an object a `$ref` names inside a value no keyword reads
+as a schema, as draft 2020-12's output format asks. The window also holds the mutation sweep's
+tests: every function of the package swept at once leaves one survivor outside the baseline,
+`compile_closed`'s rebuild read without the compiler's clause reading, left open since no schema the
+search built tells the two apart.
+
 ### Fixed
 
 - A schema holding an object key that is no string, in a `const` or an `enum`, or naming a field
@@ -508,7 +521,8 @@ A release of the user guide, with no change to the compiler: every schema compil
   records. Of the containment test suite's 10890 questions, 7048 are proven, 3560 refuted,
   246 undecided and 36 refused.
 
-[Unreleased]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.10...HEAD
+[Unreleased]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.11...HEAD
+[0.0.11]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.10...v0.0.11
 [0.0.10]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.9...v0.0.10
 [0.0.9]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.8...v0.0.9
 [0.0.8]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.7...v0.0.8

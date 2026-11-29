@@ -1440,29 +1440,40 @@ class Compiler:
         return self._around
 
     def _places(self) -> dict[int, tuple[str, str]]:
-        """Return the base URI and the pointer from its resource's root of each schema object.
+        """Return the base URI and the pointer from its resource's root of each object.
 
         Read once, over the document the compiler holds: an object a reference names is placed
-        by its identity, wherever the reference named it from.
+        by its identity, wherever the reference named it from. A reference may name an object
+        inside a value no keyword reads as a schema, as `default`'s, and its location is
+        written as any other's (draft 2020-12, section 12.3.2): it is placed in the resource
+        around the value, since an `$id` inside the value is a value, not a keyword.
         """
         if self._placed is None:
             self._placed = {}
-            pending: list[tuple[object, str, str]] = [(self.root, self._root_base, "")]
+            # Each node, its base and pointer, and whether a keyword reads it as a schema.
+            pending: list[tuple[object, str, str, bool]] = [(self.root, self._root_base, "", True)]
             while pending:
-                node, base, pointer = pending.pop()
+                node, base, pointer, schema = pending.pop()
+                if isinstance(node, list):
+                    pending += [(v, base, f"{pointer}/{i}", False) for i, v in enumerate(node)]
+                    continue
                 if not isinstance(node, dict):
                     continue
-                if "$id" in node and node is not self.root:
+                if schema and "$id" in node and node is not self.root:
                     base, pointer = _within(base, node), ""
                 self._placed[id(node)] = (base, pointer)
                 for key, value in node.items():
                     at = f"{pointer}/{_escaped(key)}"
-                    if key in _ONE or key in _ONE_BESIDE:
-                        pending.append((value, base, at))
-                    elif key in _MAP and isinstance(value, dict):
-                        pending += [(v, base, f"{at}/{_escaped(k)}") for k, v in value.items()]
-                    elif (key in _MANY or key == "prefixItems") and isinstance(value, list):
-                        pending += [(v, base, f"{at}/{i}") for i, v in enumerate(value)]
+                    if schema and (key in _ONE or key in _ONE_BESIDE):
+                        pending.append((value, base, at, True))
+                    elif schema and key in _MAP and isinstance(value, dict):
+                        pending += [
+                            (v, base, f"{at}/{_escaped(k)}", True) for k, v in value.items()
+                        ]
+                    elif schema and key in _LISTS and isinstance(value, list):
+                        pending += [(v, base, f"{at}/{i}", True) for i, v in enumerate(value)]
+                    else:
+                        pending.append((value, base, at, False))
         return self._placed
 
     def _applying(
@@ -3464,6 +3475,8 @@ _ONE_BESIDE = frozenset({"items", "unevaluatedItems", "unevaluatedProperties", "
 #: percent-encoded, as a JSON Pointer in a fragment is (RFC 6901, section 6).
 _FRAGMENT = "/?:@!$&'()*+,;=-._~"
 _MANY = frozenset({"allOf", "anyOf", "oneOf"})
+#: The keywords holding a list of subschemas.
+_LISTS = _MANY | {"prefixItems"}
 _MAP = frozenset({"properties", "patternProperties", "definitions", "$defs", "dependentSchemas"})
 #: What each keyword holding subschemas holds, as `Compiler.at` steps into it: a map of them, a
 #: list, or one; a keyword missing holds a value, which no step enters.

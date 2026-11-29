@@ -21,6 +21,10 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   reads it beside a list of subschemas: `{"contains": {"type": "integer"}}` is decided no
   subset of the same with `"items": {"type": "integer"}`, which 0.0.10 left undecided. The
   containment and corpus studies read no difference.
+- `Compiler.located` gives `absoluteKeywordLocation` for a failure in an object a `$ref` names
+  inside a value no keyword reads as a schema, as `#/default/x`, placed in the resource around
+  the value (draft 2020-12, section 12.3.2), where 0.0.10 gave none; an `$id` inside such a
+  value names no resource.
 
 ## [0.0.10] - 2026-11-29
 

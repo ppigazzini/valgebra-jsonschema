@@ -3597,6 +3597,44 @@ class TestLocated:
         assert "keyword" not in compiler.located(failure, 1)
         assert compiler.keywords_failed(1, ()) == []
 
+    @pytest.mark.parametrize(
+        ("reference", "value", "absolute"),
+        [
+            ("#/default/x", {"p": "ab"}, "http://e/r#/default/x/maxLength"),
+            ("#/default/y/x", {"p": "ab"}, "http://e/r#/default/y/x/maxLength"),
+            ("#/examples/0/x", {"p": "ab"}, "http://e/r#/examples/0/x/maxLength"),
+        ],
+        ids=["in a value", "under an $id in a value", "under an $id in a listed value"],
+    )
+    def test_a_reference_into_a_value_is_located_in_the_resource_around_the_value(
+        self, reference: str, value: object, absolute: str
+    ):
+        # A reference may name an object no keyword reads as a schema, and the location is
+        # written as any other's (draft 2020-12, section 12.3.2); an `$id` inside such a value
+        # is a value, so the resource is the one around it.
+        # Each object its own: one object at two places is placed by its identity once.
+        schema = {
+            "$id": "http://e/r",
+            "default": {"x": {"maxLength": 1}, "y": {"$id": "http://e/c", "x": {"maxLength": 1}}},
+            "examples": [{"$id": "http://e/c", "x": {"maxLength": 1}}],
+            "properties": {"p": {"$ref": reference}},
+        }
+        located = self._located_dict(schema, value)
+        assert located["keywordLocation"] == "/properties/p/$ref/maxLength"
+        assert located["absoluteKeywordLocation"] == absolute
+
+    @pytest.mark.parametrize("keyword", ["items", "allOf"])
+    def test_a_reference_into_a_resource_a_subschema_starts_is_located_from_it(self, keyword):
+        # A subschema under `items`, or listed under `allOf`, starts the resource its `$id` names.
+        resource = {"$id": "http://e/a", "$defs": {"s": {"maxLength": 1}}}
+        schema = {
+            "$id": "http://e/r",
+            keyword: resource if keyword == "items" else [resource],
+            "properties": {"p": {"$ref": "http://e/a#/$defs/s"}},
+        }
+        located = self._located_dict(schema, {"p": "ab"})
+        assert located["absoluteKeywordLocation"] == "http://e/a#/$defs/s/maxLength"
+
     def test_a_location_inside_an_embedded_resource_is_located_from_its_root(self):
         # No reference leads into `pos`: the walk passes its `$id`, and the pointer starts there.
         schema = {

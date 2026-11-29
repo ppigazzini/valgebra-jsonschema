@@ -36,8 +36,10 @@ from valgebra_jsonschema.schema import (
     REFUSED,
     SUPPORTED,
     Compiler,
+    Keyword,
     Unsupported,
     compile_schema,
+    compile_with_fallbacks,
     constants,
     json_key,
     upgrade,
@@ -2448,6 +2450,35 @@ class TestPastTheLimit:
         assert [compiled.is_valid(v) for v in values] == [exact.is_valid(v) for v in values]
         assert counted.opaque == opaque
 
+    def test_each_fallback_is_read_in_turn_with_every_option_the_caller_gives(self):
+        def level(depth):
+            value = {"type": "string"} if depth == 0 else level(depth - 1)
+            patterns = {f"^{c}": value for c in "abcd"}
+            return {"type": "object", "patternProperties": patterns, "additionalProperties": False}
+
+        # Past the limit by clauses alone, a schema is read with its keys by predicate.
+        deep = level(4)
+        compiler, _ = compile_with_fallbacks(deep, deep)
+        assert (compiler.by_clauses, compiler.by_predicate) == (False, False)
+        # Past it by both, the last reading keeps the caller's documents, keywords and formats.
+        root = {
+            "anyOf": [_nested_one_of(6), {"type": "string", "format": "date"}],
+            "$ref": "https://example.com/short",
+            "x-new": True,
+        }
+        documents = {"https://example.com/short": {"maxLength": 10}}
+        keywords = {"x-new": Keyword("string", lambda text, _: not text.startswith("1"))}
+        compiler, s = compile_with_fallbacks(
+            root, root, assert_format=True, documents=documents, keywords=keywords
+        )
+        assert (compiler.by_clauses, compiler.by_predicate) == (False, True)
+        assert s.is_valid("2020-01-01")
+        assert [s.is_valid(v) for v in ("2020-01-xx", "1999-01-01")] == [False, False]
+
+    def test_a_format_annotates_unless_asked_to_assert(self):
+        _, s = compile_with_fallbacks({"format": "date"}, {"format": "date"})
+        assert s.is_valid("x")
+
 
 class TestKeys:
     def test_a_key_ending_in_a_question_mark_is_that_key(self):
@@ -2483,6 +2514,31 @@ class TestKeys:
         assert not headers.is_valid({"x-a": 1})
         assert headers.relation_to(strings) == "subset"
         assert strings.relation_to(headers) == "not_subset"
+
+    @pytest.mark.parametrize(
+        ("dropped", "value"),
+        [("a", None), ("b", 1), ("xa", "s"), ("c?", None)],
+        ids=[
+            "a property",
+            "a key no pattern matches",
+            "a key a pattern matches",
+            "a key ending in ?",
+        ],
+    )
+    def test_a_required_key_beside_patterns_takes_the_schema_its_name_gives(self, dropped, value):
+        schema = {
+            "patternProperties": {"^x": {"type": "integer"}},
+            "properties": {"a": {}},
+            "required": ["a", "b", "xa", "c?"],
+            "additionalProperties": {"type": "string"},
+        }
+        s = compile_schema(schema)
+        held = {"a": 0, "b": "t", "xa": 1, "c?": "t"}
+        assert s.is_valid(held)
+        changed = {k: v for k, v in held.items() if k != dropped}
+        if value is not None:
+            changed[dropped] = value
+        assert not s.is_valid(changed)
 
     def test_a_key_takes_every_pattern_it_matches(self):
         both = compile_schema(
@@ -2827,6 +2883,8 @@ class TestLocated:
             "/$defs/joint/maximum/x",
             "/anyOf/0",
             "/properties/mode/anyOf/2",
+            "/properties/mode/anyOf/x",
+            "/0",
             "properties",
         )
         for location in nowhere:

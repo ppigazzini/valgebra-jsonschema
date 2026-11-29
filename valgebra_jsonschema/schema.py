@@ -1375,18 +1375,17 @@ class Compiler:
             msg = f"location {location!r} is no JSON Pointer"
             raise Unsupported(msg)
         node, base, pointer, kind = self.root, self._root_base, "", "schema"
-        holder: object = node
-        for raw in location.split("/")[1:] if location else ():
-            step = raw.replace("~1", "/").replace("~0", "~") if "~" in raw else raw
+        holder: object
+        for raw in location.split("/")[1:]:
+            step = raw.replace("~1", "/").replace("~0", "~")
             if kind == "schema" and isinstance(node, dict) and step == "$ref" and step in node:
                 # The target's place is its resource's, its own `$id` already read there.
-                holder = node
                 node, base = self._locate(node["$ref"], base)
                 base, pointer = self._places().get(id(node), (base, None))
                 continue
             if kind == "schema" and isinstance(node, dict) and step in node:
                 holder, node = node, node[step]
-                kind = _HOLDS.get(step, "value")
+                kind = _HOLDS.get(step)
             elif kind == "map" and isinstance(node, dict) and step in node:
                 node, kind = node[step], "schema"
             elif kind == "list" and isinstance(node, list) and _INDEX.fullmatch(step):
@@ -2777,8 +2776,8 @@ def json_key(value: Any) -> object:
     if isinstance(value, bool) or value is None or isinstance(value, str):
         return (type(value).__name__, value)
     if isinstance(value, (int, float)):
-        exact = isinstance(value, int) or math.isfinite(value)
-        return ("number", Fraction(value) if exact else value)
+        # Python compares an int and a float by their exact values, and hashes equal ones alike.
+        return ("number", value)
     if isinstance(value, list):
         return ("array", tuple(json_key(v) for v in value))
     if isinstance(value, dict):
@@ -3449,7 +3448,7 @@ _FRAGMENT = "/?:@!$&'()*+,;=-._~"
 _MANY = frozenset({"allOf", "anyOf", "oneOf"})
 _MAP = frozenset({"properties", "patternProperties", "definitions", "$defs", "dependentSchemas"})
 #: What each keyword holding subschemas holds, as `Compiler.at` steps into it: a map of them, a
-#: list, or one; a keyword missing holds a value.
+#: list, or one; a keyword missing holds a value, which no step enters.
 _HOLDS: Mapping[str, str] = {
     **dict.fromkeys(_ONE | _ONE_BESIDE, "schema"),
     **dict.fromkeys(_MANY | {"prefixItems"}, "list"),

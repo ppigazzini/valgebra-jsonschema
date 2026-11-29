@@ -2047,6 +2047,15 @@ def test_an_applicator_inside_an_embedded_resource_is_asked_under_its_base():
     ]
 
 
+def test_a_dependency_written_either_way_is_decided_one_set():
+    # Each reading meets its rules with the objects of JSON values, which the relation reads
+    # beside the other's: without the meet, either inclusion is left undecided.
+    required = compile_schema({"dependentRequired": {"a": ["b"]}})
+    schemas = compile_schema({"dependentSchemas": {"a": {"required": ["b"]}}})
+    assert required.relation_to(schemas) == "subset"
+    assert schemas.relation_to(required) == "subset"
+
+
 def test_two_hundred_definitions_compile_in_place():
     # Each fixpoint is a valgebra definition, and a set admits 128.
     schema = {

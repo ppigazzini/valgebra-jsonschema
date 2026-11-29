@@ -13,7 +13,7 @@ from typing import Annotated, Any, ClassVar
 
 import pytest
 from annotated_types import MinLen
-from valgebra import ValidationError, Validator, complement, intersection, nothing
+from valgebra import Regex, ValidationError, Validator, complement, intersection, nothing, union
 
 from valgebra_jsonschema import (
     Interval,
@@ -2761,6 +2761,15 @@ class TestKeys:
         if value is not None:
             changed[dropped] = value
         assert not s.is_valid(changed)
+
+    def test_a_pattern_object_is_decided_inside_the_record_splitting_string_keys_by_it(self):
+        # The cells key strings: the keys no pattern matches are the strings outside every
+        # pattern, as a caller writes them beside the pattern's own keys.
+        starts = Validator(Annotated[str, Regex("a(?s:.*)")])
+        split = Validator({starts: str, intersection(str, complement(starts)): JSON})
+        written = intersection(JSON, union(complement(OBJECT), split))
+        compiled = compile_schema({"patternProperties": {"^a": {"type": "string"}}})
+        assert compiled.relation_to(written) == "subset"
 
     def test_a_key_takes_every_pattern_it_matches(self):
         both = compile_schema(

@@ -2117,7 +2117,11 @@ def _contains(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
         return JSON
     if "minContains" not in s and "maxContains" not in s:
         inner = c.compile_body(s["contains"])
-        return c.guard("array", intersection(ARRAY, complement(each(complement(inner)))))
+        # No meet with `ARRAY`: what it would remove, a value that is no list or a list holding
+        # one that is no JSON value, the guard's other half or `type` decides, and the
+        # universe the set is met with; a meet with the recursive universe leaves a relation
+        # to a list of subschemas undecided.
+        return c.guard("array", complement(each(complement(inner))))
     c.opaque.add("minContains/maxContains")
     low = _count(s, "minContains") if "minContains" in s else 1
     high = _count(s, "maxContains") if "maxContains" in s else math.inf

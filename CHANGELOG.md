@@ -16,6 +16,11 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 - `finite` lists nothing for an `allOf` nested 128 deep, the first depth the compiler
   refuses, where 0.0.10 raised `Unsupported` from that compile; 127 deep it lists the values,
   and past 128 it listed nothing already.
+- A `contains` without `minContains` or `maxContains` compiles to the arrays holding an item
+  of its subschema with no meet with the arrays of JSON values, the same set, so a relation
+  reads it beside a list of subschemas: `{"contains": {"type": "integer"}}` is decided no
+  subset of the same with `"items": {"type": "integer"}`, which 0.0.10 left undecided. The
+  containment and corpus studies read no difference.
 
 ## [0.0.10] - 2026-11-29
 

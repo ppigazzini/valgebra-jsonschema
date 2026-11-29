@@ -373,6 +373,20 @@ class TestUnevaluated:
         refused = ({"k": 1, "b": 1}, {"a": 1}, {"k": 2, "b": 1})
         assert [s.is_valid(v) for v in refused] == [False, False, False]
 
+    def test_a_contains_is_decided_against_one_whose_items_its_items_need_not_be(self):
+        # `[1, "a"]` holds an integer beside a string: in the first set, not the second.
+        some = compile_schema({"contains": _INT})
+        every = compile_schema({"contains": _INT, "items": _INT})
+        assert some.relation_to(every) == "not_subset"
+        assert every.relation_to(some) == "subset"
+
+    @pytest.mark.parametrize("schema", [{"contains": _INT}, {"type": "array", "contains": _INT}])
+    def test_a_list_holding_a_value_that_is_no_json_value_is_outside_a_contains(self, schema):
+        s = compile_schema(schema)
+        assert s.is_valid([1])
+        assert not s.is_valid([1, (1,)])
+        assert not compile_schema({"not": schema}).is_valid([(1,), "a"])
+
     def test_a_count_of_contained_items_is_named_as_the_opaque_keyword_pair(self):
         compiler = Compiler({"contains": _INT, "minContains": 2})
         s = compiler.compile(compiler.root)

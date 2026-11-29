@@ -6,6 +6,17 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.0.12] - 2026-11-30
+
+A release of two fixes to what a refusal is located by, tested on valgebra 0.0.38. `Compiler.at`
+returns the schema object a keyword sits in at a location ending on that keyword, one holding a
+subschema as `additionalProperties` does among them, since a location names the validating keyword;
+0.0.11 gave the `false` it held. `Compiler.located` names no keyword for a failure no schema makes,
+a value nested past valgebra's depth bound, one holding itself, one changed while the walk read it
+or a document the parser refused, and returns it without a search: on a value 400 levels deep it
+answers in 0.12 µs where 0.0.11 took a millisecond and named a keyword that did not make the
+failure. A failure a keyword made is located 1.4% slower, 0.2 µs of 14.7, for that check.
+
 ### Fixed
 
 - `Compiler.at` returns the schema object a keyword sits in at a location ending on that keyword,
@@ -537,7 +548,8 @@ A release of the user guide, with no change to the compiler: every schema compil
   records. Of the containment test suite's 10890 questions, 7048 are proven, 3560 refuted,
   246 undecided and 36 refused.
 
-[Unreleased]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.11...HEAD
+[Unreleased]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.12...HEAD
+[0.0.12]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.11...v0.0.12
 [0.0.11]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.10...v0.0.11
 [0.0.10]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.9...v0.0.10
 [0.0.9]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.8...v0.0.9

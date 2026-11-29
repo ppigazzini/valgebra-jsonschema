@@ -80,21 +80,79 @@ def test_the_keywords_of_the_same_instance_are_renamed_and_another_s_are_not() -
     }
 
 
-@pytest.mark.parametrize(
-    "schema",
-    [
-        {"patternProperties": {"^a": {}}},
-        {"propertyNames": {"pattern": "^a"}},
-        {"$ref": "#"},
-        {"properties": {"child": {"$ref": "#"}}},
-        {"$dynamicRef": "#node"},
-        {"unknownKeyword": 1},
-    ],
-    ids=["pattern", "names-schema", "root-ref", "inner-ref", "dynamic-ref", "unknown"],
+#: What a reference a renaming cannot follow is refused for, after the reference.
+_READS_RENAMED = (
+    " may read the schema being renamed, whose keys a renaming changes; a reference into "
+    "`$defs` or `definitions` is read as written"
 )
-def test_a_keyword_a_renaming_cannot_follow_is_refused(schema: dict[str, Any]) -> None:
-    with pytest.raises(Unsupported):
+
+
+@pytest.mark.parametrize(
+    ("schema", "said"),
+    [
+        (
+            {"patternProperties": {"^a": {}}},
+            "`patternProperties` names keys by a pattern, which a renaming does not read",
+        ),
+        (
+            {"propertyNames": {"pattern": "^a"}},
+            "`propertyNames` other than a `const` or an `enum` of names is not renamed",
+        ),
+        ({"$ref": "#"}, "`$ref: '#'`" + _READS_RENAMED),
+        ({"properties": {"child": {"$ref": "#"}}}, "`$ref: '#'`" + _READS_RENAMED),
+        ({"allOf": [{"required": ["a"]}, {"$ref": "#"}]}, "`$ref: '#'`" + _READS_RENAMED),
+        ({"$dynamicRef": "#node"}, "`$dynamicRef: '#node'`" + _READS_RENAMED),
+        ({"$recursiveRef": "#"}, "`$recursiveRef: '#'`" + _READS_RENAMED),
+        ({"unknownKeyword": 1}, "`unknownKeyword` is a keyword a renaming does not read"),
+    ],
+    ids=[
+        "pattern",
+        "names-schema",
+        "root-ref",
+        "inner-ref",
+        "listed-ref",
+        "dynamic-ref",
+        "recursive-ref",
+        "unknown",
+    ],
+)
+def test_a_keyword_a_renaming_cannot_follow_is_refused(schema: dict[str, Any], said: str) -> None:
+    with pytest.raises(Unsupported, match=f"^{re.escape(said)}$"):
         renamed(schema, {"a": "x"})
+
+
+def test_a_key_the_renaming_does_not_name_keeps_its_name() -> None:
+    schema = {
+        "properties": {"a": {}, "c": {}},
+        "required": ["c"],
+        "dependentRequired": {"c": ["a"]},
+        "const": {"c": 1},
+        "enum": [{"a": 1, "c": 2}],
+        "anyOf": [{"propertyNames": {"const": "c"}}, {"propertyNames": {"enum": ["a", "c"]}}],
+    }
+    assert renamed(schema, {"a": "x"}) == {
+        "properties": {"x": {}, "c": {}},
+        "required": ["c"],
+        "dependentRequired": {"c": ["x"]},
+        "const": {"c": 1},
+        "enum": [{"x": 1, "c": 2}],
+        "anyOf": [{"propertyNames": {"const": "c"}}, {"propertyNames": {"enum": ["x", "c"]}}],
+    }
+
+
+def test_a_property_names_holding_every_keyword_it_may_is_renamed() -> None:
+    # An `enum` member that is no name, an array among them, is kept as it is.
+    names = {
+        "const": "a",
+        "enum": ["a", 5, [1]],
+        "type": "string",
+        "$comment": "c",
+        "title": "t",
+        "description": "d",
+    }
+    assert renamed({"propertyNames": names}, {"a": "x"}) == {
+        "propertyNames": {**names, "const": "x", "enum": ["x", 5, [1]]}
+    }
 
 
 def test_two_keys_renamed_to_one_name_are_refused() -> None:

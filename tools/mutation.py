@@ -163,8 +163,14 @@ def run(out: Path, patterns: Sequence[str], tests: Sequence[str] = ()) -> int:
         chosen = out.with_name(out.name + ".tests")
         chosen.write_text("".join(f"{test}\n" for test in tests), encoding="utf-8")
         environment["MUTATION_TESTS"] = str(chosen.resolve())
+    # Under `-X warn_default_encoding`, as the suite runs on CI, a text read in the locale's
+    # encoding warns and the suite's filter fails the test, so a mutant dropping an encoding is
+    # caught where the locale is UTF-8 as well.
     swept = subprocess.run(  # noqa: S603
-        [sys.executable, "-c", _SWEEP, "run", *patterns], cwd=ROOT, env=environment, check=False
+        [sys.executable, "-X", "warn_default_encoding", "-c", _SWEEP, "run", *patterns],
+        cwd=ROOT,
+        env=environment,
+        check=False,
     )
     read = subprocess.run(  # noqa: S603
         [sys.executable, "-c", _READ, *SURVIVED],

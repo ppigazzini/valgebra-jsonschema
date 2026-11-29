@@ -82,6 +82,41 @@ def test_a_predicate_is_exact_and_opaque_to_a_relation():
     assert compile_schema({"type": "string"}).relation_to(time) == "undecided"
 
 
+@pytest.mark.parametrize(
+    ("text", "admitted"),
+    [
+        ("12:00:00+00:59", True),
+        ("12:00:00+00:60", False),
+        ("12:00:00-23:59", True),
+        ("12:00:00+24:00", False),
+        ("23:59:60Z", True),
+        ("23:58:60Z", False),
+        # A leap second is the last second of the UTC day: east of UTC the local clock is ahead.
+        ("05:29:60+05:30", True),
+        ("05:30:60+05:30", False),
+        ("18:29:60-05:30", True),
+        ("18:30:60-05:30", False),
+        ("00:00:60+00:01", True),
+        ("23:58:60-00:01", True),
+    ],
+)
+def test_a_time_s_offset_is_bounded_and_places_its_leap_second(text: str, *, admitted: bool):
+    assert PREDICATES["time"](text) is admitted
+
+
+def test_a_hostname_is_at_most_253_characters():
+    longest = ".".join(["a" * 63, "b" * 63, "c" * 63, "d" * 61])
+    assert len(longest) == 253
+    assert PREDICATES["hostname"](longest)
+    assert not PREDICATES["hostname"](longest + "d")
+
+
+@pytest.mark.parametrize("domain", ["x1.2.3.4]", "[1.2.3.4x"])
+def test_an_address_literal_is_in_two_brackets(domain: str):
+    assert PREDICATES["email"]("a@[1.2.3.4]")
+    assert not PREDICATES["email"](f"a@{domain}")
+
+
 def test_a_tool_reads_it_too():
     spec = {
         "name": "t",

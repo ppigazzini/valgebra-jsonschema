@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
 import uuid
 from typing import Literal, Optional
 
@@ -123,17 +124,34 @@ class TestTool:
         assert not none.arguments.is_valid({"a": 1})
 
     @pytest.mark.parametrize(
-        "spec",
+        ("spec", "said"),
         [
-            {"name": "t"},
-            {"name": "t", "inputSchema": {"type": "string"}},
-            {"name": "t", "inputSchema": True},
-            {"inputSchema": {"type": "object"}},
+            ({"name": "t"}, "tool 't' has no inputSchema"),
+            ({"name": "t", "inputSchema": {"type": "string"}}, "names no object"),
+            ({"name": "t", "inputSchema": True}, "names no object"),
+            (
+                {"inputSchema": {"type": "object"}},
+                "a tool's name is a string, and this one is None",
+            ),
         ],
     )
-    def test_a_tool_that_names_no_object_is_refused(self, spec):
-        with pytest.raises(Unsupported):
+    def test_a_tool_that_names_no_object_is_refused(self, spec, said):
+        with pytest.raises(Unsupported, match=re.escape(said)):
             read_tool(spec)
+
+    def test_both_contracts_assert_a_format_where_asked(self):
+        spec = {
+            "name": "t",
+            "inputSchema": {"type": "object"},
+            "outputSchema": {"type": "string", "format": "date"},
+        }
+        annotated = read_tool(spec).result
+        assert annotated is not None
+        assert annotated.is_valid("soon")
+        asserted = read_tool(spec, assert_format=True).result
+        assert asserted is not None
+        assert not asserted.is_valid("soon")
+        assert asserted.is_valid("2024-02-29")
 
     def test_a_named_root_names_an_object(self):
         # zod's named schema: a draft-07 document whose root is a bare reference.

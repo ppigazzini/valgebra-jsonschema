@@ -86,11 +86,19 @@ def test_an_older_draft_is_upgraded_before_it_is_closed() -> None:
     reading = compile_schema(closed(draft7))
     assert reading.is_valid({"a": 1})
     assert not reading.is_valid({"b": 1})
+    # Draft-04 writes an exclusive bound as a flag beside `minimum`, read under its own draft.
+    draft4 = {
+        "$schema": "http://json-schema.org/draft-04/schema#",
+        "properties": {"a": {"minimum": 5, "exclusiveMinimum": True}},
+    }
+    reading = compile_schema(closed(draft4))
+    assert reading.is_valid({"a": 6})
+    assert not reading.is_valid({"a": 5})
 
 
 def test_a_closing_the_compiler_cannot_read_is_refused_when_it_compiles() -> None:
     wide = {"anyOf": [{"properties": {f"k{i}": {"type": "integer"}}} for i in range(5)]}
     with pytest.raises(Unsupported, match="5 branches"):
         compile_schema(closed(wide))
-    with pytest.raises(Unsupported, match="an object or a boolean"):
+    with pytest.raises(Unsupported, match="an object or a boolean, not list"):
         closed(["not", "a", "schema"])

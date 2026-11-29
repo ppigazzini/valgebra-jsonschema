@@ -57,15 +57,18 @@ def _is_time(text: str) -> bool:
     hour, minute, second = int(match[1]), int(match[2]), int(match[3])
     if hour > _MAX_HOUR or minute > _MAX_MINUTE or second > _LEAP_SECOND:
         return False
-    offset = 0
-    if match[4]:
-        off_hour, off_minute = int(match[5]), int(match[6])
+    # The minute of the UTC day the local time falls in: an offset east of UTC is subtracted.
+    utc = hour * 60 + minute
+    sign, east, past = match[4], match[5], match[6]
+    if sign:
+        off_hour, off_minute = int(east), int(past)
         if off_hour > _MAX_HOUR or off_minute > _MAX_MINUTE:
             return False
-        offset = (off_hour * 60 + off_minute) * (1 if match[4] == "+" else -1)
+        shift = off_hour * 60 + off_minute
+        utc += -shift if sign == "+" else shift
     if second < _LEAP_SECOND:
         return True
-    return (hour * 60 + minute - offset) % _DAY_MINUTES == _LAST_MINUTE
+    return utc % _DAY_MINUTES == _LAST_MINUTE
 
 
 def _is_date_time(text: str) -> bool:

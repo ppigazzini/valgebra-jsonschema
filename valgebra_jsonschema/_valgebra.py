@@ -85,6 +85,11 @@ def guard(kind: object, refined: object) -> Validator[Any]:
     return union(complement(kind), refined)
 
 
+#: The class name of the record `has` builds through a ``TypedDict``, which no set, repr or error
+#: of the opened record reads.
+_HAS = "Has"
+
+
 def has(key: str) -> Validator[Any]:
     """Return the mappings that carry ``key``: an open record requiring it.
 
@@ -92,7 +97,7 @@ def has(key: str) -> Validator[Any]:
     the dict literal reads that suffix as "optional"; opened, the two records are one set.
     """
     if key.endswith("?"):
-        return Validator(TypedDict("Has", {key: Any})).open()  # ty: ignore[invalid-argument-type]
+        return Validator(TypedDict(_HAS, {key: Any})).open()  # ty: ignore[invalid-argument-type]
     return Validator({key: anything}).open()
 
 
@@ -104,8 +109,8 @@ Asked = dict[tuple[int, int], tuple[Validator[Any], Validator[Any], bool]]
 
 def exactly_one(
     *branches: Validator[Any],
-    complemented: Sequence[Validator[Any]] | None = None,
-    asked: Asked | None = None,
+    complemented: Sequence[Validator[Any]],
+    asked: Asked,
 ) -> Validator[Any]:
     """Return the values in exactly one branch: each branch minus every other it may meet.
 
@@ -116,14 +121,12 @@ def exactly_one(
     complement, and a placeholder of a fixpoint still being built is never proved empty,
     so the set is the same either way.
 
-    ``complemented``, where given, holds the set each branch is complemented as: one that
-    agrees with it on every value a branch holds. ``asked``, where given, holds the pairs
-    asked before and takes the ones asked here: a pair of the same two objects, asked in
-    the same order, is the same question, and a document whose ``oneOf`` names the same
-    targets at every use asks it at each.
+    ``complemented`` holds the set each branch is complemented as: one that agrees with it on
+    every value a branch holds. ``asked`` holds the pairs asked before and takes the ones
+    asked here: a pair of the same two objects, asked in the same order, is the same
+    question, and a document whose ``oneOf`` names the same targets at every use asks it at
+    each.
     """
-    negated = branches if complemented is None else complemented
-    asked = {} if asked is None else asked
     meet = {
         (i, j): _meets(branches[i], branches[j], asked)
         for i, j in combinations(range(len(branches)), 2)
@@ -134,7 +137,7 @@ def exactly_one(
                 b,
                 *(
                     complement(o)
-                    for j, o in enumerate(negated)
+                    for j, o in enumerate(complemented)
                     if j != i and meet[min(i, j), max(i, j)]
                 ),
             )

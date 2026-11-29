@@ -26,6 +26,7 @@ from valgebra_jsonschema import (
     spellings,
 )
 from valgebra_jsonschema import schema as schema_module
+from valgebra_jsonschema._valgebra import Asked, _meets
 from valgebra_jsonschema.schema import (
     ANNOTATIONS,
     ARRAY,
@@ -1543,6 +1544,16 @@ def test_a_one_of_whose_branches_are_disjoint_is_their_union():
 def test_a_one_of_whose_branches_meet_holds_a_value_in_exactly_one():
     s = compile_schema({"oneOf": [{"type": "integer"}, {"minimum": 0}]})
     assert [s.is_valid(v) for v in (5, -1, 0.5, "x", -1.5)] == [False, True, True, True, False]
+
+
+def test_a_pair_asked_before_is_answered_as_it_was_kept():
+    # `str` and `int` share no value; kept as meeting, the pair is read back as meeting, asked
+    # by the two objects in the order they were asked, and asked again in the other order.
+    text, number = compile_schema({"type": "string"}), compile_schema({"type": "integer"})
+    asked: Asked = {(id(text), id(number)): (text, number, True)}
+    assert _meets(text, number, asked)
+    assert not _meets(number, text, asked)
+    assert asked[id(number), id(text)] == (number, text, False)
 
 
 def test_a_one_of_naming_two_targets_asks_once_whether_they_meet():

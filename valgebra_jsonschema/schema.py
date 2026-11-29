@@ -1647,10 +1647,11 @@ class Compiler:
     def _applied(self, node: dict[str, Any], base: str, step: str | _Item) -> list[_Reading]:
         """Return the readings of the subschemas a step's own applicators give it."""
         if step is ITEM:
+            # An element past a prefix with no `items` after it may be any value.
+            if "items" not in node:
+                return []
             prefix = node.get("prefixItems")
             places = [*prefix] if isinstance(prefix, list) else []
-            if "items" not in node:
-                return [] if not places else [_ANY]
             return [("any", tuple(("node", sub, base) for sub in [*places, node["items"]]))]
         if not isinstance(step, str):
             return []
@@ -3258,15 +3259,16 @@ def interval(schema: object) -> Interval | None:
         return None
     low = high = None
     low_open = high_open = False
+    # The closed bound is read first, so one equal to it is the open one, the tighter.
     for key, is_open in (("minimum", False), ("exclusiveMinimum", True)):
         if key in schema:
             value = Fraction(schema[key])
-            if low is None or value > low or (value == low and is_open):
+            if low is None or value >= low:
                 low, low_open = value, is_open
     for key, is_open in (("maximum", False), ("exclusiveMaximum", True)):
         if key in schema:
             value = Fraction(schema[key])
-            if high is None or value < high or (value == high and is_open):
+            if high is None or value <= high:
                 high, high_open = value, is_open
     return Interval(
         schema["type"] == "integer",
@@ -3623,9 +3625,9 @@ def _upgrade_id(value: str) -> dict[str, Any]:
 
 def _upgrade_items(schema: dict[str, Any], draft: int) -> dict[str, Any]:
     """Map an older ``items``/``additionalItems`` to 2020-12 ``prefixItems``/``items``."""
-    items = schema.get("items", True)
+    items = schema["items"]
     if not isinstance(items, list):
-        return {"items": _upgrade(items, draft)} if "items" in schema else {}
+        return {"items": _upgrade(items, draft)}
     out: dict[str, Any] = {"prefixItems": [_upgrade(v, draft) for v in items]}
     if "additionalItems" in schema:
         out["items"] = _upgrade(schema["additionalItems"], draft)
@@ -3803,7 +3805,8 @@ def in_dialect(documents: Mapping[str, object], dialect: str) -> dict[str, objec
     the document a reference to it sits in, as `compile_schema` reads it.
     """
     return {
-        uri: {"$schema": dialect, **d} if isinstance(d, dict) and "$schema" not in d else d
+        # A document's own `$schema` is written over the one given.
+        uri: {"$schema": dialect, **d} if isinstance(d, dict) else d
         for uri, d in documents.items()
     }
 

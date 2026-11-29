@@ -387,6 +387,13 @@ class TestUnevaluated:
         assert not s.is_valid([1, (1,)])
         assert not compile_schema({"not": schema}).is_valid([(1,), "a"])
 
+    def test_unique_items_are_named_as_the_opaque_keyword(self):
+        compiler = Compiler({"uniqueItems": True})
+        s = compiler.compile(compiler.root)
+        assert compiler.opaque == {"uniqueItems"}
+        assert s.is_valid([1, 2])
+        assert not s.is_valid([1, 1.0])
+
     def test_a_count_of_contained_items_is_named_as_the_opaque_keyword_pair(self):
         compiler = Compiler({"contains": _INT, "minContains": 2})
         s = compiler.compile(compiler.root)
@@ -1813,6 +1820,16 @@ def test_a_pointer_past_what_the_document_holds_names_nothing(reference):
         compile_schema(schema)
 
 
+def test_a_document_declaring_no_dialect_is_given_one_and_any_other_kept():
+    draft7 = "http://json-schema.org/draft-07/schema#"
+    documents = {"u": True, "v": {"$schema": _DRAFTS["4"], "type": "string"}, "w": {}}
+    assert schema_module.in_dialect(documents, draft7) == {
+        "u": True,
+        "v": {"$schema": _DRAFTS["4"], "type": "string"},
+        "w": {"$schema": draft7},
+    }
+
+
 def test_two_hundred_definitions_compile_in_place():
     # Each fixpoint is a valgebra definition, and a set admits 128.
     schema = {
@@ -1991,6 +2008,11 @@ _TAG = {"enum": ["a", "b"]}
         ({"enum": [{"f": {"g": 1}}, {"f": 2}, 3]}, ("f", "g"), {"const": 1}),
         ({"$defs": {"s": _STR}, "properties": {"f": {"$ref": "#/$defs/s"}}}, ("f",), _STR),
         ({"const": {"f": [1]}}, ("f",), {"const": [1]}),
+        (
+            {"$defs": {"n": {"maxLength": 1}}, "propertyNames": {"$ref": "#/$defs/n"}},
+            ("ab",),
+            False,
+        ),
         ({"properties": {"f": False}}, ("f", "g"), False),
         (
             {"oneOf": [{"properties": {"f": {"const": 1}}}, {"properties": {"f": {"const": 2}}}]},
@@ -2035,6 +2057,7 @@ _TAG = {"enum": ["a", "b"]}
         "a field of a field listed objects hold",
         "a field a reference declares",
         "a field a listed object holds",
+        "a name a referenced propertyNames refuses",
         "a field below one no value holds",
         "a field each branch of a oneOf declares",
         "a field every member of an allOf narrows",
@@ -2487,6 +2510,21 @@ class TestEcmaDialect:
         with pytest.raises(Unsupported, match=f"^{re.escape(said)}") as refused:
             compile_schema({"pattern": pattern})
         assert isinstance(refused.value.__cause__, ValueError)
+
+    @pytest.mark.parametrize(
+        ("ranges", "outside"),
+        [
+            (((0, 0),), ((1, 0xD7FF), (0xE000, 0x10FFFF))),
+            (((5, 5),), ((0, 4), (6, 0xD7FF), (0xE000, 0x10FFFF))),
+            (((0xD7FF, 0xD7FF),), ((0, 0xD7FE), (0xE000, 0x10FFFF))),
+            (((0, 0xD7FE),), ((0xD7FF, 0xD7FF), (0xE000, 0x10FFFF))),
+        ],
+        ids=["the first code point", "one inside", "a segment's last", "all but its last"],
+    )
+    def test_the_complement_of_ranges_holds_each_scalar_value_outside_them(self, ranges, outside):
+        # Read whole, a negated class is the complement; asked directly, each end of a segment
+        # is held or not by one code point.
+        assert schema_module._complement(ranges) == outside
 
     def test_the_complement_of_ranges_touching_a_segments_ends_holds_no_empty_range(self):
         # Its one caller complements `\d`, `\w` and `\s`, whose ranges touch no end of a scalar
@@ -3844,6 +3882,7 @@ class TestInterval:
                 Interval(False, high=Fraction(3), high_open=True),
             ),
             ({"type": "integer", "multipleOf": 2.0}, Interval(True, step=2)),
+            ({"type": "integer", "multipleOf": 1}, Interval(True, step=1)),
         ],
     )
     def test_the_tighter_bound_of_each_side_is_the_ranges(self, schema, expected):
@@ -3860,6 +3899,7 @@ class TestInterval:
             {"type": "integer", "maximum": "5"},
             {"type": "number", "maximum": math.inf},
             {"type": "number", "multipleOf": 0.5},
+            {"type": "integer", "multipleOf": 0},
         ],
     )
     def test_anything_else_is_no_interval(self, schema):

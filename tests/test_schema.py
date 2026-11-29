@@ -148,6 +148,7 @@ class TestSemantics:
 _INT = {"type": "integer"}
 _STR = {"type": "string"}
 _WORD = {"type": "string", "pattern": "^d_$"}
+_EVALUATES_A = {"properties": {"a": True}}
 _ALL_WORDS = {
     "pattern": "^a",
     "minLength": 1,
@@ -1830,6 +1831,121 @@ def test_a_document_declaring_no_dialect_is_given_one_and_any_other_kept():
     }
 
 
+def test_upgrade_reads_a_draft_04_id_as_the_id_it_is():
+    upgraded = upgrade({"$schema": _DRAFTS["4"], "id": "http://e/x", "type": "string"}, 4)
+    assert upgraded == {"$schema": schema_module.DRAFT, "$id": "http://e/x", "type": "string"}
+
+
+def test_a_recursive_anchor_off_a_resource_root_is_refused_in_its_words():
+    draft = "https://json-schema.org/draft/2019-09/schema"
+    schema = {"$schema": draft, "properties": {"a": {"$recursiveAnchor": True}}}
+    words = "keyword '$recursiveAnchor' on a schema object that starts no resource"
+    with pytest.raises(Unsupported, match=f"^{re.escape(words)}$"):
+        upgrade(schema, schema_module.DRAFT2019)
+
+
+def test_a_union_of_one_branch_is_no_union_and_a_nested_one_is_flattened():
+    assert schema_module.branches({"anyOf": [_STR]}) is None
+    assert schema_module.branches({"type": ["string"]}) is None
+    nested = {"anyOf": [{"anyOf": [{"const": 1}, {"const": 2}]}, {"const": 3}]}
+    assert schema_module.branches(nested) == [{"const": 1}, {"const": 2}, {"const": 3}]
+
+
+def test_a_pattern_of_lookaheads_alone_reads_them():
+    s = compile_schema({"pattern": "^(?=a)"})
+    assert s.is_valid("ab")
+    assert not s.is_valid("b")
+
+
+def test_lookaheads_before_an_alternation_at_the_top_level_are_refused():
+    # The lookaheads would bind the first branch alone, so the pattern is no shape they read.
+    with pytest.raises(Unsupported, match="outside valgebra's regex dialect"):
+        compile_schema({"pattern": "^(?=x)a(b)|c"})
+
+
+def test_a_failure_with_no_path_is_located_at_the_root():
+    assert Compiler(_STR).located({"message": "m"}, 1) == {
+        "message": "m",
+        "keyword": "type",
+        "keywordLocation": "/type",
+    }
+
+
+def test_a_step_no_item_of_a_list_answers_reaches_no_subschema():
+    compiler = Compiler({"items": _STR})
+    assert compiler.keywords_failed([1], ("a",)) == []
+    assert compiler.keywords_failed([1], (1,)) == []
+
+
+def test_a_reference_beside_unevaluated_properties_reads_no_dynamic_scope():
+    # `i#n` names i's anchor; the scope would bind `n` to the root, which evaluates `a` alone.
+    inner = {"$id": "http://e/i", "$dynamicAnchor": "n", "properties": {"b": True}}
+    root = {
+        "$id": "http://e/r",
+        "$dynamicAnchor": "n",
+        "properties": {"a": True},
+        "$defs": {"i": inner},
+        "allOf": [{"$ref": "http://e/i#n", "unevaluatedProperties": False}],
+    }
+    assert compile_schema(root).is_valid({"b": 1})
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {
+            "$defs": {
+                "t": {"$id": "http://e/t", "$defs": {"p": _EVALUATES_A}, "$ref": "#/$defs/p"}
+            },
+            "$ref": "http://e/t",
+            "unevaluatedProperties": False,
+        },
+        {
+            "$id": "http://e/r",
+            "properties": {
+                "x": {
+                    "$id": "http://e/x",
+                    "$defs": {"p": _EVALUATES_A},
+                    "$ref": "#/$defs/p",
+                    "unevaluatedProperties": False,
+                }
+            },
+        },
+    ],
+    ids=["a reference's target", "a resource being compiled"],
+)
+def test_what_a_resource_evaluates_reads_its_references_under_its_own_base(schema):
+    s = compile_schema(schema)
+    inside = (lambda v: {"x": v}) if "properties" in schema else (lambda v: v)
+    assert s.is_valid(inside({"a": 1}))
+    assert not s.is_valid(inside({"b": 1}))
+
+
+def test_a_reference_read_by_predicate_reads_its_target_under_its_base_inside_json():
+    schema = {"$defs": {"t": {"$ref": "#/$defs/u"}, "u": _STR}, "$ref": "#/$defs/t"}
+    compiler = Compiler(schema, by_predicate=True)
+    s = compiler.compile(schema)
+    assert compiler.opaque == {"$ref"}
+    assert s.is_valid("s")
+    assert not s.is_valid(1)
+    assert s.relation_to(JSON) == "subset"
+
+
+def test_a_reference_back_through_a_relative_id_is_a_fixpoint():
+    # `t`'s `$id` resolves against the root's to `http://e/t`, which its `$ref` names: the
+    # definition reaches itself, and is a fixpoint rather than compiled in place forever.
+    t = {"$id": "t", "type": "object", "properties": {"n": {"$ref": "t"}}}
+    s = compile_schema({"$id": "http://e/root", "$defs": {"t": t}, "$ref": "t"})
+    assert s.is_valid({"n": {"n": {}}})
+    assert not s.is_valid({"n": 1})
+
+
+def test_four_branches_of_an_any_of_beside_unevaluated_properties_are_read():
+    s = compile_schema({"anyOf": [_keyed("a", 1), {}, {}, {}], "unevaluatedProperties": False})
+    assert s.is_valid({"a": 1})
+    assert not s.is_valid({"b": 1})
+
+
 def test_two_hundred_definitions_compile_in_place():
     # Each fixpoint is a valgebra definition, and a set admits 128.
     schema = {
@@ -3327,6 +3443,8 @@ class TestNodeBudget:
                 "its enum of 100000 values spans 100001 nodes or more",
             ),
             ({"const": list(range(60_000))}, "its const spans 100002 nodes or more"),
+            # Two values are a union: one node over the strings they hold.
+            ({"enum": [["x"] * 50_000] * 2}, "its enum of 2 values spans 100001 nodes or more"),
             # A string spells one node, a value of an object as of an array.
             (
                 {"const": {str(i): "x" for i in range(100_001)}},
@@ -3345,15 +3463,24 @@ class TestNodeBudget:
             compile_schema(schema)
         assert built == []
 
+    def test_one_listed_value_at_the_budget_is_built(self, monkeypatch: pytest.MonkeyPatch):
+        # One value is no union: the 100,000 strings it holds span 100,000 nodes, the limit.
+        built: list[object] = []
+        monkeypatch.setattr(schema_module, "_constant", built.append)
+        value = ["x"] * 100_000
+        compile_schema({"enum": [value]})
+        assert built == [value]
+
     def test_a_count_past_the_bound_is_read_exactly(self):
         # Counted at two nodes each, 50,000 fractions pass the limit; each spells one, so the
         # 50,001 nodes they span are held, and the bound refuses nothing the count holds.
-        schema_module._within_budget("enum", [i + 0.5 for i in range(50_000)], union=True)
+        fractions = [i + 0.5 for i in range(50_000)]
+        schema_module._within_budget(fractions, union=True, what="its enum of 50000 values")
         assert schema_module._bounded(["mug", "box"], union=True)
         assert schema_module._bounded([list(range(50_000))], union=False)
         assert not schema_module._bounded([list(range(50_001))], union=False)
         with pytest.raises(Unsupported, match="100001 nodes or more"):
-            schema_module._within_budget("enum", list(range(50_000)), union=True)
+            schema_module._within_budget(list(range(50_000)), union=True, what="its enum")
 
     def test_a_listed_value_within_the_budget_compiles_as_before(self):
         # 49,999 integers are 99,999 nodes, which valgebra holds.

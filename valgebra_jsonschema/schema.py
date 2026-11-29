@@ -1338,7 +1338,7 @@ class Compiler:
         found = self.keywords_failed(instance, path if isinstance(path, tuple) else ())
         if found:
             out["keyword"], out["keywordLocation"] = found[0]
-            walked = self._walks.get(found[0][1]) or self._walked(found[0][1])
+            walked = self._walked(found[0][1])
             if walked[1] is not None:
                 out["absoluteKeywordLocation"] = walked[1]
         return out
@@ -1904,16 +1904,18 @@ def _type(_c: Compiler, s: dict[str, Any]) -> Validator[Any]:
 
 
 def _enum(_c: Compiler, s: dict[str, Any]) -> Validator[Any]:
-    _within_budget("enum", s["enum"], union=len(s["enum"]) > 1)
-    return union(*(_constant(v) for v in s["enum"])) if s["enum"] else nothing
+    listed = s["enum"]
+    _within_budget(listed, union=len(listed) > 1, what=f"its enum of {len(listed)} values")
+    # valgebra's union of none is `nothing`.
+    return union(*(_constant(v) for v in listed))
 
 
 def _const(_c: Compiler, s: dict[str, Any]) -> Validator[Any]:
-    _within_budget("const", [s["const"]], union=False)
+    _within_budget([s["const"]], union=False, what="its const")
     return _constant(s["const"])
 
 
-def _within_budget(keyword: str, values: Sequence[object], *, union: bool) -> None:
+def _within_budget(values: Sequence[object], *, union: bool, what: str) -> None:
     """Raise `Unsupported` for listed values valgebra would refuse to hold, before building them.
 
     valgebra builds no validator past `MAX_SCHEMA_NODES` nodes, and refuses one only once it is
@@ -1936,7 +1938,6 @@ def _within_budget(keyword: str, values: Sequence[object], *, union: bool) -> No
         else:
             nodes += 1
     if nodes > MAX_SCHEMA_NODES:
-        what = f"its enum of {len(values)} values" if keyword == "enum" else "its const"
         msg = (
             f"{_PAST_VALGEBRAS_LIMIT}: schema is too large: {what} spans {nodes} nodes or"
             f" more, past the limit of {MAX_SCHEMA_NODES}"

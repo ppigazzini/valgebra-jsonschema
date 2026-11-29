@@ -148,6 +148,14 @@ class TestSemantics:
 _INT = {"type": "integer"}
 _STR = {"type": "string"}
 _WORD = {"type": "string", "pattern": "^d_$"}
+_ALL_WORDS = {
+    "pattern": "^a",
+    "minLength": 1,
+    "maxLength": 3,
+    "type": "string",
+    "title": "t",
+    "description": "d",
+}
 
 
 class TestEmbeddedResources:
@@ -1610,6 +1618,57 @@ def test_a_schema_its_values_pin_is_not_met_with_the_universe_again(schema):
     # keywords' meet alone, its body.
     compiler = Compiler(schema)
     assert compiler.compile(schema) == compiler.compile_body(schema)
+
+
+def test_an_anchor_and_an_annotation_are_neither_compiled_nor_recorded_as_ignored():
+    compiler = Compiler({"$anchor": "a", "$dynamicAnchor": "b", "title": "t", "minimum": 0})
+    s = compiler.compile(compiler.root)
+    assert compiler.ignored == set()
+    assert not s.is_valid(-1)
+
+
+@pytest.mark.parametrize(
+    ("schema", "refused"),
+    [
+        ({"x-unknown": 1, "minimum": 3}, [1]),
+        ({"minimum": 3, "maximum": 5, "type": "integer"}, [1, "a"]),
+    ],
+    ids=["after an ignored keyword", "after a keyword of a group read"],
+)
+def test_every_keyword_after_one_passed_over_is_read(schema, refused):
+    s = compile_schema(schema)
+    assert [s.is_valid(v) for v in refused] == [False] * len(refused)
+
+
+@pytest.mark.parametrize(
+    ("schema", "opaque"),
+    [
+        ({"propertyNames": _ALL_WORDS}, set()),
+        ({"propertyNames": {"type": "string", "pattern": "^a"}}, set()),
+        ({"multipleOf": 2.0}, set()),
+        ({"multipleOf": schema_module.EXACT_STEP}, set()),
+        ({"multipleOf": schema_module.EXACT_STEP + 1}, {"multipleOf"}),
+    ],
+    ids=["every word", "a string type", "an integral float", "the last exact step", "past it"],
+)
+def test_a_keyword_is_read_exactly_where_it_may_be(schema, opaque):
+    compiler = Compiler(schema)
+    compiler.compile(schema)
+    assert compiler.opaque == opaque
+
+
+def test_property_names_no_string_holds_admit_no_key():
+    s = compile_schema({"propertyNames": {"type": "integer"}})
+    assert s.is_valid({})
+    assert not s.is_valid({"a": 1})
+
+
+def test_an_integral_step_past_the_exact_ones_is_its_integer():
+    # An integral float is the integer it is, a value and a step alike, so it is a
+    # multiple of itself; its shortest decimal, 1e+30, is another number.
+    s = compile_schema({"multipleOf": 1e30})
+    assert s.is_valid(1e30)
+    assert s.is_valid(2e30)
 
 
 def test_two_hundred_definitions_compile_in_place():
@@ -3235,6 +3294,16 @@ class TestLocated:
         # A `false` applied in place is named by the keyword applying it; a reference inside
         # an applied subschema resolves against the base URI around it.
         assert Compiler(schema).keywords_failed(value, ()) == named
+
+    def test_a_name_or_an_item_refused_for_its_step_is_named_by_its_keyword(self):
+        names = {"$defs": {"n": {"maxLength": 1}}, "propertyNames": {"$ref": "#/$defs/n"}}
+        assert Compiler(names).keywords_failed({"ab": 1}, ("ab",)) == [
+            ("propertyNames", "/propertyNames")
+        ]
+        items = {"prefixItems": [True], "unevaluatedItems": False}
+        assert Compiler(items).keywords_failed([1, 2], (1,)) == [
+            ("unevaluatedItems", "/unevaluatedItems")
+        ]
 
     def test_a_step_neither_a_key_nor_an_index_reaches_no_subschema(self):
         # No JSON object holds a key that is no string, and valgebra's path names a key by

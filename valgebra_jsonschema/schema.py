@@ -1541,8 +1541,11 @@ class Compiler:
             return []
         found: list[str] = []
         if _at(value, step) is not _ABSENT:
-            names = node.get("propertyNames", True)
-            if isinstance(step, str) and self._holds(names, base, step) is False:
+            if (
+                isinstance(step, str)
+                and "propertyNames" in node
+                and self._holds(node["propertyNames"], base, step) is False
+            ):
                 found.append("propertyNames")
             left = "unevaluatedProperties" if isinstance(step, str) else "unevaluatedItems"
             if left in node and self._refuses(site, left):

@@ -51,6 +51,13 @@ def test_a_registered_keyword_passes_every_other_kind() -> None:
     assert not reading.is_valid([1, 1, 1, 1])
 
 
+def test_a_keyword_after_a_registered_one_is_read() -> None:
+    positive = {"x-positive": Keyword("number", lambda number, _: number > 0)}
+    reading = compile_schema({"x-positive": True, "maximum": 5}, keywords=positive)
+    assert reading.is_valid(2)
+    assert not reading.is_valid(9)
+
+
 def test_a_number_keyword_reads_no_boolean_as_a_number() -> None:
     positive = {"x-positive": Keyword("number", lambda number, _: number > 0)}
     reading = compile_schema({"x-positive": True}, keywords=positive)

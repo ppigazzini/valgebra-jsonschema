@@ -147,6 +147,7 @@ class TestSemantics:
 
 _INT = {"type": "integer"}
 _STR = {"type": "string"}
+_WORD = {"type": "string", "pattern": "^d_$"}
 
 
 class TestEmbeddedResources:
@@ -457,6 +458,77 @@ class TestDynamicReferences:
         assert compile_schema(schema).is_valid(1)
         assert not compile_schema(schema).is_valid("1")
 
+    def test_a_dynamic_reference_resolves_against_the_base_of_its_own_object(self):
+        # `#m` from `a` names a's dynamic anchor, not the root's plain one.
+        a = {
+            "$id": "http://e/a",
+            "$defs": {"m": {"$dynamicAnchor": "m", **_INT}},
+            "$dynamicRef": "#m",
+        }
+        root = {
+            "$id": "http://e/root",
+            "$defs": {"m": {"$anchor": "m", **_STR}},
+            "properties": {"a": a},
+        }
+        s = compile_schema(root)
+        assert s.is_valid({"a": 1})
+        assert not s.is_valid({"a": "s"})
+
+    def test_a_dynamic_reference_through_a_pointer_holding_a_hash_reads_no_scope(self):
+        # The fragment is the pointer after the first `#`; the anchor its target sets is
+        # named `y`, which the pointer is not, so the scope binding `y` to `r` is not read.
+        inside = {"$id": "http://e/e", "$defs": {"x#y": {"$dynamicAnchor": "y", **_STR}}}
+        root = {
+            "$defs": {"r": {"$dynamicAnchor": "y", **_INT}, "e": inside},
+            "$dynamicRef": "http://e/e#/$defs/x#y",
+        }
+        s = compile_schema(root)
+        assert s.is_valid("s")
+        assert not s.is_valid(1)
+
+    def test_a_reference_to_a_dynamic_anchor_reads_no_scope(self):
+        # The release notes' tree, its `$dynamicRef` a `$ref`: under the strict tree the
+        # children stay the tree's own.
+        tree = {
+            "$id": "http://example.com/tree",
+            "$dynamicAnchor": "node",
+            "type": "object",
+            "properties": {"data": True, "children": {"items": {"$ref": "#node"}}},
+        }
+        strict = {
+            "$id": "http://example.com/strict",
+            "$dynamicAnchor": "node",
+            "$ref": "tree",
+            "unevaluatedProperties": False,
+        }
+        s = compile_schema(strict, documents={"http://example.com/tree": tree})
+        assert s.is_valid({"children": [{"daat": 1}]})
+        assert not s.is_valid({"daat": 1})
+
+    @pytest.mark.parametrize(
+        "schema",
+        [
+            {"$defs": {"d": _WORD}, "$dynamicRef": "#/$defs/d"},
+            {"$defs": {"d": {"$dynamicAnchor": "a", **_WORD}}, "$dynamicRef": "#a"},
+            {
+                "$defs": {
+                    "a": {"$id": "http://e/a", "$dynamicAnchor": "x", **_WORD},
+                    "b": {"$id": "http://e/b", "$dynamicAnchor": "x", **_INT},
+                },
+                "$dynamicRef": "http://e/a#x",
+            },
+        ],
+        ids=["a pointer", "an anchor set once", "an anchor no entered resource binds"],
+    )
+    def test_a_dynamic_target_the_scope_does_not_choose_reads_as_a_references(self, schema):
+        # Read by predicate, a reference to a definition that does not reach itself is a
+        # predicate over the definition's set; a target the scope chose is a fixpoint instead.
+        compiler = Compiler(schema, by_predicate=True)
+        s = compiler.compile(schema)
+        assert compiler.opaque == {"$ref"}
+        assert s.is_valid("d_")
+        assert not s.is_valid("e_")
+
     def test_unevaluated_properties_read_what_a_dynamic_reference_evaluates(self):
         target = {"$dynamicAnchor": "n", "properties": {"a": {}}}
         schema = {"$defs": {"n": target}, "$dynamicRef": "#n", "unevaluatedProperties": False}
@@ -611,8 +683,18 @@ class TestDocuments:
         assert s.is_valid({"v": "s"})
         assert not s.is_valid({"v": None})
         defs["b"] = {"$dynamicAnchor": "n", **_INT}
-        with pytest.raises(Unsupported, match="reaches an anchor two schema objects"):
+        words = "$dynamicRef '#n' reaches an anchor two schema objects of one resource set"
+        with pytest.raises(Unsupported, match=re.escape(words)):
             compile_schema(outer)
+        # The binding is a resource's root, claimed twice in the resource its `$id` starts.
+        root = {
+            "$id": "http://example.com/r",
+            "$dynamicAnchor": "n",
+            "$defs": {"t": {"$dynamicAnchor": "n", **_INT}, "inner": inner},
+            "$ref": "http://example.com/inner",
+        }
+        with pytest.raises(Unsupported, match=re.escape(words)):
+            compile_schema(root)
 
     def test_a_property_named_schema_in_a_resource_is_a_name(self):
         # A meta-schema declares the property `$schema`, which declares no dialect.
@@ -1391,6 +1473,43 @@ def test_a_root_in_another_dialect_names_the_drafts_read():
     words = r"dialect is not supported; drafts 2020-12, 2019-09, 07, 06 and 04 are$"
     with pytest.raises(UnsupportedDialect, match=words):
         Compiler(schema).compile(schema)
+
+
+def test_a_definition_built_inside_another_fixpoint_is_built_again_outside_it():
+    # `T` is built while `F` is open, around F's placeholder; read again from `b`, after F
+    # closes, it is built anew rather than reused with a placeholder of nothing.
+    defs = {
+        "F": {"type": "object", "properties": {"t": {"$ref": "#/$defs/T"}}},
+        "T": {"type": "object", "properties": {"f": {"$ref": "#/$defs/F"}}},
+    }
+    refs = {"a": {"$ref": "#/$defs/F"}, "b": {"$ref": "#/$defs/T"}}
+    s = compile_schema({"$defs": defs, "properties": refs})
+    assert s.is_valid({"b": {"f": {"t": {}}}})
+    refused = ({"b": {"f": {"t": 1}}}, {"b": {"f": 1}}, {"a": {"t": {"f": 1}}})
+    assert [s.is_valid(v) for v in refused] == [False, False, False]
+
+
+def test_a_schema_nested_to_the_depth_limit_compiles_and_one_past_it_is_refused():
+    schema: object = True
+    for _ in range(schema_module.MAX_SCHEMA_DEPTH):
+        schema = {"not": schema}
+    Compiler(schema).compile(schema)
+    deeper = {"not": schema}
+    words = f"^the schema nests past {schema_module.MAX_SCHEMA_DEPTH} levels, valgebra's depth"
+    with pytest.raises(Unsupported, match=words):
+        Compiler(deeper).compile(deeper)
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [{"enum": [1, 2], "minimum": 0}, {"const": "a", "maxLength": 3}],
+    ids=["enum", "const"],
+)
+def test_a_schema_its_values_pin_is_not_met_with_the_universe_again(schema):
+    # A guard reaches past the universe, but the listed values lie inside it: the set is the
+    # keywords' meet alone, its body.
+    compiler = Compiler(schema)
+    assert compiler.compile(schema) == compiler.compile_body(schema)
 
 
 def test_two_hundred_definitions_compile_in_place():

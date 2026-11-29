@@ -58,6 +58,15 @@ def test_a_keyword_after_a_registered_one_is_read() -> None:
     assert not reading.is_valid(9)
 
 
+def test_a_registered_keyword_holds_inside_a_predicate_read_later() -> None:
+    # Five patterns are a predicate over their subschemas' sets, read at membership.
+    positive = {"x-positive": Keyword("number", lambda number, _: number > 0)}
+    patterns = {f"^p{i}": {"x-positive": True} for i in range(5)}
+    reading = compile_schema({"patternProperties": patterns}, keywords=positive)
+    assert reading.is_valid({"p0": 1})
+    assert not reading.is_valid({"p0": -1})
+
+
 def test_a_number_keyword_reads_no_boolean_as_a_number() -> None:
     positive = {"x-positive": Keyword("number", lambda number, _: number > 0)}
     reading = compile_schema({"x-positive": True}, keywords=positive)

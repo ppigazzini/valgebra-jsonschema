@@ -327,6 +327,11 @@ class TestUnevaluated:
         assert [s.is_valid(v) for v in admitted] == [True] * len(admitted)
         assert [s.is_valid(v) for v in refused] == [False] * len(refused)
 
+    def test_an_array_inside_its_prefix_is_evaluated_at_every_length(self):
+        s = compile_schema({"prefixItems": [_STR, _STR], "unevaluatedItems": False})
+        assert [s.is_valid(v) for v in ([], ["a"], ["a", "b"])] == [True, True, True]
+        assert not s.is_valid(["a", "b", "c"])
+
     def test_an_item_a_contains_through_a_reference_holds_is_evaluated(self):
         s = compile_schema(
             {
@@ -603,6 +608,20 @@ class TestDocuments:
         s = compile_schema({"$ref": "http://example.com/s.json#n"}, documents=documents)
         assert s.is_valid(1)
         assert not s.is_valid("1")
+
+    def test_a_predicate_compiled_again_reads_its_references_where_it_sits(self):
+        # Five patterns are a predicate; its subschemas reach `t` again, so it is compiled again
+        # at membership, under `t`'s base, where `#/$defs/n` names t's integers.
+        value = {"anyOf": [{"$ref": "#"}, {"$ref": "#/$defs/n"}]}
+        t = {
+            "$id": "http://e/t",
+            "$defs": {"n": _INT},
+            "type": "object",
+            "patternProperties": {f"^{c}": value for c in "abcde"},
+        }
+        s = compile_schema({"$defs": {"t": t, "n": _STR}, "$ref": "#/$defs/t"})
+        assert [s.is_valid(v) for v in ({"a": 1}, {"a": {"b": 2}})] == [True, True]
+        assert [s.is_valid(v) for v in ({"a": "s"}, {"a": {"b": "s"}})] == [False, False]
 
     def test_a_predicate_compiled_again_reaches_the_supplied_documents(self):
         # Five patterns are a predicate, compiled again at membership time around `t`.
@@ -1847,6 +1866,7 @@ _TAG = {"enum": ["a", "b"]}
         ),
         ({"enum": [[1, 2], [3], "x"]}, (ITEM,), {"enum": [1, 2, 3]}),
         ({"enum": [{"f": {"g": 1}}, {"f": 2}, 3]}, ("f", "g"), {"const": 1}),
+        ({"$defs": {"s": _STR}, "properties": {"f": {"$ref": "#/$defs/s"}}}, ("f",), _STR),
         ({"properties": {"f": False}}, ("f", "g"), False),
         (
             {"oneOf": [{"properties": {"f": {"const": 1}}}, {"properties": {"f": {"const": 2}}}]},
@@ -1889,6 +1909,7 @@ _TAG = {"enum": ["a", "b"]}
         "a field the schema its own presence applies declares",
         "items listed arrays hold",
         "a field of a field listed objects hold",
+        "a field a reference declares",
         "a field below one no value holds",
         "a field each branch of a oneOf declares",
         "a field every member of an allOf narrows",
@@ -2580,6 +2601,30 @@ class TestRecursiveReferences:
             "$recursiveAnchor": True,
             "anyOf": [leaf, {"type": "object", "additionalProperties": {"$recursiveRef": "#"}}],
         }
+
+    def test_upgrade_keeps_every_keyword_beside_the_ones_it_rewrites_in_their_place(self):
+        schema = {
+            "$schema": _DRAFTS["7"],
+            "type": "array",
+            "$id": "http://e/x",
+            "additionalItems": False,
+            "items": [_STR],
+            "dependencies": {"a": ["b"]},
+            "title": "t",
+        }
+        upgraded = upgrade(schema, 7)
+        assert isinstance(upgraded, dict)
+        assert list(upgraded.items()) == [
+            ("$schema", "https://json-schema.org/draft/2020-12/schema"),
+            ("type", "array"),
+            ("$id", "http://e/x"),
+            ("prefixItems", [_STR]),
+            ("items", False),
+            ("dependentRequired", {"a": ["b"]}),
+            ("title", "t"),
+        ]
+        alone = upgrade({"$schema": _DRAFTS["7"], "additionalItems": False, "maxItems": 3}, 7)
+        assert alone == {"$schema": "https://json-schema.org/draft/2020-12/schema", "maxItems": 3}
 
     def test_upgrade_writes_the_recursion_as_a_dynamic_anchor_with_no_name(self):
         schema = {"$schema": self.D2019, "$recursiveAnchor": True, "items": {"$recursiveRef": "#"}}

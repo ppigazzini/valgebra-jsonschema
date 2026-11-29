@@ -1679,13 +1679,13 @@ class Compiler:
         if kind == "node":
             return self._compile_at(reading[1], reading[2])
         if kind == "values":
-            return union(*map(_constant, reading[1])) if reading[1] else nothing
+            return union(*map(_constant, reading[1]))
         if kind == "none":
             return nothing
         if kind == "any":
-            return union(*map(self._read, reading[1])) if reading[1] else nothing
-        parts = [self._read(r) for r in reading[1] if r != _ANY] if kind == "all" else []
-        return intersection(JSON, *parts) if parts else JSON
+            return union(*map(self._read, reading[1]))
+        # A meet: valgebra's union of none is `nothing`, and its meet of `JSON` alone is `JSON`.
+        return intersection(JSON, *(self._read(r) for r in reading[1] if r != _ANY))
 
     def _resource(self, uri: str, reference: str) -> tuple[object, str]:
         """Return the resource ``uri`` names, and the base URI around it."""
@@ -2932,8 +2932,7 @@ def _unevaluated_items(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
             continue
         prefix = [JSON] * done.prefix
         tail = union(rest, *done.contained)
-        lists: list[object] = [Validator([])]
-        lists += [fixed(prefix[:n]) for n in range(1, len(prefix))]
+        lists: list[object] = [fixed(prefix[:n]) for n in range(len(prefix))]
         lists.append(Validator([*prefix, tail, ...]))
         shapes.append(intersection(*conds, union(*lists)))
     return c.guard("array", union(*shapes))
@@ -3527,13 +3526,18 @@ def _upgrade(schema: object, draft: int, *, resource: bool = False) -> object:
         return _upgrade_ref(schema, draft)
     schema = _upgrade_draft4(schema) if draft == 4 else schema  # noqa: PLR2004
     out: dict[str, Any] = {}
-    for key, value in ((k, v) for k, v in schema.items() if k not in _UNKNOWN[draft]):
+    # `_upgrade_items` reads `additionalItems` beside the `items` it qualifies; alone, it says
+    # nothing.
+    kept = (
+        (k, v) for k, v in schema.items() if k not in _UNKNOWN[draft] and k != "additionalItems"
+    )
+    for key, value in kept:
         if key == "$schema":
             out[key] = DRAFT
         elif key == "$id" and draft != DRAFT2019 and isinstance(value, str):
             out |= _upgrade_id(value)
-        elif key in {"items", "additionalItems"}:
-            out |= _upgrade_items(schema, draft) if key == "items" or "items" not in schema else {}
+        elif key == "items":
+            out |= _upgrade_items(schema, draft)
         elif key == "dependencies" and draft != DRAFT2019:
             out |= _upgrade_dependencies(value, draft)
         elif key in _ONE:

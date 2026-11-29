@@ -1151,8 +1151,9 @@ class Compiler:
     def _if_cases(self, schema: dict[str, Any], here: str, seen: frozenset[_Target]) -> list[Case]:
         if "if" not in schema:
             return [_NOTHING]
-        then = self._inside(schema.get("then", True), here, seen)
-        otherwise = self._inside(schema.get("else", True), here, seen)
+        # An absent branch evaluates nothing, as every schema that is no object does.
+        then = self._inside(schema.get("then"), here, seen)
+        otherwise = self._inside(schema.get("else"), here, seen)
         return [
             *_product(self._holding(schema["if"], here, seen), then),
             *_product(self._failing(schema["if"], here), otherwise),

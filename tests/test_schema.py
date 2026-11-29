@@ -292,6 +292,25 @@ class TestUnevaluated:
         assert [s.is_valid(v) for v in admitted] == [True] * len(admitted)
         assert [s.is_valid(v) for v in refused] == [False] * len(refused)
 
+    def test_a_key_an_if_and_its_branches_evaluate_through_references_is_evaluated(self):
+        defs = {
+            "k": {"properties": {"k": {"const": 1}}, "required": ["k"]},
+            "a": {"properties": {"a": True}},
+            "b": {"properties": {"b": True}},
+        }
+        s = compile_schema(
+            {
+                "$defs": defs,
+                "if": {"$ref": "#/$defs/k"},
+                "then": {"$ref": "#/$defs/a"},
+                "else": {"$ref": "#/$defs/b"},
+                "unevaluatedProperties": False,
+            }
+        )
+        assert [s.is_valid(v) for v in ({"k": 1, "a": 1}, {"b": 1})] == [True, True]
+        refused = ({"k": 1, "b": 1}, {"a": 1}, {"k": 2, "b": 1})
+        assert [s.is_valid(v) for v in refused] == [False, False, False]
+
     def test_an_item_is_evaluated_by_a_prefix_or_a_contains(self):
         s = compile_schema(
             {"prefixItems": [_STR], "contains": {"const": 9}, "unevaluatedItems": False}
@@ -610,8 +629,48 @@ class TestDocuments:
         assert compile_schema({"$ref": "http://example.com/n.json"}, documents=documents).is_valid(
             1
         )
-        with pytest.raises(Unsupported, match="refused"):
+        words = "names a document refused: $schema 'http://json-schema.org/draft-03/schema#'"
+        with pytest.raises(Unsupported, match=re.escape(words)):
             compile_schema({"$ref": "http://example.com/old.json"}, documents=documents)
+
+    def test_a_document_is_supplied_by_its_uri_without_a_fragment(self):
+        documents = {"https://example.com/other#": _STR}
+        s = compile_schema({"$ref": "https://example.com/other"}, documents=documents)
+        assert s.is_valid("a")
+        assert not s.is_valid(1)
+
+    def test_the_documents_after_one_at_the_compiled_ones_uri_are_read(self):
+        documents = {"https://example.com/root": _INT, "https://example.com/other": _STR}
+        s = compile_schema(
+            {"$id": "https://example.com/root", "$ref": "other"}, documents=documents
+        )
+        assert s.is_valid("a")
+        assert not s.is_valid(1)
+
+    def test_a_root_with_no_id_reads_its_references_from_its_own_base_once_indexed(self):
+        # `#A` builds the index; `#/$defs/x` then names the root's resource through it, and
+        # the reference inside `x` resolves against the root's base, not one of its own.
+        defs = {"a": {"$anchor": "A"}, "x": {"$ref": "#/$defs/y"}, "y": _STR}
+        root = {"$defs": defs, "properties": {"p": {"$ref": "#A"}, "q": {"$ref": "#/$defs/x"}}}
+        s = compile_schema(root)
+        assert s.is_valid({"q": "s"})
+        assert not s.is_valid({"q": 1})
+
+    @pytest.mark.parametrize("keyword", ["$anchor", "$dynamicAnchor"])
+    def test_an_anchor_two_documents_set_at_one_uri_is_the_first_reads(self, keyword: str):
+        # The supplied document is read first, and an embedded resource of the compiled one
+        # claiming its URI and its anchor is of another document: the two are not twice one.
+        uri = "https://example.com/other"
+        embedded = {"$id": uri, keyword: "A", **_INT}
+        root = {"$defs": {"o": embedded}, "$ref": f"{uri}#A"}
+        s = compile_schema(root, documents={uri: {keyword: "A", **_STR}})
+        assert s.is_valid("a")
+        assert not s.is_valid(1)
+
+    def test_a_dynamic_anchor_is_counted_once_however_often_asked(self):
+        compiler = Compiler({"$defs": {"n": {"$dynamicAnchor": "n"}}})
+        counts = [compiler.dynamic_anchors(name) for name in ("n", "n", "m")]
+        assert counts == [1, 1, 0]
 
 
 class TestContainmentLabels:
@@ -1278,7 +1337,7 @@ def test_a_schema_past_valgebras_nesting_limit_is_refused_not_raised():
     schema = {"type": "string"}
     for _ in range(80):
         schema = {"properties": {"a": schema}}
-    with pytest.raises(Unsupported, match="valgebra refuses"):
+    with pytest.raises(Unsupported, match=r"^valgebra refuses the schema: schema nesting is too"):
         compile_schema(schema)
 
 
@@ -1312,9 +1371,24 @@ def test_a_draft_07_document_compiles_only_through_upgrade():
         "definitions": {"s": {"type": "string"}},
         "properties": {"x": {"$ref": "#/definitions/s", "maxLength": 1}},
     }
-    with pytest.raises(Unsupported, match="through `upgrade`"):
+    with pytest.raises(Unsupported, match=r"^a draft-07 document compiles through `upgrade`"):
         Compiler(schema).compile(schema)
     assert compile_schema(schema).is_valid({"x": "abc"})
+    newer = {**schema, "$schema": "https://json-schema.org/draft/2019-09/schema"}
+    with pytest.raises(Unsupported, match=r"^a draft-2019-09 document compiles through"):
+        Compiler(newer).compile(newer)
+
+
+def test_a_root_neither_an_object_nor_a_boolean_is_refused_by_its_kind():
+    with pytest.raises(Unsupported, match=r"^a schema is an object or a boolean, got int$"):
+        compile_schema(3)
+
+
+def test_a_root_in_another_dialect_names_the_drafts_read():
+    schema = {"$schema": "https://example.com/dialect"}
+    words = r"dialect is not supported; drafts 2020-12, 2019-09, 07, 06 and 04 are$"
+    with pytest.raises(UnsupportedDialect, match=words):
+        Compiler(schema).compile(schema)
 
 
 def test_two_hundred_definitions_compile_in_place():

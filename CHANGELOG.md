@@ -6,6 +6,15 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `Compiler.below` holds every value a member holds at the path where a `$dynamicRef` is reached
+  below it, directly or through a `$ref`: the schema at the path's end, and a `propertyNames` read
+  on the way, compiles under the dynamic scope the path entered, each resource it passed through
+  entered in order (draft 2020-12, sections 7.1 and 8.2.3.2). Under the scope of its own resource
+  alone, `{"not": {"$dynamicRef": "#node"}}` inside an embedded resource refused a value a member
+  holds there, so the set was no upper bound; and a child of the spec's strict tree read as a tree.
+
 ## [0.0.12] - 2026-11-30
 
 A release of two fixes to what a refusal is located by, tested on valgebra 0.0.38. `Compiler.at`

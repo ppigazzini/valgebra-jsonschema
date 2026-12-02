@@ -162,9 +162,11 @@ keys and `ITEM`, any element of an array: the meet of what each keyword says of 
 `properties`, `patternProperties`, `additionalProperties`, `prefixItems`, `items`, `allOf`,
 `anyOf`, `oneOf`, `if` with `else`, listed values and a `$ref` resolved against the base URI it
 sits under. It is an upper bound: `not`, a lone `if`, `$dynamicRef` and `unevaluatedProperties`
-narrow nothing, so every value a member holds at the path lies inside, and the set may hold one
-no member does. Whether the bound is tight is a relation valgebra decides against the whole
-schema.
+narrow nothing at a step, so every value a member holds at the path lies inside, and the set may
+hold one no member does. The schema at the path's end compiles under the dynamic scope the path
+entered, so a `$dynamicRef` there reads the anchor an evaluation reaching the value reads: below
+the spec's strict tree, a child is a strict tree. Whether the bound is tight is a relation
+valgebra decides against the whole schema.
 
 ```python
 from valgebra_jsonschema import ITEM, Compiler, compile_schema

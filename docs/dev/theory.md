@@ -81,13 +81,18 @@ satisfies that subschema (Attouche et al. 2024, §4.4), and one neither matches 
 et al. 2024, §4.3); a `$ref` is its target, resolved against the base URI it sits under
 (Attouche et al. 2024, §4.6). An array's element is read the same way through `items` and
 `prefixItems`. The reading is an upper bound, not the least set holding every value there: a
-keyword no subschema reads off, `not`, a lone `if`, `$dynamicRef` or `unevaluatedProperties`,
-narrows nothing, so the set may hold a value no member holds, and never leaves out one a member
-does. **[LOAD-BEARING: field-reading]**
+keyword no subschema reads off at a step, `not`, a lone `if`, `$dynamicRef` or
+`unevaluatedProperties`, narrows nothing there, so the set may hold a value no member holds, and
+never leaves out one a member does. The schema a reading ends on, and a `propertyNames` read on
+the way, are compiled under the dynamic scope that reading entered, the ordered resources of its
+branch of the evaluation (Attouche et al. 2024, §4.6), where a schema reaching a `$dynamicRef`
+directly or through a `$ref` behaves as its context-injected version (Attouche et al. 2024, §8).
+Under the root's scope alone the anchor it binds may be another, and a `not` or a `oneOf` around
+it then leaves out a value a member holds. **[LOAD-BEARING: field-reading]**
 
 IMPLEMENTED-BY: schema.py::Compiler.below
 
-HELD-BY: test_below_reads_what_each_keyword_says_of_a_field_or_an_item, test_below_reads_no_keyword_it_cannot_narrow_by_as_narrowing, test_every_value_a_member_holds_below_lies_in_what_below_reads
+HELD-BY: test_below_reads_what_each_keyword_says_of_a_field_or_an_item, test_below_reads_no_keyword_it_cannot_narrow_by_as_narrowing, test_every_value_a_member_holds_below_lies_in_what_below_reads, test_below_reads_a_dynamic_reference_under_the_scope_its_path_entered, test_below_holds_what_a_valid_instance_of_the_dynamic_reference_cases_holds
 
 ## Witnesses
 

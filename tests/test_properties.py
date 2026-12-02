@@ -1,7 +1,9 @@
 """Properties checked over many random cases rather than a few chosen ones."""
 
 import itertools
+import json
 import random
+from pathlib import Path
 
 import jsonschema
 import pytest
@@ -9,6 +11,10 @@ from valgebra import ValidationError, intersection
 
 from valgebra_jsonschema import closed
 from valgebra_jsonschema.schema import ITEM, Compiler, Unsupported, compile_schema
+from valgebra_jsonschema.suite import remotes
+
+SUITE = Path(__file__).parent / "data" / "json-schema-test-suite"
+REMOTES = Path(__file__).parent / "data" / "json-schema-test-suite-remotes"
 
 SCALARS = [None, True, False, 0, 1, -1, 1.0, 2.5, -7, 10**6, "", "a", "ab", "abc", "Z9"]
 
@@ -121,6 +127,83 @@ def test_every_value_a_member_holds_below_lies_in_what_below_reads(seed):
                 if path not in read:
                     read[path] = compiler.below(path)
                 assert read[path].is_valid(held), (schema, member, path)
+
+
+#: What a dynamic anchor's schema says, at the root and inside `holder`.
+_ANCHORED = [{"type": "string"}, {"type": "object"}, {"type": "integer"}, {"enum": [1, "a"]}]
+#: Where a `$dynamicRef` sits below `holder`'s `sub`: alone, under each applicator that
+#: reads a branch apart, behind a `$ref` to a definition that is one, and in `propertyNames`.
+_DYNAMIC_SUBS = [
+    {"$dynamicRef": "#node"},
+    {"not": {"$dynamicRef": "#node"}},
+    {"oneOf": [{"$dynamicRef": "#node"}, {"type": "object"}]},
+    {"anyOf": [{"$dynamicRef": "#node"}, {"type": "integer"}]},
+    {"$ref": "#/$defs/hop"},
+    {"type": "object", "propertyNames": {"$dynamicRef": "#node"}},
+    {"type": "array", "items": {"not": {"$dynamicRef": "#node"}}},
+]
+
+
+def _dynamic(outer, inner, sub):
+    """Return a root and an embedded `holder` that both set the dynamic anchor `node`.
+
+    A `$dynamicRef` under `holder` reads the root's binding where evaluation enters through
+    the root, the outermost resource setting it (draft 2020-12, section 8.2.3.2), and the
+    holder's own where the holder is read alone.
+    """
+    holder = {
+        "$id": "https://example.com/holder",
+        "type": "object",
+        "properties": {"sub": sub},
+        "$defs": {"inner": {"$dynamicAnchor": "node", **inner}, "hop": {"$dynamicRef": "#node"}},
+    }
+    return {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://example.com/root",
+        "type": "object",
+        "properties": {"t": {"$ref": "holder"}},
+        "$defs": {"outer": {"$dynamicAnchor": "node", **outer}, "holder": holder},
+    }
+
+
+@pytest.mark.parametrize("sub", _DYNAMIC_SUBS, ids=json.dumps)
+def test_below_reads_a_dynamic_reference_under_the_scope_its_path_entered(sub):
+    # python-jsonschema is the oracle: every value a member it holds has at a path lies in
+    # what `below` reads there, the anchor bound by the scope the path entered.
+    rng, checked = random.Random(f"dynamic:{json.dumps(sub)}"), 0
+    drawn = [{"a": 1}, {"a": "b"}, {}, [], [1], ["a"], *(_value(rng) for _ in range(40))]
+    for outer, inner in itertools.permutations(_ANCHORED, 2):
+        schema = _dynamic(outer, inner, sub)
+        oracle, read = jsonschema.Draft202012Validator(schema), {}
+        for member in ({"t": {"sub": value}} for value in [*SCALARS, *drawn]):
+            if not oracle.is_valid(member):
+                continue
+            for path, held in _held(member, depth=4):
+                # A compiler of its own for each path, whose first walk keeps no scope: the
+                # suite's cases below read many paths through one.
+                if path not in read:
+                    read[path] = Compiler(schema).below(path)
+                assert read[path].is_valid(held), (schema, member, path)
+                checked += 1
+    assert checked > 100
+
+
+def test_below_holds_what_a_valid_instance_of_the_dynamic_reference_cases_holds():
+    # The suite's `dynamicRef.json`, Appendix C's tree and strict tree among its cases.
+    documents, checked, refused = remotes(REMOTES), 0, []
+    for group in json.loads((SUITE / "dynamicRef.json").read_text(encoding="utf-8")):
+        compiler = Compiler(group["schema"], documents=documents)
+        for case in (case for case in group["tests"] if case["valid"]):
+            for path, held in _held(case["data"], depth=4):
+                try:
+                    reading = compiler.below(path)
+                except Unsupported:
+                    refused.append(group["description"])
+                    continue
+                assert reading.is_valid(held), (group["description"], case["description"], path)
+                checked += 1
+    assert checked > 40, checked
+    assert not refused, sorted(set(refused))
 
 
 @pytest.mark.parametrize("seed", range(10))

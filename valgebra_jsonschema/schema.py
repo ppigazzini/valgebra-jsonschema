@@ -505,6 +505,8 @@ class Compiler:
         #: outermost resource entered sets (draft 2020-12, sections 7.1 and 8.2.3.2).
         self._dynamic_scope = False
         self._scope: list[_Scope] = [()]
+        #: Whether `below` walks keeping no scope, which a ``$dynamicRef`` ends.
+        self._walking = False
         #: Each schema object a dynamic scope binds a name to, by its target.
         self._bound: dict[_Target, tuple[object, str]] = {}
         #: Each resource's dynamic anchors by name, by the resource's URI: `_index` fills it.
@@ -671,7 +673,8 @@ class Compiler:
         try:
             return self._compile_object(schema)
         except _DynamicScope:
-            if self._typed:
+            # `below` walks again itself, its readings carrying the scope each path entered.
+            if self._typed or self._walking:
                 raise
             self._keep_the_dynamic_scope()
             return self._parts(schema)
@@ -1273,13 +1276,33 @@ class Compiler:
         naming no object, or array, and a ``propertyNames`` refusing the key, leave no value;
         ``enum`` and ``const`` read their listed values' own.
 
-        The set is an upper bound: a keyword it does not read here, as ``not``, a lone ``if``,
-        ``$dynamicRef`` or ``unevaluatedProperties``, narrows nothing, and the set holds every
-        value a member holds at ``path``. Raises `Unsupported` where a subschema it reads is
-        refused, as `compile` does.
+        The set is an upper bound: a keyword it does not read at a step, as ``not``, a lone
+        ``if``, ``$dynamicRef`` or ``unevaluatedProperties``, narrows nothing there, and the set
+        holds every value a member holds at ``path``. A schema the walk ends on, and a
+        ``propertyNames`` it reads on the way, compiles under the dynamic scope its own reading
+        entered, each resource the reading passed through entered in order (draft 2020-12,
+        sections 7.1 and 8.2.3.2): the ordered resources of that branch of the evaluation
+        (Attouche et al. 2024, §4.6), under which a schema holding a ``$dynamicRef`` directly or
+        through a ``$ref`` reads as its context-injected version (Attouche et al. 2024, §8).
+        Each reading has its scope, and the set is the union and the meet of theirs. Raises
+        `Unsupported` where a subschema it reads is refused, as `compile` does.
         """
         self._root_checked()
-        reading: _Reading = ("node", self.root, "")
+        if not self._dynamic_scope:
+            self._walking = True
+            try:
+                return self._below(path)
+            except _DynamicScope:
+                # A `$dynamicRef` on the way reads the dynamic scope, which the walk carried
+                # none of: it walks again keeping one, each reading carrying its path's.
+                self._keep_the_dynamic_scope()
+            finally:
+                self._walking = False
+        return self._below(path)
+
+    def _below(self, path: Sequence[str | _Item]) -> Validator[Any]:
+        """Return `below` of ``path``, walked from the root under the scope it enters."""
+        reading: _Reading = ("node", self.root, "", ())
         for step in path:
             reading = self._step(reading, step, frozenset())
         return self._read(reading)
@@ -1631,7 +1654,7 @@ class Compiler:
             return ("values", tuple(_children(reading[1], step)))
         if kind != "node":
             return reading
-        _, node, around = reading
+        _, node, around, scope = reading
         if not isinstance(node, dict):
             return _ANY if node is not False else _NONE
         target = (id(node), around)
@@ -1639,21 +1662,53 @@ class Compiler:
             return _ANY
         seen |= {target}
         base = _within(around, node)
-        parts: list[_Reading] = [*self._kind_readings(node, step), *self._applied(node, base, step)]
-        for keyword in ("allOf", "anyOf", "oneOf"):
-            if isinstance(node.get(keyword), list):
-                read = tuple(self._step(("node", m, base), step, seen) for m in node[keyword])
-                parts.append(("all" if keyword == "allOf" else "any", read))
+        # A resource setting a dynamic anchor enters the scope, as `_compile_object` enters it.
+        if self._dynamic_scope and base in self._dynamic_in:
+            scope = self._entered(scope, base)
+        parts: list[_Reading] = [
+            *self._kind_readings(node, step),
+            *self._applied(node, base, scope, step),
+        ]
+        # Most nodes hold no applicator: three key tests spare them three lookups each.
+        if "allOf" in node or "anyOf" in node or "oneOf" in node:
+            for keyword in ("allOf", "anyOf", "oneOf"):
+                if isinstance(node.get(keyword), list):
+                    read = tuple(
+                        self._step(("node", m, base, scope), step, seen) for m in node[keyword]
+                    )
+                    parts.append(("all" if keyword == "allOf" else "any", read))
         if "if" in node and "else" in node:
-            then = self._step(("node", node["then"], base), step, seen) if "then" in node else _ANY
-            taken = ("all", (self._step(("node", node["if"], base), step, seen), then))
-            parts.append(("any", (taken, self._step(("node", node["else"], base), step, seen))))
+            then = (
+                self._step(("node", node["then"], base, scope), step, seen)
+                if "then" in node
+                else _ANY
+            )
+            taken = ("all", (self._step(("node", node["if"], base, scope), step, seen), then))
+            otherwise = self._step(("node", node["else"], base, scope), step, seen)
+            parts.append(("any", (taken, otherwise)))
         if isinstance(node.get("$ref"), str):
-            parts.append(self._step(("node", *self._locate(node["$ref"], base)), step, seen))
+            located = self._locate(node["$ref"], base)
+            parts.append(self._step(("node", *located, scope), step, seen))
         dependent = node.get("dependentSchemas")
         if isinstance(step, str) and isinstance(dependent, dict) and step in dependent:
-            parts.append(self._step(("node", dependent[step], base), step, seen))
+            parts.append(self._step(("node", dependent[step], base, scope), step, seen))
         return ("all", tuple(parts))
+
+    def _entered(self, scope: _Scope, uri: str) -> _Scope:
+        """Return ``scope`` with the resource at ``uri`` entered, as `_entering` enters it."""
+        self._scope.append(scope)
+        try:
+            return self._entering(uri)
+        finally:
+            self._scope.pop()
+
+    def _compiled_under(self, schema: object, base: str, scope: _Scope) -> Validator[Any]:
+        """Return `_compile_at` of ``schema`` under the dynamic scope a reading entered."""
+        self._scope.append(scope)
+        try:
+            return self._compile_at(schema, base)
+        finally:
+            self._scope.pop()
 
     def _kind_readings(self, node: dict[str, Any], step: str | _Item) -> list[_Reading]:
         """Return the readings a step's kind, and a listed value, give: none, or no value."""
@@ -1669,7 +1724,9 @@ class Compiler:
             parts.append(("values", tuple(_children(node["enum"], step))))
         return parts
 
-    def _applied(self, node: dict[str, Any], base: str, step: str | _Item) -> list[_Reading]:
+    def _applied(
+        self, node: dict[str, Any], base: str, scope: _Scope, step: str | _Item
+    ) -> list[_Reading]:
         """Return the readings of the subschemas a step's own applicators give it."""
         if step is ITEM:
             # An element past a prefix with no `items` after it may be any value.
@@ -1677,29 +1734,28 @@ class Compiler:
                 return []
             prefix = node.get("prefixItems")
             places = [*prefix] if isinstance(prefix, list) else []
-            return [("any", tuple(("node", sub, base) for sub in [*places, node["items"]]))]
+            return [("any", tuple(("node", sub, base, scope) for sub in [*places, node["items"]]))]
         if not isinstance(step, str):
             return []
         named = node.get("properties")
         parts: list[_Reading] = []
         if isinstance(named, dict) and step in named:
-            parts.append(("node", named[step], base))
+            parts.append(("node", named[step], base, scope))
         patterns = node.get("patternProperties")
         matched = [
             sub
             for pattern, sub in (patterns.items() if isinstance(patterns, dict) else [])
             if _search(pattern).is_valid(step)
         ]
-        parts.extend(("node", sub, base) for sub in matched)
+        parts.extend(("node", sub, base, scope) for sub in matched)
         if (
             "additionalProperties" in node
             and not matched
             and not (isinstance(named, dict) and step in named)
         ):
-            parts.append(("node", node["additionalProperties"], base))
-        if "propertyNames" in node and not self._compile_at(node["propertyNames"], base).is_valid(
-            step
-        ):
+            parts.append(("node", node["additionalProperties"], base, scope))
+        names = node.get("propertyNames")
+        if "propertyNames" in node and not self._compiled_under(names, base, scope).is_valid(step):
             parts.append(_NONE)
         return parts
 
@@ -1707,7 +1763,7 @@ class Compiler:
         """Return the set a reading names."""
         kind = reading[0]
         if kind == "node":
-            return self._compile_at(reading[1], reading[2])
+            return self._compiled_under(reading[1], reading[2], reading[3])
         if kind == "values":
             return union(*map(_constant, reading[1]))
         if kind == "none":
@@ -1795,8 +1851,8 @@ class _Item:
 ITEM = _Item()
 
 #: What `Compiler.below` reads at a step, before it compiles: a schema under the base URI
-#: around it, the meet or the union of readings, the values listed values hold there, or
-#: every value or none.
+#: around it and the dynamic scope its path entered, the meet or the union of readings, the
+#: values listed values hold there, or every value or none.
 _Reading: TypeAlias = tuple[Any, ...]
 _ANY: _Reading = ("all", ())
 _NONE: _Reading = ("none",)

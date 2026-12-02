@@ -180,6 +180,29 @@ tags = Compiler(page).below(("runs", ITEM, "tags", ITEM))
 assert tags.is_equivalent(compile_schema({"enum": ["a", "b"]}))
 ```
 
+`Compiler.properties()` lists each key a branch of the root names, in `properties`, `required` or
+`dependentRequired` of the root or of a schema `allOf`, `anyOf`, `oneOf`, `if`, `then`, `else`,
+`dependentSchemas` or a `$ref` applies to it in place, each with its `below`. A `$ref` applies
+beside the keywords around it, so a root written `{"$ref": ..., "type": "object"}` names its
+target's keys beside its own. A root no object satisfies names none, though its branches name
+some: merging their `properties` would admit what one branch's `additionalProperties` refuses.
+
+```python
+from valgebra_jsonschema import Compiler, compile_schema
+
+tool = {
+    "$defs": {"query": {"properties": {"q": {"type": "string"}}, "required": ["q"]}},
+    "$ref": "#/$defs/query",
+    "type": "object",
+    "properties": {"limit": {"type": "integer"}},
+}
+listed = Compiler(tool).properties()
+assert sorted(listed) == ["limit", "q"]
+assert listed["q"].is_equivalent(compile_schema({"type": "string"}))
+none = {"allOf": [{"properties": {"a": {}}, "additionalProperties": False}, {"required": ["b"]}]}
+assert Compiler(none).properties() == {}
+```
+
 ## A failure in the schema's text
 
 valgebra matches a `pattern` in its own dialect: the compiler writes it unanchored, as

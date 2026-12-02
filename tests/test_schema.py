@@ -2325,6 +2325,119 @@ def test_below_reads_a_step_neither_a_key_nor_an_item_as_narrowing_nothing():
     assert Compiler({"additionalProperties": {"type": "string"}}).below(path) == JSON
 
 
+@pytest.mark.parametrize(
+    ("schema", "listed"),
+    [
+        (
+            {
+                "$defs": {"x": {"properties": {"a": {"type": "integer"}}, "required": ["a"]}},
+                "$ref": "#/$defs/x",
+                "type": "object",
+                "properties": {"b": {"type": "string"}},
+            },
+            {"a": {"type": "integer"}, "b": {"type": "string"}},
+        ),
+        (
+            {
+                "$defs": {
+                    "x": {"$ref": "#/$defs/y"},
+                    "y": {"type": "object", "properties": {"c": {"type": "boolean"}}},
+                },
+                "$ref": "#/$defs/x",
+            },
+            {"c": {"type": "boolean"}},
+        ),
+        (
+            {
+                "type": ["object"],
+                "properties": {"d": {"type": "null"}},
+                "required": ["e"],
+                "additionalProperties": {"type": "integer"},
+            },
+            {"d": {"type": "null"}, "e": {"type": "integer"}},
+        ),
+        (
+            {
+                "anyOf": [
+                    {"properties": {"a": {"type": "integer"}}},
+                    {"properties": {"a": {"type": "string"}}, "required": ["z"]},
+                ]
+            },
+            {"a": {"type": ["integer", "string"]}, "z": True},
+        ),
+        (
+            {"dependentRequired": {"p": ["q"]}, "if": {"required": ["r"]}, "then": {}},
+            {"p": True, "q": True, "r": True},
+        ),
+        (
+            # `below` reads a dependent schema at its own key alone, so `q` holds any value.
+            {"dependentSchemas": {"p": {"properties": {"q": {"type": "integer"}}}}},
+            {"q": True},
+        ),
+        (
+            # A branch that is no object names nothing, and a target reached twice is read once.
+            {
+                "$defs": {"a": {"properties": {"k": {"type": "string"}}}},
+                "allOf": [True, {"$ref": "#/$defs/a"}, {"$ref": "#/$defs/a"}],
+            },
+            {"k": {"type": "string"}},
+        ),
+    ],
+    ids=[
+        "a reference with siblings",
+        "a chain of bare references",
+        "a type list naming an object",
+        "a field each branch of an anyOf declares",
+        "names a dependency and an if require",
+        "a key a dependent schema names",
+        "a boolean branch and a target reached twice",
+    ],
+)
+def test_properties_lists_each_key_a_branch_names_with_what_it_holds(schema, listed):
+    read = Compiler(schema).properties()
+    assert read.keys() == listed.keys()
+    for name, subschema in listed.items():
+        assert read[name].is_equivalent(compile_schema(subschema)), name
+
+
+def test_properties_reads_a_target_shared_down_a_chain_once():
+    # Forty definitions each applying the next twice reach the last by 2**40 paths: the walk
+    # reads each target once, and a root no branch of which names a key lists none.
+    defs: dict[str, object] = {
+        f"d{k}": {"allOf": [{"$ref": f"#/$defs/d{k + 1}"}, {"$ref": f"#/$defs/d{k + 1}"}]}
+        for k in range(40)
+    }
+    defs["d40"] = {"type": "object"}
+    assert Compiler({"$defs": defs, "$ref": "#/$defs/d0"}).properties() == {}
+
+
+def test_properties_lists_no_key_of_a_root_no_object_satisfies():
+    # Merging the branches' properties would admit `{"b": 5}`; the first branch refuses `b`.
+    schema = {
+        "type": "object",
+        "allOf": [
+            {
+                "type": "object",
+                "properties": {"a": {"type": "string"}},
+                "additionalProperties": False,
+            },
+            {"type": "object", "properties": {"b": {"type": "integer"}}, "required": ["b"]},
+        ],
+    }
+    assert Compiler(schema).properties() == {}
+    assert compile_schema(schema).is_empty()
+
+
+def test_properties_reads_an_older_draft_through_upgrade_and_refuses_what_compile_does():
+    older = {"$schema": "http://json-schema.org/draft-07/schema#", "properties": {"a": {}}}
+    with pytest.raises(Unsupported, match=r"^a draft-07 document is read through `upgrade` first$"):
+        Compiler(older).properties()
+    assert list(Compiler(upgrade(older, 7)).properties()) == ["a"]
+    looping = {"$defs": {"x": {"$ref": "#/$defs/x"}}, "$ref": "#/$defs/x"}
+    with pytest.raises(Unsupported, match="not contractive"):
+        Compiler(looping).properties()
+
+
 def test_item_prints_as_its_name():
     assert repr(ITEM) == "ITEM"
 

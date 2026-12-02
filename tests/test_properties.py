@@ -129,6 +129,52 @@ def test_every_value_a_member_holds_below_lies_in_what_below_reads(seed):
                 assert read[path].is_valid(held), (schema, member, path)
 
 
+def _forms(rng, schema):
+    """Return the roots that apply ``schema`` to the root's object: as it is, and as each form
+    a tool's or a task's root takes around it."""
+    other = _schema(rng)
+    return [
+        schema,
+        {"$defs": {"s": schema}, "$ref": "#/$defs/s"},
+        {"$defs": {"s": schema}, "$ref": "#/$defs/s", "type": "object"},
+        {"type": ["object"], "allOf": [schema, other]},
+        {"anyOf": [schema, other]},
+    ]
+
+
+@pytest.mark.parametrize("seed", range(10))
+def test_every_key_a_branch_names_is_listed_and_holds_what_a_member_holds_there(seed):
+    # python-jsonschema is the oracle: a member's value at a listed key lies in its set, and a
+    # key the drawn schema names is listed wherever some member is an object.
+    rng, checked = random.Random(f"properties:{seed}"), 0
+    for _ in range(15):
+        drawn = _schema(rng)
+        for root in _forms(rng, drawn):
+            oracle, listed = jsonschema.Draft202012Validator(root), Compiler(root).properties()
+            objects = (_object(rng) for _ in range(40))
+            members = [
+                v for v in (*objects, *(_value(rng) for _ in range(10))) if oracle.is_valid(v)
+            ]
+            if any(isinstance(member, dict) for member in members):
+                assert _top_names(drawn) <= set(listed), (root, sorted(listed))
+            for member in (m for m in members if isinstance(m, dict)):
+                for key in member.keys() & listed.keys():
+                    assert listed[key].is_valid(member[key]), (root, member, key)
+                    checked += 1
+    assert checked > 50, checked
+
+
+def _object(rng):
+    """Draw an object over the keys the drawn schemas name, and one they do not."""
+    return {key: _value(rng, 1) for key in rng.sample(["a", "b", "c", "d"], rng.randrange(1, 4))}
+
+
+def _top_names(schema):
+    """Return the keys a drawn schema names at its own level."""
+    named = [*schema.get("properties", {}), *schema.get("required", [])]
+    return {name for name in named if isinstance(name, str)}
+
+
 #: What a dynamic anchor's schema says, at the root and inside `holder`.
 _ANCHORED = [{"type": "string"}, {"type": "object"}, {"type": "integer"}, {"enum": [1, "a"]}]
 #: Where a `$dynamicRef` sits below `holder`'s `sub`: alone, under each applicator that

@@ -90,9 +90,9 @@ directly or through a `$ref` behaves as its context-injected version (Attouche e
 Under the root's scope alone the anchor it binds may be another, and a `not` or a `oneOf` around
 it then leaves out a value a member holds. **[LOAD-BEARING: field-reading]**
 
-IMPLEMENTED-BY: schema.py::Compiler.below
+IMPLEMENTED-BY: schema.py::Compiler.below, schema.py::Compiler.properties
 
-HELD-BY: test_below_reads_what_each_keyword_says_of_a_field_or_an_item, test_below_reads_no_keyword_it_cannot_narrow_by_as_narrowing, test_every_value_a_member_holds_below_lies_in_what_below_reads, test_below_reads_a_dynamic_reference_under_the_scope_its_path_entered, test_below_holds_what_a_valid_instance_of_the_dynamic_reference_cases_holds
+HELD-BY: test_below_reads_what_each_keyword_says_of_a_field_or_an_item, test_below_reads_no_keyword_it_cannot_narrow_by_as_narrowing, test_every_value_a_member_holds_below_lies_in_what_below_reads, test_below_reads_a_dynamic_reference_under_the_scope_its_path_entered, test_below_holds_what_a_valid_instance_of_the_dynamic_reference_cases_holds, test_every_key_a_branch_names_is_listed_and_holds_what_a_member_holds_there, test_properties_lists_each_key_a_branch_names_with_what_it_holds
 
 ## Witnesses
 

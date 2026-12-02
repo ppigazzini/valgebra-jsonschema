@@ -6,6 +6,15 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `Compiler.properties()` lists each key a branch of the root names, in `properties`, `required`
+  or `dependentRequired` of the root or of a schema an applicator or a `$ref` applies in place,
+  each with the set `below` reads at it: the meet of what every branch says there,
+  `additionalProperties` and `patternProperties` included. A `$ref` beside other keywords applies
+  beside them (draft 2020-12, section 8.2.3.1), and a root valgebra proves to admit no object
+  lists none, where merging its branches' `properties` would admit a record one branch refuses.
+
 ### Fixed
 
 - `Compiler.below` holds every value a member holds at the path where a `$dynamicRef` is reached

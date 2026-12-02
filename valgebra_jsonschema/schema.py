@@ -1307,6 +1307,42 @@ class Compiler:
             reading = self._step(reading, step, frozenset())
         return self._read(reading)
 
+    def properties(self) -> dict[str, Validator[Any]]:
+        """Return each key a branch of the root names, with the values a member holds at it.
+
+        A key is named by ``properties``, ``required`` or ``dependentRequired`` in a schema
+        object that applies to the root in place: the root, and what ``allOf``, ``anyOf``,
+        ``oneOf``, ``if``, ``then``, ``else`` and ``dependentSchemas`` apply there (Attouche et
+        al. 2024, §4.3), and a ``$ref``'s target, which applies beside the keywords around it
+        (draft 2020-12, section 8.2.3.1), a ``$dynamicRef`` read at the target it first
+        resolves to. A schema object holds where each of its keywords does (Attouche et al.
+        2024, §4.5), so each key's set is `below` of it, the meet of what every keyword of every
+        branch says there, ``patternProperties`` and ``additionalProperties`` included, and an
+        upper bound as `below` is. A root valgebra proves to admit no object lists no key, as a
+        root of no record names none a member holds. Raises `Unsupported` where `compile` does,
+        a document of an older draft included, which reads through `upgrade` first.
+        """
+        self._root_checked()
+        if intersection(self.compile(self.root), OBJECT).is_empty():
+            return {}
+        names: set[str] = set()
+        stack: list[tuple[object, str]] = [(self.root, "")]
+        seen: set[_Target] = set()
+        while stack:
+            node, around = stack.pop()
+            if not isinstance(node, dict) or (id(node), around) in seen:
+                continue
+            seen.add((id(node), around))
+            base = _within(around, node)
+            names.update(_names(node))
+            stack.extend((sub, base) for sub in _in_place(node))
+            stack.extend(
+                self._locate(node[keyword], base)
+                for keyword in ("$ref", "$dynamicRef")
+                if isinstance(node.get(keyword), str)
+            )
+        return {name: self.below((name,)) for name in sorted(names)}
+
     def keywords_failed(self, instance: object, path: Sequence[object]) -> list[tuple[str, str]]:
         """Return each keyword that refuses the value at ``path`` in ``instance``, and where it is.
 
@@ -1856,6 +1892,33 @@ ITEM = _Item()
 _Reading: TypeAlias = tuple[Any, ...]
 _ANY: _Reading = ("all", ())
 _NONE: _Reading = ("none",)
+
+
+def _names(node: dict[str, Any]) -> set[str]:
+    """Return the keys one schema object names: its properties, and those it requires."""
+    named = node.get("properties")
+    listed = [*named] if isinstance(named, dict) else []
+    required = node.get("required")
+    if isinstance(required, list):
+        listed.extend(required)
+    # `compile`, which runs first, refuses a dependency whose value is no array of strings.
+    dependent = node.get("dependentRequired")
+    for key, keys in dependent.items() if isinstance(dependent, dict) else ():
+        listed.extend([key, *keys])
+    return {name for name in listed if isinstance(name, str)}
+
+
+def _in_place(node: dict[str, Any]) -> Iterator[object]:
+    """Yield each subschema a schema object applies to its own instance."""
+    for keyword in ("allOf", "anyOf", "oneOf"):
+        if isinstance(node.get(keyword), list):
+            yield from node[keyword]
+    for keyword in ("if", "then", "else"):
+        if keyword in node:
+            yield node[keyword]
+    dependent = node.get("dependentSchemas")
+    if isinstance(dependent, dict):
+        yield from dependent.values()
 
 
 def _children(values: Iterable[object], step: str | _Item) -> Iterator[object]:

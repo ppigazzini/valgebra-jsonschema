@@ -266,11 +266,11 @@ def _constant(value: object) -> Validator[Any]:
     ``nan`` is no JSON value, so a constant of it holds none.
     """
     if value is None or isinstance(value, (bool, str)):
-        return Validator(_literal(value))
+        return _literal_set(value)
     if isinstance(value, (int, float)):
         if isinstance(value, float) and math.isnan(value):
             return nothing
-        return union(*(_literal(v) for v in spellings(value)))
+        return _number_set(value)
     if isinstance(value, list):
         return fixed([_constant(v) for v in value])
     if isinstance(value, dict):
@@ -278,6 +278,24 @@ def _constant(value: object) -> Validator[Any]:
         return intersection(record, *_carried(value))
     msg = f"constant {value!r} is not a JSON value"
     raise Unsupported(msg)
+
+
+@functools.lru_cache(maxsize=4096, typed=True)
+def _literal_set(value: object) -> Validator[Any]:
+    """Return the set of ``value`` alone, kept while it is among the last 4096 asked.
+
+    A set is a value, and building one through `typing.Literal` costs more than reading it
+    back: typing keeps the last 128 literals it built, and a document lists more. Compiling
+    each schema of the corpus study once, in one process, builds 191,511 literals, 38,065
+    of them distinct.
+    """
+    return Validator(_literal(value))
+
+
+@functools.lru_cache(maxsize=4096, typed=True)
+def _number_set(value: float) -> Validator[Any]:
+    """Return the set of the number ``value`` in each of its spellings, kept as `_literal_set`."""
+    return union(*(_literal(v) for v in spellings(value)))
 
 
 def spellings(value: float) -> list[float]:

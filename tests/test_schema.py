@@ -2362,6 +2362,24 @@ _TAG = {"enum": ["a", "b"]}
             ("f", "g"),
             {"type": ["string", "integer"]},
         ),
+        ({"$defs": {"no": False}, "$ref": "#/$defs/no"}, ("f",), False),
+        (
+            {
+                "$defs": {"s": {"properties": {"f": {"type": "string"}}}},
+                "if": {"$ref": "#/$defs/s"},
+                "else": {"properties": {"f": {"type": "integer"}}},
+            },
+            ("f",),
+            {"type": ["string", "integer"]},
+        ),
+        (
+            {
+                "$defs": {"s": {"properties": {"f": {"type": "string"}}}},
+                "dependentSchemas": {"f": {"$ref": "#/$defs/s"}},
+            },
+            ("f",),
+            {"type": "string"},
+        ),
     ],
     ids=[
         "a field an allOf declares",
@@ -2388,10 +2406,66 @@ _TAG = {"enum": ["a", "b"]}
         "a field every member of an allOf narrows",
         "a field an if without then and its else declare",
         "a field of a field an if and its else declare",
+        "a field below a reference to no value",
+        "a field an if's reference and its else declare",
+        "a field a dependent schema's reference declares",
     ],
 )
 def test_below_reads_what_each_keyword_says_of_a_field_or_an_item(schema, path, read):
     assert Compiler(schema).below(path).is_equivalent(compile_schema(read))
+
+
+@pytest.mark.parametrize("applicator", ["allOf", "anyOf"])
+def test_below_reads_each_schema_once_a_step_however_many_paths_reach_it(applicator, monkeypatch):
+    """A chain of definitions each applying the next twice reaches its last by twice as many
+    paths at each: each reference's target read once a step, a definition costs `below` the
+    same calls wherever it stands, and the field it declares compiles once."""
+    counts = dict.fromkeys(("_step", "_read", "_compiled_under"), 0)
+    for name in counts:
+        original = getattr(Compiler, name)
+
+        def counted(self, *args, _original=original, _name=name):
+            counts[_name] += 1
+            return _original(self, *args)
+
+        monkeypatch.setattr(Compiler, name, counted)
+
+    def calls(n):
+        defs: dict[str, Any] = {
+            f"d{i}": {applicator: [{"$ref": f"#/$defs/d{i + 1}"}] * 2} for i in range(n)
+        }
+        field = {"type": "array", "items": {"type": "string"}}
+        defs[f"d{n}"] = {"type": "object", "properties": {"a": field}}
+        counts.update(dict.fromkeys(counts, 0))
+        compiler = Compiler({"$ref": "#/$defs/d0", "$defs": defs})
+        assert compiler.below(("a", ITEM)).is_equivalent(compile_schema({"type": "string"}))
+        return tuple(counts.values())
+
+    # Four definitions more cost as many calls more twice over; read by every path, they cost
+    # sixteen times as many the second time.
+    four, eight, twelve = calls(4), calls(8), calls(12)
+    assert [b - a for a, b in zip(four, eight, strict=True)] == [
+        c - b for b, c in zip(eight, twelve, strict=True)
+    ]
+    assert four[2] == twelve[2] == 1
+
+
+def test_below_meets_no_reference_whose_target_says_nothing_at_the_step(monkeypatch):
+    """A target saying nothing at a step reads every value, which a meet leaves out, as it
+    leaves out a schema saying nothing there: the reference adds no set to the meet."""
+    string = compile_schema({"type": "string"})
+    met: list[int] = []
+
+    def counted(*sets):
+        met.append(len(sets))
+        return intersection(*sets)
+
+    monkeypatch.setattr(schema_module, "intersection", counted)
+    field = {"properties": {"a": {"type": "string"}}}
+    for schema in (field, {**field, "$ref": "#/$defs/x", "$defs": {"x": {"type": "object"}}}):
+        met.clear()
+        assert Compiler(schema).below(("a",)).is_equivalent(string)
+        assert met == [2], schema
 
 
 def test_below_reads_no_keyword_it_cannot_narrow_by_as_narrowing():

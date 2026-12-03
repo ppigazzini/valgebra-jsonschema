@@ -166,7 +166,10 @@ narrow nothing at a step, so every value a member holds at the path lies inside,
 hold one no member does. The schema at the path's end compiles under the dynamic scope the path
 entered, so a `$dynamicRef` there reads the anchor an evaluation reaching the value reads: below
 the spec's strict tree, a child is a strict tree. Whether the bound is tight is a relation
-valgebra decides against the whole schema.
+valgebra decides against the whole schema. Branches of a JSON document meet only at a
+reference's target, which a step reads once under one dynamic scope however many branches reach
+it, and which the next step and the compile read once: a chain of definitions each applying the
+next twice costs `below` a call per definition and step.
 
 ```python
 from valgebra_jsonschema import ITEM, Compiler, compile_schema

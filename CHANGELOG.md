@@ -6,6 +6,20 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `Compiler.below`, and `Compiler.properties()` through it, read a reference's target once a step
+  under one dynamic scope, however many branches reach it, and step and compile that reading
+  once. On a chain of n definitions each applying the next twice, 0.0.13 read each of the 2^n
+  paths to the last, 215 ms at n = 14 and twice as long for each definition more; the walk reads
+  each definition once a step, in 0.2 ms. Branches of a JSON document meet only at a reference's
+  target. Every reading of the corpus study's 4,555 compiled schemas, 67,879 paths, is the one
+  0.0.13 read. A schema applying itself in place, whose behavior the draft leaves undefined
+  (draft 2020-12, section 9.4.1), may read its loop cut at another schema than 0.0.13 cut it, an
+  upper bound still. A reference costs the walk a key and a cell: a fresh `below` on the compiler
+  guide's page, one reference, reads 21.2 µs where 0.0.13 read 20.2, and on the spec's strict
+  tree 121 µs where 119.
+
 ## [0.0.13] - 2026-12-03
 
 A release of one reading added, one change to the tools read, one fix and a faster compile, tested

@@ -1330,10 +1330,16 @@ class Compiler:
         return self._below(path)
 
     def _below(self, path: Sequence[str | _Item]) -> Validator[Any]:
-        """Return `below` of ``path``, walked from the root under the scope it enters."""
+        """Return `below` of ``path``, walked from the root under the scope it enters.
+
+        Each step reads a reference's target once under one scope, however many branches
+        reach it, and the next step and the compile read that reading once. A schema of a
+        JSON document has one parent, so branches meet at a reference's target alone, and a
+        chain of definitions each applying the next twice is read once a definition and step.
+        """
         reading: _Reading = ("node", self.root, "", ())
         for step in path:
-            reading = self._step(reading, step, frozenset())
+            reading = self._step(reading, step, frozenset(), {})
         return self._read(reading)
 
     def properties(self) -> dict[str, Validator[Any]]:
@@ -1710,15 +1716,25 @@ class Compiler:
             msg = f"$schema {self.root['$schema']!r}: this dialect is not supported"
             raise UnsupportedDialect(msg)
 
-    def _step(self, reading: _Reading, step: str | _Item, seen: frozenset[_Target]) -> _Reading:
-        """Return the reading of the values one ``step`` below the values ``reading`` reads."""
+    def _step(
+        self,
+        reading: _Reading,
+        step: str | _Item,
+        seen: frozenset[_Target],
+        stepped: dict[_Key, _Reading],
+    ) -> _Reading:
+        """Return the reading of the values one ``step`` below the values ``reading`` reads.
+
+        ``seen`` holds the schemas the path to this one passed through in place, where reading
+        one again would not end, a loop whose behavior the draft leaves undefined (draft
+        2020-12, section 9.4.1); ``stepped`` the reading of each reference's target this step
+        made, in `_referenced`.
+        """
         kind = reading[0]
         if kind in ("all", "any"):
-            return (kind, tuple(self._step(r, step, seen) for r in reading[1]))
-        if kind == "values":
-            return ("values", tuple(_children(reading[1], step)))
+            return (kind, tuple(self._step(r, step, seen, stepped) for r in reading[1]))
         if kind != "node":
-            return reading
+            return self._step_held(reading, step, seen, stepped)
         _, node, around, scope = reading
         if not isinstance(node, dict):
             return _ANY if node is not False else _NONE
@@ -1739,25 +1755,71 @@ class Compiler:
             for keyword in ("allOf", "anyOf", "oneOf"):
                 if isinstance(node.get(keyword), list):
                     read = tuple(
-                        self._step(("node", m, base, scope), step, seen) for m in node[keyword]
+                        self._step(("node", m, base, scope), step, seen, stepped)
+                        for m in node[keyword]
                     )
                     parts.append(("all" if keyword == "allOf" else "any", read))
         if "if" in node and "else" in node:
             then = (
-                self._step(("node", node["then"], base, scope), step, seen)
+                self._step(("node", node["then"], base, scope), step, seen, stepped)
                 if "then" in node
                 else _ANY
             )
-            taken = ("all", (self._step(("node", node["if"], base, scope), step, seen), then))
-            otherwise = self._step(("node", node["else"], base, scope), step, seen)
+            taken = (
+                "all",
+                (self._step(("node", node["if"], base, scope), step, seen, stepped), then),
+            )
+            otherwise = self._step(("node", node["else"], base, scope), step, seen, stepped)
             parts.append(("any", (taken, otherwise)))
         if isinstance(node.get("$ref"), str):
             located = self._locate(node["$ref"], base)
-            parts.append(self._step(("node", *located, scope), step, seen))
+            parts.append(self._referenced(located, scope, step, seen, stepped))
         dependent = node.get("dependentSchemas")
         if isinstance(step, str) and isinstance(dependent, dict) and step in dependent:
-            parts.append(self._step(("node", dependent[step], base, scope), step, seen))
+            parts.append(self._step(("node", dependent[step], base, scope), step, seen, stepped))
         return ("all", tuple(parts))
+
+    def _referenced(
+        self,
+        located: tuple[object, str],
+        scope: _Scope,
+        step: str | _Item,
+        seen: frozenset[_Target],
+        stepped: dict[_Key, _Reading],
+    ) -> _Reading:
+        """Return `_step` of the schema a reference locates, read once a step under ``scope``.
+
+        Every branch reaching the schema holds the one reading, `shared` where it is a meet of
+        readings. A reading kept is read again where another path would cut a loop through it
+        at another schema: each unrolls the loop to a cut and reads every value there, so each
+        holds what a member holds, and the set stays an upper bound.
+        """
+        key = ((id(located[0]), located[1]), scope)
+        if (done := stepped.get(key)) is None:
+            read = self._step(("node", *located, scope), step, seen, stepped)
+            # A meet of no readings is every value, which a meet reading it leaves out.
+            shared = read[0] == "all" and read[1]
+            done = stepped[key] = ("shared", read[1], [None, None]) if shared else read
+        return done
+
+    def _step_held(
+        self,
+        reading: _Reading,
+        step: str | _Item,
+        seen: frozenset[_Target],
+        stepped: dict[_Key, _Reading],
+    ) -> _Reading:
+        """Return `_step` of values, of a `shared` reading, once into its cell, or of none."""
+        kind = reading[0]
+        if kind == "values":
+            return ("values", tuple(_children(reading[1], step)))
+        if kind == "shared":
+            cell = reading[2]
+            if (done := cell[0]) is None:
+                parts = tuple(self._step(r, step, seen, stepped) for r in reading[1])
+                done = cell[0] = ("shared", parts, [None, None])
+            return done
+        return reading
 
     def _entered(self, scope: _Scope, uri: str) -> _Scope:
         """Return ``scope`` with the resource at ``uri`` entered, as `_entering` enters it."""
@@ -1835,6 +1897,13 @@ class Compiler:
             return nothing
         if kind == "any":
             return union(*map(self._read, reading[1]))
+        if kind == "shared":
+            # A shared reading is a part of the meet its reference's node makes, which meets
+            # `JSON`: the parts alone are the set there.
+            cell = reading[2]
+            if (found := cell[1]) is None:
+                found = cell[1] = intersection(*(self._read(r) for r in reading[1] if r != _ANY))
+            return found
         # A meet: valgebra's union of none is `nothing`, and its meet of `JSON` alone is `JSON`.
         return intersection(JSON, *(self._read(r) for r in reading[1] if r != _ANY))
 
@@ -1917,7 +1986,9 @@ ITEM = _Item()
 
 #: What `Compiler.below` reads at a step, before it compiles: a schema under the base URI
 #: around it and the dynamic scope its path entered, the meet or the union of readings, the
-#: values listed values hold there, or every value or none.
+#: values listed values hold there, or every value or none. The meet a reference's target
+#: reads is `("shared", parts, cell)`, held by every branch reaching it, and its cell keeps
+#: what the next step and the compile make of it, so each makes it once.
 _Reading: TypeAlias = tuple[Any, ...]
 _ANY: _Reading = ("all", ())
 _NONE: _Reading = ("none",)

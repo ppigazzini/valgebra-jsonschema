@@ -6,6 +6,21 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.0.13] - 2026-12-03
+
+A release of one reading added, one change to the tools read, one fix and a faster compile, tested
+on valgebra 0.0.39. `Compiler.properties()` lists each key a branch of a root names with the set a
+member holds at it, so a caller lists a tool's arguments through `allOf`, a `$ref` beside other
+keywords or `dependentRequired` without merging branches, which admits records the root refuses.
+`read_tool` reads an `inputSchema` only where its root states `type: "object"` itself, as the MCP
+SDK client does, and refuses a bare `$ref` root or `type: ["object"]`, which 0.0.12 read.
+`Compiler.below` holds every value a member holds at a path below which a `$dynamicRef` is reached,
+read under the dynamic scope the path entered, on the spec's strict tree in 113 µs where 0.0.12 took
+72 µs and read the tree. Every fourth schema of the corpus study, 2,390, compiles in 3.03 s where
+0.0.12 took 4.43 s. Each time is a median on CPython 3.15 and valgebra 0.0.39, of five rounds
+against two environments of 0.0.12 that read within 2.4% of each other, and for the corpus against
+0.0.12's code.
+
 ### Added
 
 - `Compiler.properties()` lists each key a branch of the root names, in `properties`, `required`
@@ -17,14 +32,25 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 ### Changed
 
-- `read_tool` reads an `inputSchema` only where its root states `type: "object"` itself, the
-  literal the protocol's schema gives it (MCP 2026-07-28, `Tool.inputSchema`), whatever stands
-  beside it, a `$ref` among them. A root that is a bare `$ref`, a chain of them as zod's named
-  schemas are, or one listing `type: ["object"]` raises `Unsupported`, where 0.0.12 followed the
-  chain and read the list as the kind alone: the MCP SDK client refuses a listing holding either,
-  so no client's caller is shown such a tool. `"type": "object"` written beside a reference to an
-  object schema reads the same set. The message says the root does not state `type: "object"`, where it said the
-  schema names no object.
+- `read_tool` reads an `inputSchema` only where its root states `type: "object"` itself, the literal
+  the protocol's schema gives it (MCP 2026-07-28, `Tool.inputSchema`), whatever stands beside it, a
+  `$ref` among them. A root that is a bare `$ref`, a chain of them as zod's named schemas are, or
+  one listing `type: ["object"]` raises `Unsupported`, where 0.0.12 followed the chain and read the
+  list as the kind alone: the MCP SDK client refuses a listing holding either, so no client's caller
+  is shown such a tool. `"type": "object"` written beside a reference to an object schema reads the
+  same set. The message says the root does not state `type: "object"`, where it said the schema
+  names no object.
+- Compiling takes less time, and so does reading below a path. A `oneOf` asks valgebra whether two
+  of its branches meet once for each pair of equal sets, where it asked once for each pair of
+  objects, so a schema compiling one `oneOf` again around each fixpoint asks once: the corpus
+  study's `cityjson.min.schema.json` asks 728 pairs where 58,656 and compiles in 0.58 s where
+  1.72 s, medians of nine compiles. A pattern's set, a constant's set and a URI resolved against a
+  base are each kept for the process in a cache of 4096 entries, a compiler reads its root once, the
+  nesting check reads a level at a time, and a product of `unevaluated*` cases by the case of no
+  condition builds none. `compile_schema` of the spec's strict tree takes 119 µs where 172 µs, of
+  compiler.md's plain page 29.6 µs where 35.8 µs, `below` on that page 20.1 µs where 23.6 µs, and
+  `read_tool` of a plain root 9.0 µs where 10.0 µs. `Compiler.asked` maps a pair of sets to the
+  answer, where it mapped a pair of ids to the two sets and the answer.
 
 ### Fixed
 
@@ -577,7 +603,8 @@ A release of the user guide, with no change to the compiler: every schema compil
   records. Of the containment test suite's 10890 questions, 7048 are proven, 3560 refuted,
   246 undecided and 36 refused.
 
-[Unreleased]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.12...HEAD
+[Unreleased]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.13...HEAD
+[0.0.13]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.12...v0.0.13
 [0.0.12]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.11...v0.0.12
 [0.0.11]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.10...v0.0.11
 [0.0.10]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.9...v0.0.10

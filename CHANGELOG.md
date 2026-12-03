@@ -15,6 +15,17 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   beside them (draft 2020-12, section 8.2.3.1), and a root valgebra proves to admit no object
   lists none, where merging its branches' `properties` would admit a record one branch refuses.
 
+### Changed
+
+- `read_tool` reads an `inputSchema` only where its root states `type: "object"` itself, the
+  literal the protocol's schema gives it (MCP 2026-07-28, `Tool.inputSchema`), whatever stands
+  beside it, a `$ref` among them. A root that is a bare `$ref`, a chain of them as zod's named
+  schemas are, or one listing `type: ["object"]` raises `Unsupported`, where 0.0.12 followed the
+  chain and read the list as the kind alone: the MCP SDK client refuses a listing holding either,
+  so no client's caller is shown such a tool. `"type": "object"` written beside a reference to an
+  object schema reads the same set. The message says the root does not state `type: "object"`, where it said the
+  schema names no object.
+
 ### Fixed
 
 - `Compiler.below` holds every value a member holds at the path where a `$dynamicRef` is reached

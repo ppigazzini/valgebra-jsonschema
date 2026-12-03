@@ -16,7 +16,6 @@ from valgebra_jsonschema import (
     compile_schema,
     read_tool,
 )
-from valgebra_jsonschema import mcp as mcp_module
 
 
 class TestDialects:
@@ -90,6 +89,9 @@ _ARGUMENTS = {
     "properties": {"location": {"type": "string"}},
     "required": ["location"],
 }
+#: What `read_tool` says of an `inputSchema` whose root does not state `type: "object"` itself,
+#: a pattern holding no character a pattern reads apart.
+_UNSTATED = 'whose root does not state type: "object"'
 
 
 class TestTool:
@@ -127,8 +129,8 @@ class TestTool:
         ("spec", "said"),
         [
             ({"name": "t"}, "tool 't' has no inputSchema"),
-            ({"name": "t", "inputSchema": {"type": "string"}}, "names no object"),
-            ({"name": "t", "inputSchema": True}, "names no object"),
+            ({"name": "t", "inputSchema": {"type": "string"}}, _UNSTATED),
+            ({"name": "t", "inputSchema": True}, _UNSTATED),
             (
                 {"inputSchema": {"type": "object"}},
                 "a tool's name is a string, and this one is None",
@@ -153,39 +155,19 @@ class TestTool:
         assert not asserted.is_valid("soon")
         assert asserted.is_valid("2024-02-29")
 
-    def test_a_named_root_names_an_object(self):
-        # zod's named schema: a draft-07 document whose root is a bare reference.
-        named = {
-            "$schema": "http://json-schema.org/draft-07/schema#",
-            "$ref": "#/definitions/Args",
-            "definitions": {"Args": {"type": "object", "required": ["a"]}},
-        }
-        tool = read_tool({"name": "t", "inputSchema": named})
-        assert tool.arguments.is_valid({"a": 1})
-        assert not tool.arguments.is_valid({})
-
-    def test_a_chain_of_bare_references_names_the_object_it_ends_at(self):
-        # The root and seven definitions each a bare reference to the next, the eighth an object.
-        defs: dict[str, object] = {f"d{k}": {"$ref": f"#/$defs/d{k + 1}"} for k in range(1, 8)}
-        defs["d8"] = {"type": "object", "required": ["a"]}
-        tool = read_tool({"name": "t", "inputSchema": {"$ref": "#/$defs/d1", "$defs": defs}})
-        assert tool.arguments.is_valid({"a": 1})
-        assert not tool.arguments.is_valid({})
-
     def test_a_root_typed_object_beside_a_reference_names_an_object(self):
         # A `$ref` is an applicator its siblings meet (draft 2020-12, section 8.2.3.1), so a root
-        # naming `type: "object"` beside one is an object schema, as the same set through `allOf`
-        # is. A root typed otherwise beside a reference to an object names none.
+        # stating `type: "object"` beside one is an object schema, as the same set through
+        # `allOf` is. A root typed otherwise beside a reference to an object names none.
         defs = {"$defs": {"Q": {"type": "object", "properties": {"q": {"type": "string"}}}}}
         for root in (
-            {"$ref": "#/$defs/Q", **defs},
             {"type": "object", "$ref": "#/$defs/Q", **defs},
             {"type": "object", "allOf": [{"$ref": "#/$defs/Q"}], **defs},
         ):
             tool = read_tool({"name": "search", "inputSchema": root})
             assert tool.arguments.is_valid({"q": "x"})
             assert not tool.arguments.is_valid({"q": 1})
-        with pytest.raises(Unsupported, match="names no object"):
+        with pytest.raises(Unsupported, match=_UNSTATED):
             read_tool(
                 {"name": "search", "inputSchema": {"type": "string", "$ref": "#/$defs/Q", **defs}}
             )
@@ -253,103 +235,105 @@ class TestWhatPydanticEmits:
         assert compiled.is_valid(_order(id="not a uuid"))
 
 
-def test_a_chain_of_bare_references_names_an_object_however_long_it_runs():
-    # The root and forty definitions each a bare reference to the next, the last an object.
-    defs: dict[str, object] = {f"d{k}": {"$ref": f"#/$defs/d{k + 1}"} for k in range(1, 41)}
-    defs["d41"] = {"type": "object", "required": ["a"]}
-    tool = read_tool({"name": "t", "inputSchema": {"$ref": "#/$defs/d1", "$defs": defs}})
-    assert tool.arguments.is_valid({"a": 1})
-    assert not tool.arguments.is_valid({})
-
-
-def test_a_chain_of_bare_references_meeting_one_twice_names_no_object():
-    # `read_tool` compiles first, which refuses the cycle as not contractive, so no tool list
-    # reaches the walk with one, and the call hands it one directly: the walk ends on it.
-    cycle = {"$defs": {"a": {"$ref": "#/$defs/b"}, "b": {"$ref": "#/$defs/a"}}, "$ref": "#/$defs/a"}
-    assert mcp_module._names_an_object(cycle) is False
-    with pytest.raises(Unsupported, match="not contractive"):
-        read_tool({"name": "t", "inputSchema": cycle})
-
-
-def test_a_sibling_of_a_root_reference_is_read_as_the_dialect_reads_it():
-    # Draft-07 drops a `$ref`'s siblings, so a root reference beside `type: "string"` names the
-    # object it points to; draft 2019-09 keeps them, and the same root names none.
-    draft7 = {
-        "$schema": "http://json-schema.org/draft-07/schema#",
-        "$ref": "#/definitions/Args",
-        "type": "string",
-        "definitions": {"Args": _ARGUMENTS},
-    }
-    tool = read_tool({"name": "t", "inputSchema": draft7})
-    assert tool.arguments.is_valid({"location": "Paris"})
-    assert not tool.arguments.is_valid({})
-    draft2019 = {
-        "$schema": "https://json-schema.org/draft/2019-09/schema",
-        "$ref": "#/$defs/Args",
-        "type": "string",
-        "$defs": {"Args": _ARGUMENTS},
-    }
-    with pytest.raises(Unsupported, match="names no object"):
-        read_tool({"name": "t", "inputSchema": draft2019})
+#: The schema object `Args`, which requires `a`, under each keyword that names a definition.
+_ARGS = {"type": "object", "required": ["a"]}
+_DRAFT7 = "http://json-schema.org/draft-07/schema#"
+_CHAINED = {f"d{k}": {"$ref": f"#/$defs/d{k + 1}"} for k in range(1, 41)} | {"d41": _ARGS}
 
 
 @pytest.mark.parametrize(
-    "root",
+    ("root", "member", "other"),
     [
-        {"type": ["object"]},
-        {"type": ["object"], "$ref": "#/$defs/Args", "$defs": {"Args": _ARGUMENTS}},
-        {"$ref": "#/$defs/Args", "$defs": {"Args": {"type": ["object"]}}},
+        (
+            {"$schema": _DRAFT7, "$ref": "#/definitions/Args", "definitions": {"Args": _ARGS}},
+            {"a": 1},
+            {},
+        ),
+        ({"$ref": "#/$defs/d1", "$defs": _CHAINED}, {"a": 1}, {}),
+        (
+            {"$id": "https://example.com/tool", "$ref": "#/$defs/Args", "$defs": {"Args": _ARGS}},
+            {"a": 1},
+            {},
+        ),
+        ({"$ref": "#/$defs/Args", "$defs": {"Args": _ARGS}, "x-label": "args"}, {"a": 1}, {}),
+        ({"$ref": "#/$defs/Args", "$defs": {"Args": _ARGS}, "$anchor": "root"}, {"a": 1}, {}),
+        ({"$ref": "#/$defs/Args", "$defs": {"Args": _ARGS}, "$comment": "c"}, {"a": 1}, {}),
+        (
+            {"$ref": "#/$defs/Args", "$defs": {"Args": _ARGS}, "minProperties": 2},
+            {"a": 1, "b": 2},
+            {"a": 1},
+        ),
+        (
+            {
+                "$ref": "inner",
+                "$defs": {
+                    "inner": {"$id": "inner", "$ref": "#/$defs/args", "$defs": {"args": _ARGS}},
+                    "args": {"type": "string"},
+                },
+            },
+            {"a": 1},
+            {},
+        ),
+        ({"type": ["object"]}, {}, []),
+        ({"type": ["object"], "$ref": "#/$defs/Args", "$defs": {"Args": _ARGS}}, {"a": 1}, {}),
+        ({"$ref": "#/$defs/Args", "$defs": {"Args": {"type": ["object"]}}}, {}, []),
+        (
+            {
+                "$schema": _DRAFT7,
+                "$ref": "#/definitions/Args",
+                "type": "string",
+                "definitions": {"Args": _ARGS},
+            },
+            {"a": 1},
+            {},
+        ),
+        (
+            {
+                "$schema": "https://json-schema.org/draft/2019-09/schema",
+                "$ref": "#/$defs/Args",
+                "type": "string",
+                "$defs": {"Args": _ARGS},
+            },
+            {"a": 1},
+            {},
+        ),
     ],
-    ids=["alone", "beside-a-reference", "at-a-reference"],
+    ids=[
+        "named-draft-07",
+        "a-chain-of-forty-one",
+        "an-id-beside",
+        "an-extension-beside",
+        "an-anchor-beside",
+        "an-annotation-beside",
+        "an-assertion-beside",
+        "through-an-embedded-resource",
+        "a-type-list",
+        "a-type-list-beside",
+        "a-type-list-at-the-target",
+        "a-string-beside-in-draft-07",
+        "a-string-beside-in-draft-2019-09",
+    ],
 )
-def test_a_type_listing_object_alone_names_an_object(root):
-    # A `type` listing one kind admits what the kind written alone does.
-    tool = read_tool({"name": "t", "inputSchema": root})
-    assert tool.arguments.is_valid({"location": "Paris"})
-    assert not tool.arguments.is_valid([])
+def test_a_root_that_does_not_state_type_object_itself_is_refused_as_the_sdk_client_refuses_it(
+    root, member, other
+):
+    # The protocol's schema gives `inputSchema` the literal `type: "object"` (MCP 2026-07-28,
+    # `Tool.inputSchema`), and the SDK client refuses a listing holding a bare `$ref` root or a
+    # `type` list. Each root here compiles, and the same root stating the literal is read as its
+    # dialect reads what stands beside it: draft-07 drops a `$ref`'s siblings, so a root naming
+    # a definition holds what the definition holds, and 2019-09 and 2020-12 meet them.
+    compile_schema(root)
+    with pytest.raises(Unsupported, match=_UNSTATED):
+        read_tool({"name": "t", "inputSchema": root})
+    tool = read_tool({"name": "t", "inputSchema": {**root, "type": "object"}})
+    assert tool.arguments.is_valid(member)
+    assert not tool.arguments.is_valid(other)
 
 
-def test_an_id_beside_a_root_reference_leaves_it_bare():
-    # An `$id` asserts nothing: it sets the base the reference resolves against.
-    root = {
-        "$id": "https://example.com/tool",
-        "$ref": "#/$defs/Args",
-        "$defs": {"Args": _ARGUMENTS},
-    }
-    tool = read_tool({"name": "t", "inputSchema": root})
-    assert tool.arguments.is_valid({"location": "Paris"})
-    assert not tool.arguments.is_valid({})
-
-
-@pytest.mark.parametrize(
-    "beside",
-    [{"x-label": "args"}, {"$anchor": "root"}, {"$DEFS": {}}, {"$comment": "c", "title": "t"}],
-    ids=["extension", "anchor", "unknown", "annotations"],
-)
-def test_a_root_reference_beside_keywords_asserting_nothing_names_its_object(beside):
-    # A keyword the compiler does not read is no assertion, nor is an anchor or an annotation:
-    # the root is a bare reference to the object schema, whatever of them stands beside it.
-    defs = {"$defs": {"Args": {"type": "object", "required": ["a"]}}}
-    tool = read_tool({"name": "t", "inputSchema": {"$ref": "#/$defs/Args", **defs, **beside}})
-    assert tool.arguments.is_valid({"a": 1})
-    assert not tool.arguments.is_valid({})
-
-
-def test_a_root_reference_beside_an_assertion_names_no_object():
-    # A bare reference is followed; one an assertion stands beside is a schema of its own, which
-    # does not itself state its type.
-    defs = {"$defs": {"Args": {"type": "object"}}}
-    with pytest.raises(Unsupported, match="names no object"):
-        read_tool(
-            {"name": "t", "inputSchema": {"$ref": "#/$defs/Args", **defs, "minProperties": 1}}
-        )
-
-
-def test_a_chain_of_bare_references_through_an_embedded_resource_reads_its_own_defs():
-    # The resource's `#/$defs/args` is its own object schema, as the compiled root reads it,
-    # and not the root's string of the same name.
-    inner = {"$id": "inner", "$ref": "#/$defs/args", "$defs": {"args": {"type": "object"}}}
-    root = {"$ref": "inner", "$defs": {"inner": inner, "args": {"type": "string"}}}
-    tool = read_tool({"name": "t", "inputSchema": root})
-    assert tool.arguments.is_valid({})
-    assert not tool.arguments.is_valid("s")
+def test_a_cycle_of_references_is_refused_before_the_root_is_read():
+    # `read_tool` compiles first, which refuses the cycle as not contractive, whatever the root
+    # states beside it.
+    cycle = {"$defs": {"a": {"$ref": "#/$defs/b"}, "b": {"$ref": "#/$defs/a"}}, "$ref": "#/$defs/a"}
+    for root in (cycle, {**cycle, "type": "object"}):
+        with pytest.raises(Unsupported, match="not contractive"):
+            read_tool({"name": "t", "inputSchema": root})

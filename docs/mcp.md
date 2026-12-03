@@ -68,9 +68,11 @@ dialect with no `$schema` is read as 2020-12: name its dialect with `{"$schema":
   rule against dereferencing a network reference reads here.
 - **Bounds hold what a document may cost.** A document past `MAX_NESTING` is refused before it is
   walked, and valgebra refuses a set past the bounds it holds.
-- **`inputSchema` names an object**: `type: "object"`, whatever stands beside it, a `$ref` among
-  them, or a root that is a bare `$ref` to one, as zod's named schemas are. `outputSchema` may be
-  any schema.
+- **`inputSchema` states `type: "object"` at its root**, the literal the protocol's schema gives
+  it, whatever stands beside it, a `$ref` among them. A root that is a bare `$ref`, as zod's named
+  schemas are, or that lists `type: ["object"]` is refused, as the MCP SDK client refuses a
+  listing holding one: write `"type": "object"` beside the reference. `outputSchema` may be any
+  schema.
 
 ## What a model vendor enforces
 

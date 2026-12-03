@@ -3810,16 +3810,24 @@ MAX_NESTING = 2 * MAX_SCHEMA_DEPTH
 
 
 def _check_nesting(document: object) -> None:
-    """Refuse a document that nests arrays and objects past `MAX_NESTING`, without recursing."""
-    stack = [(document, 1)]
-    while stack:
-        node, depth = stack.pop()
-        if isinstance(node, (dict, list)):
-            if depth > MAX_NESTING:
-                msg = f"the document nests past {MAX_NESTING} arrays and objects"
-                raise Unsupported(msg)
-            children = node.values() if isinstance(node, dict) else node
-            stack.extend((child, depth + 1) for child in children)
+    """Refuse a document that nests arrays and objects past `MAX_NESTING`, without recursing.
+
+    The walk reads a level at a time and keeps the arrays and objects of the next one alone:
+    a scalar, most of a document, is read once and held nowhere.
+    """
+    level = [document] if isinstance(document, (dict, list)) else []
+    depth = 1
+    while level:
+        if depth > MAX_NESTING:
+            msg = f"the document nests past {MAX_NESTING} arrays and objects"
+            raise Unsupported(msg)
+        level = [
+            child
+            for node in level
+            for child in (node.values() if isinstance(node, dict) else node)
+            if isinstance(child, (dict, list))
+        ]
+        depth += 1
 
 
 #: The vocabularies of draft 2020-12 this package reads, each by its URI.

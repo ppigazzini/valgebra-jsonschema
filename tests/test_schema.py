@@ -1497,6 +1497,19 @@ class TestDeepSchemas:
         with pytest.raises(Unsupported, match="nests past"):
             compile_schema({"$defs": defs, "$ref": "#/$defs/d0"})
 
+    def test_a_document_nested_to_the_bound_is_read_and_one_level_past_it_is_refused(self):
+        # The object is one level and each array one more: `upgrade` walks the nesting and
+        # reads no constant.
+        def nesting(levels: int) -> dict[str, object]:
+            value: object = 1
+            for _ in range(levels - 1):
+                value = [value]
+            return {"const": value}
+
+        upgrade(nesting(schema_module.MAX_NESTING), 7)
+        with pytest.raises(Unsupported, match="nests past"):
+            upgrade(nesting(schema_module.MAX_NESTING + 1), 7)
+
     def test_a_constant_nested_past_the_bound_is_refused(self):
         value: object = 1
         for _ in range(1000):

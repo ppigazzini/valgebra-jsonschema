@@ -2008,7 +2008,15 @@ _NOTHING: Case = ([], Evaluated())
 
 
 def _product(cases: list[Case], others: list[Case]) -> list[Case]:
-    """Return every case of one list met with every case of the other."""
+    """Return every case of one list met with every case of the other.
+
+    The case of no condition, `_NOTHING`, alone is the product's identity, and most of a
+    schema's keywords give it: either list is returned as it stands, no case built anew.
+    """
+    if others == [_NOTHING]:
+        return cases
+    if cases == [_NOTHING]:
+        return others
     return [(a + b, x | y) for a, x in cases for b, y in others]
 
 

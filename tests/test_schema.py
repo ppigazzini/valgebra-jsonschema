@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 from collections.abc import Callable
+from dataclasses import replace
 from fractions import Fraction
 from typing import Annotated, Any, ClassVar
 
@@ -438,6 +439,21 @@ class TestUnevaluated:
     def test_too_many_cases_or_a_reference_to_itself_is_refused(self, schema):
         with pytest.raises(Unsupported, match="unevaluated"):
             compile_schema(schema)
+
+    def test_a_product_by_the_case_of_no_condition_is_the_other_list_as_it_stands(self):
+        # `_NOTHING` is the product's identity: on either side the other list is returned,
+        # equal to the one built pair by pair.
+        evaluated = schema_module.Evaluated(names=frozenset({"a"}), prefix=2)
+        cases: list[schema_module.Case] = [([OBJECT], evaluated), ([ARRAY], evaluated)]
+        nothing = schema_module._NOTHING
+        assert schema_module._product(cases, [nothing]) is cases
+        assert schema_module._product([nothing], cases) is cases
+        assert schema_module._product(cases, [([], schema_module.Evaluated())]) is cases
+        built = schema_module._product(cases, [([JSON], schema_module.Evaluated(prefix=3))])
+        assert built == [
+            ([OBJECT, JSON], replace(evaluated, prefix=3)),
+            ([ARRAY, JSON], replace(evaluated, prefix=3)),
+        ]
 
     def test_a_relation_reads_the_unevaluated_keys(self):
         named = {"properties": {"a": {}}}

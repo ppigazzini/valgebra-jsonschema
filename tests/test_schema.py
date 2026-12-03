@@ -218,6 +218,16 @@ class TestEmbeddedResources:
         assert compile_schema(schema).is_valid(1)
         assert not compile_schema(schema).is_valid("1")
 
+    def test_a_document_naming_no_id_resolves_its_references_without_a_join(self):
+        # Its base is empty, and `urljoin` leaves a reference as written against it, so `_join`
+        # answers before the kept joins, which the compile neither reads nor adds to.
+        before = schema_module._joined.cache_info()
+        schema = {"$defs": {"a": {"$id": "urn:example:a", **_INT}}, "$ref": "urn:example:a"}
+        assert compile_schema(schema).is_valid(1)
+        assert not compile_schema(schema).is_valid("1")
+        after = schema_module._joined.cache_info()
+        assert (after.hits, after.misses) == (before.hits, before.misses)
+
     def test_a_pointer_through_an_embedded_id_reaches_its_schema(self):
         schema = {
             "$defs": {"s": {"$id": "http://example.com/s", "properties": {"n": _INT}}},

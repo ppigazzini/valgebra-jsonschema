@@ -2016,9 +2016,23 @@ def _join(base: str, reference: str) -> str:
     """Return ``reference`` resolved against ``base``, as RFC 3986 section 5 resolves it.
 
     `urljoin` returns a fragment alone where the base's scheme is not one it knows to be
-    hierarchical, as ``urn:`` is not; a fragment changes no other part of the base.
+    hierarchical, as ``urn:`` is not; a fragment changes no other part of the base. An empty
+    base, a document with no ``$id``, leaves the reference as it is, as `urljoin` leaves it.
     """
-    return base + reference if reference.startswith("#") else urljoin(base, reference)
+    if reference.startswith("#"):
+        return base + reference
+    return _joined(base, reference) if base else reference
+
+
+@functools.lru_cache(maxsize=4096)
+def _joined(base: str, reference: str) -> str:
+    """Return `urljoin` of the two, kept while the pair is among the last 4096 asked.
+
+    `urljoin` takes about 2 us for two absolute URIs on CPython 3.13 to 3.15, and a compile
+    resolves the same ``$id`` against the same base once for each schema object it reads
+    there.
+    """
+    return urljoin(base, reference)
 
 
 def _within(base: str, schema: object) -> str:

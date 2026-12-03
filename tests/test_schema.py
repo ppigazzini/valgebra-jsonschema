@@ -2480,12 +2480,24 @@ def test_a_one_of_whose_branches_meet_holds_a_value_in_exactly_one():
 
 def test_a_pair_asked_before_is_answered_as_it_was_kept():
     # `str` and `int` share no value; kept as meeting, the pair is read back as meeting, asked
-    # by the two objects in the order they were asked, and asked again in the other order.
+    # by two sets equal to the two kept, in the order they were asked, and asked again in the
+    # other order.
     text, number = compile_schema({"type": "string"}), compile_schema({"type": "integer"})
-    asked: Asked = {(id(text), id(number)): (text, number, True)}
-    assert _meets(text, number, asked)
+    asked: Asked = {(text, number): True}
+    assert _meets(compile_schema({"type": "string"}), compile_schema({"type": "integer"}), asked)
     assert not _meets(number, text, asked)
-    assert asked[id(number), id(text)] == (number, text, False)
+    assert asked == {(text, number): True, (number, text): False}
+
+
+def test_a_one_of_written_twice_asks_once_whether_its_branches_meet():
+    # The two `oneOf`s compile apart, to equal sets: the second asks the first one's question.
+    one_of = {"oneOf": [{"type": "object", "required": ["a"]}, {"required": ["b"]}]}
+    root = {"properties": {"x": one_of, "y": json.loads(json.dumps(one_of))}}
+    compiler = Compiler(root)
+    s = compiler.compile(root)
+    assert len(compiler.asked) == 1
+    assert s.is_valid({"x": {"a": 1}, "y": {"b": 1}})
+    assert not s.is_valid({"y": {"a": 1, "b": 1}})
 
 
 def test_a_one_of_naming_two_targets_asks_once_whether_they_meet():

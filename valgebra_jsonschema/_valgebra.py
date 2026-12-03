@@ -101,10 +101,10 @@ def has(key: str) -> Validator[Any]:
     return Validator({key: anything}).open()
 
 
-#: Whether valgebra leaves the meet of two sets possibly nonempty, by the two objects in the
-#: order asked, each entry holding its two so that neither id is another object's while it
-#: stands.
-Asked = dict[tuple[int, int], tuple[Validator[Any], Validator[Any], bool]]
+#: Whether valgebra leaves the meet of two sets possibly nonempty, by the two sets in the order
+#: asked: a validator hashes and compares by its normal form, so two equal ones built apart are
+#: one key.
+Asked = dict[tuple[Validator[Any], Validator[Any]], bool]
 
 
 def exactly_one(
@@ -123,9 +123,8 @@ def exactly_one(
 
     ``complemented`` holds the set each branch is complemented as: one that agrees with it on
     every value a branch holds. ``asked`` holds the pairs asked before and takes the ones
-    asked here: a pair of the same two objects, asked in the same order, is the same
-    question, and a document whose ``oneOf`` names the same targets at every use asks it at
-    each.
+    asked here: a pair of two equal sets, asked in the same order, is the same question
+    (`_meets`), whether the two were built once or at each use.
     """
     meet = {
         (i, j): _meets(branches[i], branches[j], asked)
@@ -147,11 +146,18 @@ def exactly_one(
 
 
 def _meets(a: Validator[Any], b: Validator[Any], asked: Asked) -> bool:
-    """Return whether valgebra leaves ``a & b`` possibly nonempty, asking once a pair."""
-    key = (id(a), id(b))
-    if (kept := asked.get(key)) is None:
-        kept = asked[key] = (a, b, not intersection(a, b).is_empty())
-    return kept[2]
+    """Return whether valgebra leaves ``a & b`` possibly nonempty, asking once a pair of sets.
+
+    Two validators are equal where their normal forms are, and equal ones denote one set
+    (valgebra's ``Validator.__eq__``), so a meet proved empty for one pair is empty for an
+    equal pair, and a pair kept as meeting keeps a complement, which leaves the set as it is.
+    A schema compiling one ``oneOf`` again around each fixpoint asks a pair once: the
+    corpus study's ``cityjson.min.schema.json`` asks 58,656 pairs, 728 of them distinct.
+    """
+    key = (a, b)
+    if key not in asked:
+        asked[key] = not intersection(a, b).is_empty()
+    return asked[key]
 
 
 def each(schema: object) -> Validator[Any]:

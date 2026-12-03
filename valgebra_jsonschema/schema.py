@@ -546,6 +546,8 @@ class Compiler:
         #: How many schema objects set each ``$dynamicAnchor`` name, over every document.
         self._dynamic: Counter[str] = Counter()
         self._indexed = False
+        #: Whether the root has passed `_read_root`.
+        self._root_read = False
         #: The base URI inside each schema object being compiled.
         self._bases: list[str] = [""]
         self._typed: list[frozenset[str] | None] = []
@@ -656,20 +658,8 @@ class Compiler:
         if not isinstance(schema, dict):
             msg = f"a schema is an object or a boolean, got {type(schema).__name__}"
             raise Unsupported(msg)
-        if schema is self.root and (draft := older(schema)) is not None:
-            # Read as 2020-12, an older document asserts what its draft ignores: the
-            # siblings of a `$ref`, the keywords later drafts added.
-            name = "2019-09" if draft == DRAFT2019 else f"0{draft}"
-            msg = f"a draft-{name} document compiles through `upgrade` (`compile_schema` does it)"
-            raise Unsupported(msg)
-        if schema is self.root:
-            _check_nesting(schema)
-        if schema is self.root and schema.get("$schema", DRAFT) != DRAFT:
-            msg = (
-                f"$schema {schema['$schema']!r}: this dialect is not supported; "
-                "drafts 2020-12, 2019-09, 07, 06 and 04 are"
-            )
-            raise UnsupportedDialect(msg)
+        if schema is self.root and not self._root_read:
+            self._read_root(schema)
         try:
             return self._compile_object(schema)
         except _DynamicScope:
@@ -682,6 +672,27 @@ class Compiler:
             raise
         except ValueError as exc:
             raise _past_valgebras_limit(exc) from exc
+
+    def _read_root(self, root: dict[str, Any]) -> None:
+        """Refuse a root this compiler does not read, and record one it does.
+
+        A root a reference names, as ``{"$ref": "#"}`` does, compiles again as a target, and
+        the document is fixed for the compiler's life: what passed once passes again.
+        """
+        if (draft := older(root)) is not None:
+            # Read as 2020-12, an older document asserts what its draft ignores: the
+            # siblings of a `$ref`, the keywords later drafts added.
+            name = "2019-09" if draft == DRAFT2019 else f"0{draft}"
+            msg = f"a draft-{name} document compiles through `upgrade` (`compile_schema` does it)"
+            raise Unsupported(msg)
+        _check_nesting(root)
+        if root.get("$schema", DRAFT) != DRAFT:
+            msg = (
+                f"$schema {root['$schema']!r}: this dialect is not supported; "
+                "drafts 2020-12, 2019-09, 07, 06 and 04 are"
+            )
+            raise UnsupportedDialect(msg)
+        self._root_read = True
 
     def _placed_parts(self, schema: object) -> tuple[list[object], bool]:
         """Return `_parts` of ``schema``, read under the base URI around it in the document.

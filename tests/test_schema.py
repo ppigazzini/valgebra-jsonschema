@@ -1518,6 +1518,19 @@ class TestDeepSchemas:
             compile_schema({"const": value})
 
 
+def test_a_root_compiled_again_as_a_target_is_read_once(monkeypatch):
+    # The root names itself, so it compiles as the document and again as the reference's
+    # target; its nesting is walked at the first.
+    walked: list[object] = []
+    walk = schema_module._check_nesting
+    monkeypatch.setattr(schema_module, "_check_nesting", lambda d: walked.append(d) or walk(d))
+    root = {"type": "object", "properties": {"next": {"$ref": "#"}}}
+    s = Compiler(root).compile(root)
+    assert walked == [root]
+    assert s.is_valid({"next": {"next": {}}})
+    assert not s.is_valid({"next": {"next": 1}})
+
+
 def test_a_pointer_index_is_written_as_rfc_6901_writes_it():
     listed = {"$defs": {"l": [{"type": "string"}, {"type": "integer"}]}}
     assert compile_schema({**listed, "$ref": "#/$defs/l/1"}).is_valid(1)

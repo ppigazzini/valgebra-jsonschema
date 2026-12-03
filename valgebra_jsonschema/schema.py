@@ -2693,8 +2693,15 @@ class _OutsideDialectError(Exception):
     """A text valgebra's engine refuses, its refusal the cause; `_search` names the pattern."""
 
 
+@functools.lru_cache(maxsize=4096)
 def _regex(body: str) -> Validator[Any]:
-    """Return the strings ``body`` matches whole."""
+    """Return the strings ``body`` matches whole, kept while it is among the last 4096 asked.
+
+    valgebra reads a pattern into its automaton at each build, as `_language` says, and a
+    document names one pattern at many keys: compiling each schema of the corpus study once,
+    in one process, builds 17,958 patterns, 2,369 of them distinct. A pattern refused is
+    asked again, and refused again.
+    """
     try:
         return Validator(Annotated[str, Regex(body)])
     except Exception as exc:

@@ -2370,6 +2370,25 @@ def test_below_reads_no_keyword_it_cannot_narrow_by_as_narrowing():
         Compiler({"$schema": "https://example.com/dialect"}).below(("f",))
 
 
+def test_a_walk_meeting_no_dynamic_reference_leaves_its_compiler_compiling_one():
+    # `a` reaches no `$dynamicRef`, so the walk keeps no scope; the compile after it meets
+    # `next`'s and keeps one, as a compiler that walked nothing does.
+    r = {
+        "$id": "r",
+        "$dynamicAnchor": "n",
+        "type": "object",
+        "properties": {"next": {"$dynamicRef": "#n"}},
+    }
+    q = {"$id": "q", "$dynamicAnchor": "n", "type": "string"}
+    root = {"$id": "https://example.com/root", "$ref": "r", "$defs": {"r": r, "q": q}}
+    compiler = Compiler(root)
+    assert compiler.below(("a",)) == JSON
+    compiled = compiler.compile(root)
+    assert compiled.is_equivalent(compile_schema(root))
+    assert compiled.is_valid({"next": {"next": {}}})
+    assert not compiled.is_valid({"next": 1})
+
+
 def test_below_reads_a_step_neither_a_key_nor_an_item_as_narrowing_nothing():
     # The path's type admits a key or `ITEM` alone; a caller's other step reads no keyword as
     # naming it, so the set stays the upper bound every value lies under.
@@ -2434,6 +2453,57 @@ def test_below_reads_a_step_neither_a_key_nor_an_item_as_narrowing_nothing():
             },
             {"k": {"type": "string"}},
         ),
+        (
+            # The branch read first is the boolean, and the walk goes on past it.
+            {"allOf": [{"properties": {"a": {"type": "integer"}}}, True]},
+            {"a": {"type": "integer"}},
+        ),
+        (
+            {
+                "oneOf": [
+                    {"properties": {"a": {"type": "integer"}}, "required": ["a"]},
+                    {"properties": {"a": {"type": "string"}}, "required": ["a"]},
+                ]
+            },
+            {"a": {"type": ["integer", "string"]}},
+        ),
+        (
+            # `below` unites the branch `if` and `then` take with `else`'s, and each name is
+            # one branch's alone, so each holds any value.
+            {
+                "if": {"required": ["k"]},
+                "then": {"properties": {"t": {"type": "integer"}}},
+                "else": {"properties": {"e": {"type": "string"}}},
+            },
+            {"k": True, "t": True, "e": True},
+        ),
+        (
+            # `below` reads no `$dynamicRef`, so `k` holds any value.
+            {
+                "$defs": {"t": {"$dynamicAnchor": "t", "properties": {"k": {"type": "integer"}}}},
+                "$dynamicRef": "#t",
+            },
+            {"k": True},
+        ),
+        (
+            # `leaf` resolves against the base the branch's own `$id` sets, `.../a/sub/leaf`;
+            # against the root's it would be `.../a/leaf`.
+            {
+                "$id": "https://example.com/a/root",
+                "allOf": [{"$id": "sub/inner", "$ref": "leaf"}],
+                "$defs": {
+                    "in": {
+                        "$id": "https://example.com/a/sub/leaf",
+                        "properties": {"right": {"type": "integer"}},
+                    },
+                    "out": {
+                        "$id": "https://example.com/a/leaf",
+                        "properties": {"wrong": {"type": "string"}},
+                    },
+                },
+            },
+            {"right": {"type": "integer"}},
+        ),
     ],
     ids=[
         "a reference with siblings",
@@ -2443,6 +2513,11 @@ def test_below_reads_a_step_neither_a_key_nor_an_item_as_narrowing_nothing():
         "names a dependency and an if require",
         "a key a dependent schema names",
         "a boolean branch and a target reached twice",
+        "a boolean branch read before one naming a key",
+        "a field each branch of a oneOf declares",
+        "names a then and an else declare",
+        "a key a dynamic reference's target names",
+        "a reference read against the base its branch sets",
     ],
 )
 def test_properties_lists_each_key_a_branch_names_with_what_it_holds(schema, listed):
@@ -2478,6 +2553,11 @@ def test_properties_lists_no_key_of_a_root_no_object_satisfies():
     }
     assert Compiler(schema).properties() == {}
     assert compile_schema(schema).is_empty()
+
+
+def test_properties_lists_no_key_of_a_root_holding_values_but_no_object():
+    # The root holds every string, and `properties` names `a`, which no string holds.
+    assert Compiler({"type": "string", "properties": {"a": {"type": "integer"}}}).properties() == {}
 
 
 def test_properties_reads_an_older_draft_through_upgrade_and_refuses_what_compile_does():
@@ -2614,6 +2694,89 @@ def test_a_set_built_around_an_open_fixpoint_is_reused_inside_it(monkeypatch: py
     assert s.is_valid({"a": [{}], "b": [{"a": [], "b": [{}]}]})
     assert not s.is_valid({"b": [1]})
     assert not s.is_valid({"a": [{"b": [2]}]})
+
+
+def _compiles_of(
+    monkeypatch: pytest.MonkeyPatch, node: object, *, scoped: bool = False
+) -> list[object]:
+    """Record each compile of ``node`` at a base, those under the dynamic scope alone if asked."""
+    compiled: list[object] = []
+    compile_at = Compiler._compile_at
+
+    def counted(self: Compiler, schema: object, base: str) -> Validator[Any]:
+        if schema is node and (self._dynamic_scope or not scoped):
+            compiled.append(schema)
+        return compile_at(self, schema, base)
+
+    monkeypatch.setattr(Compiler, "_compile_at", counted)
+    return compiled
+
+
+def test_a_set_built_inside_an_open_fixpoint_without_it_is_reused_after_it_closes(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    # `leaf` is read inside `node`'s build, after `self` used `node`'s placeholder, and holds
+    # none of it: `b` reads the set `x` built, and `leaf` compiles once.
+    defs = {
+        "node": {
+            "type": "object",
+            "properties": {"self": {"$ref": "#/$defs/node"}, "x": {"$ref": "#/$defs/leaf"}},
+        },
+        "leaf": {"type": "string"},
+    }
+    compiled = _compiles_of(monkeypatch, defs["leaf"])
+    s = compile_schema(
+        {
+            "$defs": defs,
+            "type": "object",
+            "properties": {"a": {"$ref": "#/$defs/node"}, "b": {"$ref": "#/$defs/leaf"}},
+        }
+    )
+    assert len(compiled) == 1
+    assert s.is_valid({"a": {"x": "s", "self": {"x": "t"}}, "b": "u"})
+    assert not s.is_valid({"b": 1})
+    assert not s.is_valid({"a": {"self": {"x": 2}}})
+
+
+def test_a_resource_named_from_outside_and_from_inside_is_one_target(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    # Under the dynamic scope, the root's `$ref` enters `r`, binding `n` to it, and `next`'s
+    # `$dynamicRef` from inside `r` reads that binding: both name `r` under one scope, and it
+    # compiles once, its `next` the fixpoint's own placeholder.
+    r = {
+        "$id": "r",
+        "$dynamicAnchor": "n",
+        "type": "object",
+        "properties": {"next": {"$dynamicRef": "#n"}},
+    }
+    q = {"$id": "q", "$dynamicAnchor": "n", "type": "string"}
+    compiled = _compiles_of(monkeypatch, r, scoped=True)
+    s = compile_schema({"$id": "https://example.com/root", "$ref": "r", "$defs": {"r": r, "q": q}})
+    assert len(compiled) == 1
+    assert s.is_valid({"next": {"next": {}}})
+    assert not s.is_valid({"next": 1})
+
+
+def test_a_target_named_before_and_after_the_index_is_built_is_one_target(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    # With no `$dynamicRef`, no scope is kept, and `#leaf`, an anchor, builds the index that
+    # records the root's dynamic anchor while `t` is being built: `b` names `t` as the root
+    # did, its placeholder, and `t` compiles once.
+    t = {"type": "object", "properties": {"a": {"$ref": "#leaf"}, "b": {"$ref": "#/$defs/t"}}}
+    compiled = _compiles_of(monkeypatch, t)
+    s = compile_schema(
+        {
+            "$dynamicAnchor": "top",
+            "$ref": "#/$defs/t",
+            "$defs": {"t": t, "leaf": {"$anchor": "leaf", "type": "string"}},
+        }
+    )
+    assert len(compiled) == 1
+    assert s.is_valid({"a": "s", "b": {"a": "t"}})
+    assert not s.is_valid({"a": 1})
+    assert not s.is_valid({"b": {"a": 1}})
 
 
 def test_a_refusal_inside_a_fixpoint_is_the_keywords_own():

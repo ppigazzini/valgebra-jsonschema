@@ -1265,6 +1265,30 @@ class Compiler:
                 stack.extend(self._references_under(node, base))
         return False
 
+    def replace(self, *, by_clauses: bool, by_predicate: bool) -> Compiler:
+        """Return a compiler of this root, reading keys and definitions as the two flags say.
+
+        It reads the documents, the registered keywords and ``format`` as this one does, and
+        keeps what this one read of the document: whether the root's draft and nesting passed,
+        whether each target reaches itself, and the references under each node. Each is read
+        from the root and the documents alone, and ``by_clauses`` and ``by_predicate`` change
+        how keys and definitions compile, none of them. A node is held beside its references,
+        so no other object takes the identity a kept answer is found by.
+        `compile_with_fallbacks` reads a schema past valgebra's limit through it.
+        """
+        again = Compiler(
+            self.root,
+            assert_format=self.assert_format,
+            by_clauses=by_clauses,
+            by_predicate=by_predicate,
+            documents=self.documents,
+            keywords=self.keywords,
+        )
+        # What `_read_root`, `_reaches_itself` and `_references_under` read.
+        again._recursive, again._subtree_references = self._recursive, self._subtree_references
+        again._root_read = self._root_read
+        return again
+
     def _references_under(self, node: object, base: str) -> list[str]:
         """Return `_references` of ``node`` under ``base``, read once a compile."""
         key = (id(node), base)
@@ -4068,8 +4092,8 @@ def compile_schema(
 #: keeps its membership these ways, and the relations that read inside those parts go
 #: undecided.
 _FALLBACKS: tuple[dict[str, bool], ...] = (
-    {},
-    {"by_clauses": False},
+    {"by_clauses": True, "by_predicate": False},
+    {"by_clauses": False, "by_predicate": False},
     {"by_clauses": False, "by_predicate": True},
 )
 
@@ -4084,20 +4108,20 @@ def compile_with_fallbacks(
 ) -> tuple[Compiler, Validator[Any]]:
     """Return a compiler of ``root`` and the set ``schema`` compiles to.
 
-    It is read the first way `_FALLBACKS` lists that stays inside valgebra's limit.
+    It is read the first way `_FALLBACKS` lists that stays inside valgebra's limit, each way
+    after the first by `Compiler.replace` of the one before it, which keeps what that one read
+    of the document.
     """
-    for options in _FALLBACKS[:-1]:
-        compiler = Compiler(
-            root, assert_format=assert_format, documents=documents, keywords=keywords, **options
-        )
+    compiler = Compiler(
+        root, assert_format=assert_format, documents=documents, keywords=keywords, **_FALLBACKS[0]
+    )
+    for options in _FALLBACKS[1:]:
         try:
             return compiler, compiler.compile(schema)
         except Unsupported as exc:
             if not str(exc).startswith(_PAST_VALGEBRAS_LIMIT):
                 raise
-    compiler = Compiler(
-        root, assert_format=assert_format, documents=documents, keywords=keywords, **_FALLBACKS[-1]
-    )
+        compiler = compiler.replace(**options)
     return compiler, compiler.compile(schema)
 
 

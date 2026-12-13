@@ -3687,6 +3687,9 @@ class TestPastTheLimit:
             patterns = {f"^{c}": value for c in "abcd"}
             return {"type": "object", "patternProperties": patterns, "additionalProperties": False}
 
+        # Inside the limit, a schema is read the first way.
+        compiler, _ = compile_with_fallbacks(level(1), level(1))
+        assert (compiler.by_clauses, compiler.by_predicate) == (True, False)
         # Past the limit by clauses alone, a schema is read with its keys by predicate.
         deep = level(4)
         compiler, _ = compile_with_fallbacks(deep, deep)
@@ -3705,6 +3708,50 @@ class TestPastTheLimit:
         assert (compiler.by_clauses, compiler.by_predicate) == (False, True)
         assert s.is_valid("2020-01-01")
         assert [s.is_valid(v) for v in ("2020-01-xx", "1999-01-01")] == [False, False]
+
+    def test_the_first_way_is_the_first_fallbacks_lists(self, monkeypatch):
+        """The first way reads a schema as the first row of `_FALLBACKS` says, which is not read
+        from a compiler's defaults: a first row other than them is the first way read."""
+        first = {"by_clauses": False, "by_predicate": True}
+        monkeypatch.setattr(schema_module, "_FALLBACKS", (first,))
+        compiler, s = compile_with_fallbacks({"type": "string"}, {"type": "string"})
+        assert (compiler.by_clauses, compiler.by_predicate) == (False, True)
+        assert s.is_valid("a")
+
+    def test_each_fallback_reads_the_root_and_its_references_once(self, monkeypatch):
+        """Each reading after the first keeps what the one before it read of the document: the
+        root's nesting is checked once, a node's references listed once, and a target walked
+        once, over all three."""
+        counts = {"_check_nesting": 0, "_references": 0, "_walks_back": 0}
+        references, walks_back = schema_module._references, Compiler._walks_back
+        check_nesting = schema_module._check_nesting
+
+        def checked(*args):
+            counts["_check_nesting"] += 1
+            return check_nesting(*args)
+
+        def listed(*args):
+            counts["_references"] += 1
+            return references(*args)
+
+        def walked(self, *args):
+            counts["_walks_back"] += 1
+            return walks_back(self, *args)
+
+        monkeypatch.setattr(schema_module, "_check_nesting", checked)
+        monkeypatch.setattr(schema_module, "_references", listed)
+        monkeypatch.setattr(Compiler, "_walks_back", walked)
+        node = {"type": "object", "properties": {"next": {"$ref": "#/$defs/node"}}}
+        root = {
+            "$defs": {"node": node, "leaf": {"type": "string"}},
+            "allOf": [{"$ref": "#/$defs/node"}, {"$ref": "#/$defs/leaf"}, _nested_one_of(6)],
+        }
+        compiler, s = compile_with_fallbacks(root, root)
+        assert (compiler.by_clauses, compiler.by_predicate) == (False, True)
+        assert counts == {"_check_nesting": 1, "_references": 2, "_walks_back": 2}
+        assert len(compiler._subtree_references) == 2
+        assert compiler._recursive == {(id(node), ""): True, (id(root["$defs"]["leaf"]), ""): False}
+        assert not s.is_valid({"next": 1})
 
     def test_a_format_annotates_unless_asked_to_assert(self):
         _, s = compile_with_fallbacks({"format": "date"}, {"format": "date"})

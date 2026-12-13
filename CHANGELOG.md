@@ -6,6 +6,16 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `Compiler.replace(by_clauses=..., by_predicate=...)` returns a compiler of the same root,
+  documents, registered keywords and `format` reading, with keys and definitions read as the two
+  flags say, keeping what the first read of the document: whether the root's draft and nesting
+  passed, whether each reference target reaches itself and the references under each node, none of
+  which the flags change. `compile_with_fallbacks` reads each way past valgebra's limit through it,
+  so a schema read the third way checks its root and walks each target once, where it did so once
+  a way.
+
 ### Fixed
 
 - `Compiler.below`, and `Compiler.properties()` through it, read a reference's target once a step

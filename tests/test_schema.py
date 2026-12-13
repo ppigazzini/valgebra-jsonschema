@@ -64,6 +64,32 @@ class TestSemantics:
         assert one.is_valid(1.0)
         assert not one.is_valid(True)
 
+    def test_an_enum_of_strings_is_one_literal_of_them(self, monkeypatch):
+        """An enum of strings alone builds one set of them, the union of each one's: no string's
+        own set is built, and any other enum, the empty one included, builds each value's."""
+        built: list[object] = []
+        literal_set, strings_set = schema_module._literal_set, schema_module._strings_set
+
+        def counted(value):
+            built.append(value)
+            return literal_set(value)
+
+        def strings(values):
+            built.append(values)
+            return strings_set(values)
+
+        monkeypatch.setattr(schema_module, "_literal_set", counted)
+        monkeypatch.setattr(schema_module, "_strings_set", strings)
+        words = compile_schema({"enum": ["b", "a", "b"]})
+        assert built == [("b", "a", "b")]
+        assert words == union(*(literal_set(v) for v in "ab"))
+        assert [words.is_valid(v) for v in ("a", "b", "c", 1)] == [True, True, False, False]
+        mixed = compile_schema({"enum": ["a", None]})
+        assert built == [("b", "a", "b"), "a", None]
+        assert mixed == union(literal_set("a"), literal_set(None))
+        assert compile_schema({"enum": []}).is_empty()
+        assert len(built) == 3
+
     def test_pattern_searches_rather_than_matching_the_whole_string(self):
         assert compile_schema({"pattern": "b+"}).is_valid("abbbc")
         assert not compile_schema({"pattern": "^b+$"}).is_valid("abbbc")

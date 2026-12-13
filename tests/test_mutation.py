@@ -139,7 +139,7 @@ def test_no_report_another_release_and_no_baseline_each_leave_the_gate_unrun(
 
 def test_a_change_touches_the_functions_a_line_of_its_code_lies_in() -> None:
     # A nested function is its holder's, a decorator its function's, and a class's own lines,
-    # outside any method, name nothing mutmut mutates; nor does a function mutmut 3.9.0 leaves
+    # outside any method, name nothing mutmut mutates; nor does a function mutmut 3.10.0 leaves
     # whole for its decorators, any but a lone bare `staticmethod` or `classmethod`.
     source = (
         "def plain():\n"  # 1

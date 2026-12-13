@@ -77,7 +77,7 @@
     "valgebra_jsonschema/suite.py: valgebra_jsonschema.suite.x_run_file: for group in json.loads(path.read_text(encoding=\"utf-8\")): -> for group in json.loads(path.read_text(encoding=\"UTF-8\")):": "Equivalent: Python looks a codec up by its name case-insensitively, so `\"UTF-8\"` and `\"utf-8\"` name one codec and read every file alike."
   },
   "format": 1,
-  "tool": "mutmut 3.9.0",
+  "tool": "mutmut 3.10.0",
   "survivors": [
     "valgebra_jsonschema/sample.py: valgebra_jsonschema.sample.x__atom: if close < 0: -> if close < 1:",
     "valgebra_jsonschema/sample.py: valgebra_jsonschema.sample.x__atom: if close < 0: -> if close <= 0:",

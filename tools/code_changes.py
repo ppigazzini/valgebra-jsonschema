@@ -44,13 +44,13 @@ PACKAGE = "valgebra_jsonschema"
 _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
-#: The decorators mutmut 3.9.0 mutates a function under, each alone: it leaves a function under
+#: The decorators mutmut 3.10.0 mutates a function under, each alone: it leaves a function under
 #: any other decorator, or under two, whole.
 _MUTATED_UNDER = frozenset({"staticmethod", "classmethod"})
 
 
 def _mutated(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
-    """Return whether mutmut 3.9.0 mutates ``node`` for its decorators.
+    """Return whether mutmut 3.10.0 mutates ``node`` for its decorators.
 
     It does under none, and under one alone that `_MUTATED_UNDER` names, written bare.
     """

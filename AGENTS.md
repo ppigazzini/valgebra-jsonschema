@@ -55,7 +55,7 @@ per-test coverage contexts the gate job records, so no shard runs the whole suit
 minute fails a mutant's run, so a mutant that never ends, a loop's step undone, is caught, and
 mutmut's own limit lies past it. A survivor is a test to write, and only an equivalent mutant, one
 no input tells from the code, enters the baseline, with its argument under `_accepted`. mutmut
-3.9.0 is the tester, its group synced by the sweeping jobs alone, and `[tool.mutmut]` leaves the
+3.10.0 is the tester, its group synced by the sweeping jobs alone, and `[tool.mutmut]` leaves the
 tests of the repository's own text and tools out of every mutant's copy.
 
 ## Conventions

@@ -34,7 +34,7 @@ from code_changes import PACKAGE, ROOT, functions
 
 FORMAT = 1
 #: The release the baseline is read against: another one numbers and writes its mutants apart.
-TOOL = "mutmut 3.9.0"
+TOOL = "mutmut 3.10.0"
 #: What runs mutmut. A call of a mutated function passes through two frames of mutmut's
 #: trampoline, its wrapper and its dispatch, above the original's, so a recursion the suite
 #: runs within the interpreter's limit takes three times its frames in the sweep, and a test of

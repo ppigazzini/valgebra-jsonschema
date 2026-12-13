@@ -15,6 +15,13 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   which the flags change. `compile_with_fallbacks` reads each way past valgebra's limit through it,
   so a schema read the third way checks its root and walks each target once, where it did so once
   a way.
+- `Compiler.by_clauses_read` says whether a compile has read `by_clauses`, which it reads where
+  a key narrowed by up to four patterns or a `propertyNames` could be a clause, and where a
+  predicate valgebra runs during a decision compiles a set again (`Compiler.closed`). Where none
+  has, the other setting compiles each schema the compiler compiled as it did, so
+  `compile_with_fallbacks` passes over the way turning off only `by_clauses` after a refused
+  compile that never read it: that way would be refused as the first was, after building the same
+  nodes.
 
 ### Fixed
 

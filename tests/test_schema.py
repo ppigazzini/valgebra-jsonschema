@@ -3768,9 +3768,11 @@ class TestPastTheLimit:
         monkeypatch.setattr(schema_module, "_references", listed)
         monkeypatch.setattr(Compiler, "_walks_back", walked)
         node = {"type": "object", "properties": {"next": {"$ref": "#/$defs/node"}}}
+        # A key narrowed by a pattern reads `by_clauses`, so each of the three ways compiles.
+        keyed = {"patternProperties": {"^a": {"type": "string"}}}
         root = {
             "$defs": {"node": node, "leaf": {"type": "string"}},
-            "allOf": [{"$ref": "#/$defs/node"}, {"$ref": "#/$defs/leaf"}, _nested_one_of(6)],
+            "allOf": [{"$ref": "#/$defs/node"}, {"$ref": "#/$defs/leaf"}, keyed, _nested_one_of(6)],
         }
         compiler, s = compile_with_fallbacks(root, root)
         assert (compiler.by_clauses, compiler.by_predicate) == (False, True)
@@ -3778,6 +3780,43 @@ class TestPastTheLimit:
         assert len(compiler._subtree_references) == 2
         assert compiler._recursive == {(id(node), ""): True, (id(root["$defs"]["leaf"]), ""): False}
         assert not s.is_valid({"next": 1})
+
+    def test_a_way_the_refused_compile_cannot_tell_apart_is_passed_over(self, monkeypatch):
+        """A compile refused past the limit that never read ``by_clauses`` compiles as it did
+        with it off, so that way is passed over; one that read it is read that way."""
+        ways = []
+        compile_ = Compiler.compile
+
+        def compiled(self, schema):
+            if schema is root:
+                ways.append((self._by_clauses, self.by_predicate))
+            return compile_(self, schema)
+
+        monkeypatch.setattr(Compiler, "compile", compiled)
+        keyed = {"type": "object", "patternProperties": {"^a": {"type": "string"}}}
+        for root, read in [
+            (_nested_one_of(6), [(True, False), (False, True)]),
+            ({"allOf": [keyed, _nested_one_of(6)]}, [(True, False), (False, False), (False, True)]),
+        ]:
+            ways.clear()
+            compiler, _ = compile_with_fallbacks(root, root)
+            assert ways == read
+            assert (compiler._by_clauses, compiler.by_predicate) == (False, True)
+
+    def test_a_compile_reads_by_clauses_only_where_it_chooses_the_reading(self):
+        five = {"patternProperties": {f"^{c}": {"type": "string"} for c in "abcde"}}
+        for schema, read in [
+            ({"patternProperties": {"^a": {"type": "string"}}}, True),
+            (five, False),
+            ({"propertyNames": {"enum": ["a", "b"]}}, True),
+            ({"propertyNames": {"maxLength": 3}}, True),
+            ({"propertyNames": {"format": "email"}}, False),
+            ({"type": "string", "minLength": 2}, False),
+        ]:
+            compiler = Compiler(schema)
+            assert not compiler.by_clauses_read
+            compiler.compile(schema)
+            assert compiler.by_clauses_read is read
 
     def test_a_format_annotates_unless_asked_to_assert(self):
         _, s = compile_with_fallbacks({"format": "date"}, {"format": "date"})

@@ -491,9 +491,10 @@ class Compiler:
         #: The documents a reference may name beside this one, by the URI each is retrieved
         #: by; a reference to any other is refused, and none is fetched.
         self.documents: Mapping[str, object] = documents or {}
-        #: Read a key narrowed by a pattern as a clause, which a relation can read, rather than
-        #: as a predicate. `compile_schema` turns it off for a schema past valgebra's limit.
-        self.by_clauses = by_clauses
+        self._by_clauses = by_clauses
+        #: Whether a compile has read `by_clauses`: where none has, the other setting compiles
+        #: each schema this compiler compiled as it did.
+        self.by_clauses_read = False
         #: Read a ``oneOf`` as its union met with a predicate counting the branches that hold,
         #: and a reference to a definition that does not reach itself as a predicate over the
         #: definition's own set: each is one node where its exact spelling writes a branch
@@ -572,6 +573,16 @@ class Compiler:
         #: Whether a keyword of each schema being compiled has guarded itself past the
         #: universe (`guard`): only then does the schema need its meet with ``JSON``.
         self._escaped: list[bool] = []
+
+    @property
+    def by_clauses(self) -> bool:
+        """Read a key narrowed by a pattern as a clause, which a relation can read.
+
+        Off, it is read as a predicate: `compile_schema` turns it off for a schema past
+        valgebra's limit. Each read sets `by_clauses_read`.
+        """
+        self.by_clauses_read = True
+        return self._by_clauses
 
     def guard(self, family: str, refined: object) -> Validator[Any]:
         """Return the values outside the family's kind, or ``refined`` ones.
@@ -2975,7 +2986,7 @@ def _object_by_pattern(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
     there; ``additionalProperties`` governs only a key matched by neither. Up to
     `_CELLS_FROM` patterns are clauses over cells of keys, and past it a predicate.
     """
-    if c.by_clauses and len(s["patternProperties"]) <= _CELLS_FROM:
+    if len(s["patternProperties"]) <= _CELLS_FROM and c.by_clauses:
         return _object_by_cells(c, s)
     c.opaque.add("patternProperties")
     props = {k: c.closed(v) for k, v in s.get("properties", {}).items()}
@@ -3020,13 +3031,13 @@ def _property_names(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
     if schema is True:
         schema = {}
     names = constants(schema)
-    if c.by_clauses and names is not None:
+    if names is not None and c.by_clauses:
         keys = sorted({name for name in names if isinstance(name, str)})
         return c.guard(
             "object", Validator({_record_key(key, required=False): JSON for key in keys})
         )
     words = isinstance(schema, dict) and set(schema) <= _NAMES
-    if c.by_clauses and words and schema.get("type") in (None, "string"):
+    if words and schema.get("type") in (None, "string") and c.by_clauses:
         parts: list[object] = [str]
         if "pattern" in schema:
             parts.append(_search(schema["pattern"], c.patterns))
@@ -4122,19 +4133,28 @@ def compile_with_fallbacks(
     """Return a compiler of ``root`` and the set ``schema`` compiles to.
 
     It is read the first way `_FALLBACKS` lists that stays inside valgebra's limit, each way
-    after the first by `Compiler.replace` of the one before it, which keeps what that one read
-    of the document.
+    after the first by `Compiler.replace` of the one refused before it, which keeps what that
+    one read of the document. A way turning off only ``by_clauses``, which the refused compile
+    never read (`Compiler.by_clauses_read`), compiles as that one did and is refused as it was,
+    so it is passed over.
     """
     compiler = Compiler(
         root, assert_format=assert_format, documents=documents, keywords=keywords, **_FALLBACKS[0]
     )
+    refused: Compiler | None = None
     for options in _FALLBACKS[1:]:
-        try:
-            return compiler, compiler.compile(schema)
-        except Unsupported as exc:
-            if not str(exc).startswith(_PAST_VALGEBRAS_LIMIT):
-                raise
-        compiler = compiler.replace(**options)
+        if (
+            refused is None
+            or refused.by_clauses_read
+            or compiler.by_predicate != refused.by_predicate
+        ):
+            try:
+                return compiler, compiler.compile(schema)
+            except Unsupported as exc:
+                if not str(exc).startswith(_PAST_VALGEBRAS_LIMIT):
+                    raise
+            refused = compiler
+        compiler = refused.replace(**options)
     return compiler, compiler.compile(schema)
 
 

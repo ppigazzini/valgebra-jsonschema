@@ -788,27 +788,22 @@ class Compiler:
         if self.assert_format and "format" in schema:
             parts.append(self._format(schema["format"]))
         for keyword in schema:
-            if (
-                keyword in ANNOTATIONS
-                or keyword in ("$anchor", "$dynamicAnchor")
-                or (keyword == "$id" and self._inert(schema))
-            ):
+            group = _READS.get(keyword, "")
+            if group is None or (keyword == "$id" and self._inert(schema)):
                 continue
-            if keyword in self.keywords:
-                parts.append(self._registered(keyword, schema.get(keyword)))
-                continue
-            group = _GROUPS.get(keyword, keyword)
-            if group in seen:
-                continue
-            seen.add(group)
-            handler = _HANDLERS.get(group)
-            if handler is None:
+            if not group:
+                # Outside the keywords read here, which a registered one never names.
+                if keyword in self.keywords:
+                    parts.append(self._registered(keyword, schema.get(keyword)))
+                    continue
                 if keyword in REFUSED:
                     msg = f"keyword {keyword!r} is not supported"
                     raise Unsupported(msg)
                 self.ignored.add(keyword)
                 continue
-            parts.append(handler(self, schema))
+            if group not in seen:
+                seen.add(group)
+                parts.append(_HANDLERS[group](self, schema))
 
     def _registered(self, name: str, value: object) -> Validator[Any]:
         """Return the values a registered keyword admits: every other kind, and those it holds.
@@ -3478,6 +3473,15 @@ _HANDLERS: dict[str, Callable[[Compiler, dict[str, Any]], Validator[Any]]] = {
     "unevaluatedProperties": _unevaluated_properties,
     "unevaluatedItems": _unevaluated_items,
     "$id": _schema_id,
+}
+
+#: The group `Compiler._keywords` compiles each keyword in, the keyword a handler is
+#: registered by, or None for one it reads as asserting nothing: an annotation, and an anchor,
+#: which names its schema object. Any other keyword is outside them.
+_READS: Mapping[str, str | None] = {
+    **{keyword: keyword for keyword in _HANDLERS},
+    **_GROUPS,
+    **dict.fromkeys(("$anchor", "$dynamicAnchor", *ANNOTATIONS)),
 }
 
 

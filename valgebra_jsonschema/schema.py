@@ -2831,10 +2831,22 @@ def _search(pattern: str, written: dict[str, set[str]] | None = None) -> Validat
 
 def _one_text(pattern: str, written: dict[str, set[str]] | None) -> Validator[Any]:
     """Return the strings ``pattern`` finds a match in, its text recorded in ``written``."""
-    body = f"(?s:.*)(?:{ecma(pattern)})(?s:.*)"
+    body = f"(?s:.*)(?:{_ecma(pattern)})(?s:.*)"
     if written is not None:
         written.setdefault(body, set()).add(pattern)
     return _regex(body)
+
+
+@functools.lru_cache(maxsize=4096)
+def _ecma(pattern: str) -> str:
+    """Return `ecma` of ``pattern``, kept while it is among the last 4096 asked.
+
+    `ecma` reads a pattern a token at a time in Python, and a document names one pattern at
+    many keys: compiling every fourth schema of the corpus study once, in one process,
+    translates 10,295 patterns, 773 of them distinct. A pattern refused is asked again, and
+    refused again.
+    """
+    return ecma(pattern)
 
 
 class _OutsideDialectError(Exception):

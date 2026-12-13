@@ -94,6 +94,29 @@ class TestSemantics:
         assert compile_schema({"pattern": "b+"}).is_valid("abbbc")
         assert not compile_schema({"pattern": "^b+$"}).is_valid("abbbc")
 
+    def test_a_pattern_named_at_many_keys_is_translated_once(self, monkeypatch):
+        """A pattern's translation is kept by its text: one a document names at three keys is
+        read once, and one `ecma` refuses is read, and refused, each time it is asked."""
+        read: list[str] = []
+        translate = schema_module.ecma
+
+        def counted(pattern):
+            read.append(pattern)
+            return translate(pattern)
+
+        monkeypatch.setattr(schema_module, "ecma", counted)
+        schema_module._ecma.cache_clear()
+        pattern = "^b[0-9]{2}$"
+        named = {"properties": {k: {"type": "string", "pattern": pattern} for k in "xyz"}}
+        s = compile_schema(named)
+        assert read == [pattern]
+        assert s.is_valid({"x": "b12", "z": "b34"})
+        assert not s.is_valid({"y": "b1"})
+        for _ in range(2):
+            with pytest.raises(Unsupported, match="an unmatched"):
+                compile_schema({"pattern": "a)|(b"})
+        assert read == [pattern, "a)|(b", "a)|(b"]
+
     def test_a_required_key_outside_properties_takes_the_additional_schema(self):
         s = compile_schema({"required": ["x"], "additionalProperties": {"type": "integer"}})
         assert s.is_valid({"x": 1})

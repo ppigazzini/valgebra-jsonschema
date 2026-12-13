@@ -3864,6 +3864,14 @@ _UNKNOWN = {
 }
 
 
+#: Draft 2019-09's recursion keywords, which `_recursion` writes as draft 2020-12's dynamic ones.
+_RECURSION = frozenset({"$recursiveAnchor", "$recursiveRef"})
+#: The keywords `_upgrade` writes anew: the dialect, an older ``$id``, the keywords whose
+#: meaning changed, the recursion keywords and every keyword holding subschemas. Any other is
+#: copied as it stands.
+_REWRITTEN = _ONE | _MANY | _MAP | {"$schema", "$id", "items", "dependencies"} | _RECURSION
+
+
 def upgrade(schema: object, draft: int = 7) -> object:
     """Rewrite an older schema into the draft 2020-12 one with the same meaning.
 
@@ -3900,31 +3908,42 @@ def _upgrade(schema: object, draft: int, *, resource: bool = False) -> object:
         return _upgrade_ref(schema, draft)
     schema = _upgrade_draft4(schema) if draft == 4 else schema  # noqa: PLR2004
     out: dict[str, Any] = {}
-    # `_upgrade_items` reads `additionalItems` beside the `items` it qualifies; alone, it says
-    # nothing.
-    kept = (
-        (k, v) for k, v in schema.items() if k not in _UNKNOWN[draft] and k != "additionalItems"
-    )
-    for key, value in kept:
-        if key == "$schema":
-            out[key] = DRAFT
-        elif key == "$id" and draft != DRAFT2019 and isinstance(value, str):
-            out |= _upgrade_id(value)
-        elif key == "items":
-            out |= _upgrade_items(schema, draft)
-        elif key == "dependencies" and draft != DRAFT2019:
-            out |= _upgrade_dependencies(value, draft)
-        elif key in _ONE:
-            out[key] = _upgrade(value, draft)
-        elif key in _MANY and isinstance(value, list):
-            out[key] = [_upgrade(v, draft) for v in value]
-        elif key in _MAP and isinstance(value, dict):
-            out[key] = {k: _upgrade(v, draft) for k, v in value.items()}
-        elif key in {"$recursiveAnchor", "$recursiveRef"}:
-            out |= _recursion(key, value, resource=resource or isinstance(schema.get("$id"), str))
+    for key, value in schema.items():
+        # `_upgrade_items` reads `additionalItems` beside the `items` it qualifies; alone, it
+        # says nothing.
+        if key in _UNKNOWN[draft] or key == "additionalItems":
+            continue
+        if key in _REWRITTEN:
+            _rewrite(out, schema, key, draft, resource=resource)
         else:
+            # Most keywords hold a value whose meaning no draft changed.
             out[key] = value
     return out
+
+
+def _rewrite(
+    out: dict[str, Any], schema: dict[str, Any], key: str, draft: int, *, resource: bool
+) -> None:
+    """Write into ``out`` what the keyword ``key`` of an older ``schema`` is in 2020-12."""
+    value = schema[key]
+    if key == "$schema":
+        out[key] = DRAFT
+    elif key == "$id" and draft != DRAFT2019 and isinstance(value, str):
+        out |= _upgrade_id(value)
+    elif key == "items":
+        out |= _upgrade_items(schema, draft)
+    elif key == "dependencies" and draft != DRAFT2019:
+        out |= _upgrade_dependencies(value, draft)
+    elif key in _ONE:
+        out[key] = _upgrade(value, draft)
+    elif key in _MANY and isinstance(value, list):
+        out[key] = [_upgrade(v, draft) for v in value]
+    elif key in _MAP and isinstance(value, dict):
+        out[key] = {k: _upgrade(v, draft) for k, v in value.items()}
+    elif key in _RECURSION:
+        out |= _recursion(key, value, resource=resource or isinstance(schema.get("$id"), str))
+    else:
+        out[key] = value
 
 
 def _recursion(key: str, value: object, *, resource: bool) -> dict[str, Any]:

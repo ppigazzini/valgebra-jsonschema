@@ -3526,6 +3526,24 @@ class TestRecursiveReferences:
         alone = upgrade({"$schema": _DRAFTS["7"], "additionalItems": False, "maxItems": 3}, 7)
         assert alone == {"$schema": "https://json-schema.org/draft/2020-12/schema", "maxItems": 3}
 
+    def test_upgrade_rewrites_only_the_keywords_a_draft_changed_or_that_hold_subschemas(
+        self, monkeypatch
+    ):
+        # A keyword holding a value whose meaning no draft changed is copied where it stands,
+        # and only the others are written anew, each once.
+        rewritten: list[str] = []
+        rewrite = schema_module._rewrite
+
+        def counted(out, schema, key, draft, *, resource):
+            rewritten.append(key)
+            rewrite(out, schema, key, draft, resource=resource)
+
+        monkeypatch.setattr(schema_module, "_rewrite", counted)
+        leaf = {"type": "string", "minLength": 1, "title": "s", "enum": [{"items": [1]}]}
+        schema = {"type": "object", "description": "d", "properties": {"a": leaf}, "default": {}}
+        assert upgrade(schema, 7) == schema
+        assert rewritten == ["properties"]
+
     def test_upgrade_writes_the_recursion_as_a_dynamic_anchor_with_no_name(self):
         schema = {"$schema": self.D2019, "$recursiveAnchor": True, "items": {"$recursiveRef": "#"}}
         upgraded = upgrade(schema, 2019)

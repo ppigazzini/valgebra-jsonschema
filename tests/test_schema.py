@@ -132,6 +132,43 @@ class TestSemantics:
         )
         assert ran.stdout.split() == ["False"]
 
+    def test_a_bound_reads_alike_in_either_spelling_whatever_was_built_first(self):
+        # `typing.Annotated` caches a subscript by its arguments' equality, and
+        # `Ge(0) == Ge(0.0)`: a bound held the spelling its process built first, so one schema's
+        # error read `>= 0` or `>= 0.0` by what the process compiled before it.
+        def messages(first: str, then: str) -> list[str]:
+            program = (
+                "from valgebra import ValidationError\n"
+                "from valgebra_jsonschema import compile_schema\n"
+                f"for low, high in (({first}), ({then})):\n"
+                "    try:\n"
+                "        compile_schema({'minimum': low, 'maximum': high}).validate(3)\n"
+                "    except ValidationError as exc:\n"
+                "        print(exc.message)\n"
+            )
+            ran = subprocess.run(  # noqa: S603 - this interpreter, a fixed program
+                [sys.executable, "-c", program],
+                capture_output=True,
+                text=True,
+                encoding="locale",
+                check=True,
+            )
+            return ran.stdout.splitlines()
+
+        read = messages("0.0, 1.0", "0, 1") + messages("0, 1", "0.0, 1.0")
+        assert len(read) == 4
+        assert len(set(read)) == 1, read
+        assert ">= 0 and <= 1" in read[0]
+
+    def test_an_integral_float_bound_is_built_as_its_integer(self):
+        # In this process, on a bound no other test builds: the float spelling would read
+        # `>= 7919.0` here, as it did in whichever process built it first.
+        for schema, value in (({"minimum": 7919.0}, 0), ({"maximum": -7919.0}, 1)):
+            with pytest.raises(ValidationError) as caught:
+                compile_schema(schema).validate(value)
+            assert "7919 " in caught.value.message
+            assert "7919.0" not in caught.value.message
+
     def test_a_recursive_reference_compiles_to_its_fixpoint(self):
         tree = {
             "$defs": {

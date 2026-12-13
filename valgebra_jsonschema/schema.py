@@ -2182,8 +2182,20 @@ def _bounds(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
     them, read in one pass of each kind, where a set per bound met the kinds' guards once per
     bound. NaN is no value of either, since it orders against no bound.
     """
-    markers = [marker(s[key]) for key, marker in _BOUNDS.items() if key in s]
+    markers = [marker(_bound(s[key])) for key, marker in _BOUNDS.items() if key in s]
     return c.guard("number", _number(*markers))
+
+
+def _bound(value: float) -> float:
+    """Return an order bound in one spelling of its number: an integral float as its int.
+
+    ``0`` and ``0.0`` are one JSON number, and `typing.Annotated` caches a subscript by its
+    arguments' equality, where ``Ge(0) == Ge(0.0)``: built from both spellings, a later
+    bound would hold the one its process built first, and its error would read ``>= 0`` or
+    ``>= 0.0`` by what was compiled before it. valgebra orders an int against a float
+    exactly, past 2**53 too, so the set is the same in either spelling.
+    """
+    return int(value) if isinstance(value, float) and value.is_integer() else value
 
 
 #: The largest integral step valgebra's `MultipleOf` decides exactly over the floats: past

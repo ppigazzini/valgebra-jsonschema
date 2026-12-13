@@ -6,6 +6,37 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.0.14] - 2026-12-13
+
+A release of one security fix, two readings added, a faster compile and one fix, tested on
+valgebra 0.0.39. `Compiler.below`, and `Compiler.properties()` through it, read a reference's
+target once a step, where 0.0.4 to 0.0.13 read it once for each path reaching it: a fresh `below`
+on a chain of 14 definitions each applying the next twice reads in 0.17 ms where 0.0.13 took
+261 ms, which doubled with each definition more. `Compiler.replace` returns a compiler of the same
+document read another way, and `compile_with_fallbacks` reads each way past valgebra's limit
+through it, passing over a way the refused compile cannot tell apart. Every fourth schema of the
+corpus study, 2,390, compiles cold in 2.26 s where 0.0.13 took 2.92 s. Each time is a median on
+CPython 3.15 and valgebra 0.0.39, of five rounds against two environments of 0.0.13 that read
+within 2.5% of each other.
+
+### Security
+
+- `Compiler.below` read a reference's target once for each path reaching it, in 0.0.4 to 0.0.13,
+  and so did `Compiler.properties()` in 0.0.13, which reads each key's set through it, so a
+  document of a few kilobytes cost time without bound. On a chain of n definitions each applying
+  the next twice, through `allOf` or `anyOf`, a fresh `below` read the 2^n paths to the last,
+  261 ms at n = 14 on 0.0.13 and twice as long for each definition more; a caller reading a
+  schema it does not trust waited on it, as valgebra-planning 0.0.15 does reading a tool's
+  arguments from a server's tool list. `below` reads a reference's target once a step under one
+  dynamic scope, however many branches reach it, and steps and compiles that reading once, so the
+  chain of 14 reads in 0.17 ms and a definition more costs a step. Branches of a JSON document
+  meet only at a reference's target. Every reading of the corpus study's 4,555 compiled schemas,
+  67,879 paths, is the one 0.0.13 read. A schema applying itself in place, whose behavior the
+  draft leaves undefined (draft 2020-12, section 9.4.1), may read its loop cut at another schema
+  than 0.0.13 cut it, an upper bound still. `compile_schema` and `read_tool` call neither, in
+  any release. A fresh `below` on the compiler guide's page reads 20.4 µs, and on the spec's
+  strict tree 116 µs, as 0.0.13 does.
+
 ### Added
 
 - `Compiler.replace(by_clauses=..., by_predicate=...)` returns a compiler of the same root,
@@ -23,19 +54,25 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   compile that never read it: that way would be refused as the first was, after building the same
   nodes.
 
+### Changed
+
+- Compiling takes less time. An enum of strings alone is one `Literal` of them, kept by its tuple
+  for the process; a keyword is read by one table lookup; a pattern's translation into
+  valgebra's dialect is kept by its text for the process; and the upgrade of an older draft's
+  document copies each keyword no draft changed with one lookup. Every fourth schema of the
+  corpus study, 2,390, compiles cold in 2.26 s where 0.0.13 took 2.92 s. Compiled again in one
+  process, a schema holding three patterns takes 21.7 µs where 35.0 µs, an enum of eight strings
+  5.0 µs where 6.8 µs, a draft-07 document 49.9 µs where 53.7 µs, and compiler.md's plain page
+  27.8 µs where 29.1 µs.
+
 ### Fixed
 
-- `Compiler.below`, and `Compiler.properties()` through it, read a reference's target once a step
-  under one dynamic scope, however many branches reach it, and step and compile that reading
-  once. On a chain of n definitions each applying the next twice, 0.0.13 read each of the 2^n
-  paths to the last, 215 ms at n = 14 and twice as long for each definition more; the walk reads
-  each definition once a step, in 0.2 ms. Branches of a JSON document meet only at a reference's
-  target. Every reading of the corpus study's 4,555 compiled schemas, 67,879 paths, is the one
-  0.0.13 read. A schema applying itself in place, whose behavior the draft leaves undefined
-  (draft 2020-12, section 9.4.1), may read its loop cut at another schema than 0.0.13 cut it, an
-  upper bound still. A reference costs the walk a key and a cell: a fresh `below` on the compiler
-  guide's page, one reference, reads 21.2 µs where 0.0.13 read 20.2, and on the spec's strict
-  tree 121 µs where 119.
+- An order bound written as an integral float is read as its integer, as a length and an
+  integral `multipleOf` are. `typing.Annotated` keeps a subscript by its arguments' equality, and
+  `Ge(0) == Ge(0.0)`, so a bound held the spelling its process built first: `{"minimum": 0,
+  "maximum": 1}` refused 3 as `>= 0.0 and <= 1.0` in a process that had compiled the bounds as
+  `0.0` and `1.0`, and as `>= 0 and <= 1` in one that had not. Both spellings build one bound and
+  word an error alike. No set moves: valgebra orders an int against a float exactly.
 
 ## [0.0.13] - 2026-12-03
 
@@ -634,7 +671,8 @@ A release of the user guide, with no change to the compiler: every schema compil
   records. Of the containment test suite's 10890 questions, 7048 are proven, 3560 refuted,
   246 undecided and 36 refused.
 
-[Unreleased]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.13...HEAD
+[Unreleased]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.14...HEAD
+[0.0.14]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.13...v0.0.14
 [0.0.13]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.12...v0.0.13
 [0.0.12]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.11...v0.0.12
 [0.0.11]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.10...v0.0.11

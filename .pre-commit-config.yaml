@@ -11,10 +11,15 @@ repos:
         # mkdocs.yml names the Mermaid fence's formatter by a Python tag, which a safe load
         # refuses; the hook checks the syntax, and the site build loads the file.
         args: [--unsafe]
+      # Each folder of tests/data is the JSON Schema Test Suite's bytes at the commit its COMMIT
+      # file names: the whitespace and newline fixers would rewrite the cases it holds.
       - id: end-of-file-fixer
+        exclude: ^tests/data/
       - id: trailing-whitespace
+        exclude: ^tests/data/
       - id: mixed-line-ending
         args: [--fix=lf]
+        exclude: ^tests/data/
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.17.6

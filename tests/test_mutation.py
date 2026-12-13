@@ -139,7 +139,8 @@ def test_no_report_another_release_and_no_baseline_each_leave_the_gate_unrun(
 
 def test_a_change_touches_the_functions_a_line_of_its_code_lies_in() -> None:
     # A nested function is its holder's, a decorator its function's, and a class's own lines,
-    # outside any method, name nothing mutmut mutates.
+    # outside any method, name nothing mutmut mutates; nor does a function mutmut 3.9.0 leaves
+    # whole for its decorators, any but a lone bare `staticmethod` or `classmethod`.
     source = (
         "def plain():\n"  # 1
         "    def inner():\n"  # 2
@@ -152,13 +153,27 @@ def test_a_change_touches_the_functions_a_line_of_its_code_lies_in() -> None:
         "    size = 3\n"  # 9
         "    def method(self):\n"  # 10
         "        return 4\n"  # 11
+        "    @classmethod\n"  # 12
+        "    def made(cls):\n"  # 13
+        "        return 5\n"  # 14
+        "    @staticmethod\n"  # 15
+        "    def static():\n"  # 16
+        "        return 6\n"  # 17
+        "    @property\n"  # 18
+        "    def read(self):\n"  # 19
+        "        return 7\n"  # 20
+        "    @staticmethod\n"  # 21
+        "    @cache\n"  # 22
+        "    def kept():\n"  # 23
+        "        return 8\n"  # 24
     )
-    assert code_changes.touched(source, {3, 5, 9, 11}, "m") == {
+    assert code_changes.touched(source, {3, 5, 7, 9, 11, 12, 17, 20, 22, 24}, "m") == {
         "m.x_plain",
-        "m.x_wrapped",
         "m.xǁHolderǁmethod",
+        "m.xǁHolderǁmade",
+        "m.xǁHolderǁstatic",
     }
-    assert code_changes.touched(source, {9}, "m") == set()
+    assert code_changes.touched(source, {5, 9, 18, 21}, "m") == set()
 
 
 def test_a_diff_s_code_lines_are_read_and_its_blank_and_comment_lines_are_not() -> None:

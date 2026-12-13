@@ -44,10 +44,29 @@ PACKAGE = "valgebra_jsonschema"
 _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
+#: The decorators mutmut 3.9.0 mutates a function under, each alone: it leaves a function under
+#: any other decorator, or under two, whole.
+_MUTATED_UNDER = frozenset({"staticmethod", "classmethod"})
+
+
+def _mutated(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    """Return whether mutmut 3.9.0 mutates ``node`` for its decorators.
+
+    It does under none, and under one alone that `_MUTATED_UNDER` names, written bare.
+    """
+    match node.decorator_list:
+        case []:
+            return True
+        case [ast.Name(id=name)]:
+            return name in _MUTATED_UNDER
+    return False
+
+
 def functions(source: str, module: str) -> dict[str, range]:
     """Return each function and method mutmut mutates in ``source``, by its name, with its lines.
 
-    A decorator is its function's.
+    A decorator is its function's. A function mutmut leaves whole for its decorators is none of
+    them: a shard asked only such functions would stop on mutmut's filter matching nothing.
     """
     found: dict[str, range] = {}
 
@@ -57,10 +76,11 @@ def functions(source: str, module: str) -> dict[str, range]:
 
     for node in ast.parse(source).body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            found[f"{module}.x_{node.name}"] = span(node)
+            if _mutated(node):
+                found[f"{module}.x_{node.name}"] = span(node)
         elif isinstance(node, ast.ClassDef):
             for inner in node.body:
-                if isinstance(inner, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if isinstance(inner, (ast.FunctionDef, ast.AsyncFunctionDef)) and _mutated(inner):
                     found[f"{module}.xǁ{node.name}ǁ{inner.name}"] = span(inner)
     return found
 

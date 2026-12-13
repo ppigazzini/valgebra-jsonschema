@@ -48,7 +48,9 @@ line of a function calls no mutant of it, so it could not catch one.
 **A push sweeps what it changes.** `mutants plan` lists the functions the diff changes against
 the base `tools/change_base.py` names (`tools/code_changes.py`), and the four `mutants K` shards
 sweep them and gate `--new-only`: a survivor of a changed function outside the baseline fails the
-push. A push changing no function starts no shard.
+push. A push changing no function starts no shard. mutmut 3.9.0 leaves a function under any
+decorator but a lone bare `staticmethod` or `classmethod` whole, so the list holds none of those:
+a shard asked only such functions would stop on mutmut's filter matching nothing.
 
 **The night sweeps every function.** Eight `nightly mutation sweep K` shards each sweep an eighth
 of the package with the same selection, and `nightly mutation report` merges the eight reports

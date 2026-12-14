@@ -1,4 +1,5 @@
 import contextlib
+import functools
 import itertools
 import json
 import math
@@ -105,7 +106,11 @@ class TestSemantics:
             return translate(pattern)
 
         monkeypatch.setattr(schema_module, "ecma", counted)
-        schema_module._ecma.cache_clear()
+        # A cache of the same kind around `_ecma`'s own function, empty: the one every other
+        # test and each mutant's run reads stays as it was filled.
+        kept = schema_module._ecma
+        fresh = functools.lru_cache(**kept.cache_parameters())(kept.__wrapped__)
+        monkeypatch.setattr(schema_module, "_ecma", fresh)
         pattern = "^b[0-9]{2}$"
         named = {"properties": {k: {"type": "string", "pattern": pattern} for k in "xyz"}}
         s = compile_schema(named)
@@ -3184,7 +3189,13 @@ class TestEcmaDialect:
             (r"[\p{L}\p{N}]", r"[\p{L}\p{N}]"),
             (r"[a-]", r"[\x{61}\x{2D}]"),
             (r"[a-a]", r"[\x{61}]"),
+            # A shorthand in a class adds its ranges to the ones before it, and an upper-case
+            # one is the scalar values outside its lower-case one's.
+            (r"[a\d]", r"[\x{61}\x{30}-\x{39}]"),
+            (r"\D", r"[\x{0}-\x{2F}\x{3A}-\x{D7FF}\x{E000}-\x{10FFFF}]"),
             (r"[\b]", r"[\x{8}]"),
+            # Outside a class `\B` is a boundary's complement, and no escape of a letter.
+            (r"a\Bb", r"a(?-u:\B)b"),
             (r"a\-b", r"a\x{2D}b"),
             ("X*", "X*"),
             ("a{", r"a\x{7B}"),
@@ -3192,6 +3203,8 @@ class TestEcmaDialect:
             ("a]", r"a\x{5D}"),
             (r"\x41b", r"\x{41}b"),
             (r"\cAb", r"\x{1}b"),
+            # The letter after `\c` is read at its own place, here past the pattern's start.
+            (r"ab\cJ", r"ab\x{A}"),
             # `\0` is NUL, two characters read. Each `\0` row opens its pattern, so a
             # reading that steps back from it leaves the pattern rather than reading it again.
             (r"\0", r"\x{0}"),

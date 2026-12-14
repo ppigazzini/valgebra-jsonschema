@@ -59,7 +59,10 @@ run before the mutated code is reached. `_ecma` keeps each pattern's translation
 pattern that only `compile_schema` asks for is translated before any mutant exists, and under
 none. A function behind a cache is held by tests that call it directly, as the tables of
 `TestEcmaDialect` in `tests/test_schema.py` call `ecma`, and a survivor in one is read against
-those tests before it is argued as equivalent.
+those tests before it is argued as equivalent. No test empties a cache the run shares: mutmut
+hands the clean run its tests as a set, in an order each process draws anew, so a mutant reached
+only through an emptied cache would be caught or survive by where the emptying fell in that order.
+A test of the cache reads a fresh one of the same kind around the function it keeps.
 
 **A push sweeps what it changes.** `mutants plan` lists the functions the diff changes against
 the base `tools/change_base.py` names (`tools/code_changes.py`), and the four `mutants K` shards

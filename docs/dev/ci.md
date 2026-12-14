@@ -32,9 +32,17 @@ entry that no longer survives.
 
 **A mutant that returns no verdict is a rig fault**, at exit 2: a timeout, a worker killed by a
 signal, or one left unchecked. It is repaired in the rig or the code, never written into the
-baseline. pytest-timeout fails a test past a minute from `SIGALRM`, so a mutant that never ends
-is caught rather than stopped by mutmut's own bound, and the sweep raises the recursion limit
-threefold for the frames mutmut's trampoline adds to each call.
+baseline. pytest-timeout fails a test past a minute from `SIGALRM`, so a mutant that never ends is
+caught rather than stopped by mutmut's own bound, (its tests' time + `timeout_constant`) x 15 wall
+seconds. One that never ends while it allocates is caught sooner: the sweep holds each process to
+2.5 GiB of data (`MEMORY` in `tools/mutation.py`), where four such runs at once would swap a runner
+past mutmut's bound, and `tools/sweep_plugin.py`, which every run of the sweep loads, fails a test
+holding 2 GiB with `pytest.fail`, as pytest-timeout's signal method fails one past its time. A test
+that filled the limit would leave nothing for what runs next, pytest reading the test's output and
+writing its native traceback, pluggy handing the failure on, and the failures pytest cannot report
+end its session in an exception, which mutmut counts as no verdict; the exception `pytest.fail`
+raises is no `Exception`, so code that catches every error does not hold it back. The sweep raises
+the recursion limit threefold for the frames mutmut's trampoline adds to each call.
 
 **The sweep runs under `-X warn_default_encoding`**, as the suite does on CI, so a text read in
 the locale's encoding warns and the suite's `error::EncodingWarning` filter fails the test: a

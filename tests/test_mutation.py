@@ -282,3 +282,81 @@ def test_a_coverage_file_with_no_test_s_context_is_refused(tmp_path: Path) -> No
         mutation.selected(
             ["valgebra_jsonschema.mcp.x__names_an_object__mutmut_*"], tmp_path / ".coverage"
         )
+
+
+@pytest.mark.skipif(
+    sys.platform != "linux", reason="the sweep runs on Linux, whose kernel holds the data limit"
+)
+@pytest.mark.parametrize(
+    ("asked", "outcome"), [(mutation.MEMORY // 4, "1 passed"), (mutation.MEMORY, "1 failed")]
+)
+def test_a_run_holding_more_than_the_sweep_s_memory_fails_as_a_test_fails(
+    tmp_path: Path, asked: int, outcome: str
+) -> None:
+    # A run held to the bound fails a test that asks past it, which mutmut counts as killed,
+    # and passes one asking a quarter of it. Neither touches what it asks, so no page is used.
+    (tmp_path / "test_asks.py").write_text(
+        f"def test_asks() -> None:\n    assert bytes({asked})\n", encoding="utf-8"
+    )
+    runs = "import sys\nimport pytest\nsys.exit(pytest.main(['-p', 'no:cacheprovider']))\n"
+    ran = subprocess.run(  # noqa: S603 - this interpreter, on a test this test writes
+        [sys.executable, "-c", mutation._BOUND + runs],
+        capture_output=True,
+        encoding="utf-8",
+        check=False,
+        cwd=tmp_path,
+        env={k: v for k, v in os.environ.items() if k != "PYTEST_ADDOPTS"},
+    )
+    assert outcome in ran.stdout, ran.stdout + ran.stderr
+
+
+#: A test that holds more at each step, as a mutant looping while it allocates does.
+_GROWS = """
+def test_runs() -> None:
+    held = []
+    while True:
+        held.append(bytearray(4096))
+"""
+#: A test that catches `MemoryError` and goes on, as code catching every error does: it asks in
+#: halves until 64 bytes are refused, holding all it got, and asks once more.
+_FILLS = """
+def test_runs() -> None:
+    held = []
+    size = 1 << 24
+    while size >= 64:
+        try:
+            held.append(bytearray(size))
+        except MemoryError:
+            size //= 2
+    held.append(bytearray(1 << 20))
+"""
+
+
+@pytest.mark.skipif(
+    sys.platform != "linux", reason="the sweep runs on Linux, whose kernel holds the data limit"
+)
+@pytest.mark.parametrize("runs", [_GROWS, _FILLS], ids=["grows", "fills"])
+def test_a_run_out_of_the_sweep_s_memory_fails_as_a_test_fails(tmp_path: Path, runs: str) -> None:
+    # Out of data, pytest could not read the test's output nor write the native traceback
+    # mutmut asks for, and an exception out of `pytest.main` is what mutmut counts as no
+    # verdict. The sweep's plugin fails the test short of the limit, past any `except` of the
+    # test's own, so the run reports the failure and returns.
+    (tmp_path / "test_runs.py").write_text(runs, encoding="utf-8")
+    tools = Path(mutation.__file__).resolve().parent
+    main = (
+        f"import sys\nsys.path.insert(0, {str(tools)!r})\nimport pytest\n"
+        f"sys.exit(pytest.main(['--tb=native', '-x', '-p', 'no:cacheprovider', "
+        f"'-p', {mutation.PLUGIN!r}]))\n"
+    )
+    ran = subprocess.run(  # noqa: S603 - this interpreter, on a test this test writes
+        [sys.executable, "-c", mutation._BOUND + main],
+        capture_output=True,
+        encoding="utf-8",
+        check=False,
+        cwd=tmp_path,
+        env={k: v for k, v in os.environ.items() if k != "PYTEST_ADDOPTS"},
+    )
+    stopped = "the test holds more than the sweep's" in ran.stdout
+    assert (ran.returncode, "1 failed" in ran.stdout, stopped) == (1, True, True), (
+        ran.stdout + ran.stderr
+    )

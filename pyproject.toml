@@ -148,8 +148,8 @@ pytest_add_cli_args = [
     "--timeout=60",
     "--timeout-method=signal",
 ]
-# mutmut stops a mutant's run past (its tests' time + this) x 30 CPU seconds, so past 150
-# whatever the tests, after the minute a test may take.
+# mutmut stops a mutant's run past (its tests' time + this) x 30 CPU seconds, or half that in
+# wall seconds, so past 75 s whatever the tests, after the minute a test may take.
 timeout_constant = 5.0
 also_copy = ["docs/", "tools/", "constraints.txt", "uv.lock"]
 

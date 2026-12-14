@@ -3192,6 +3192,9 @@ class TestEcmaDialect:
             ("a]", r"a\x{5D}"),
             (r"\x41b", r"\x{41}b"),
             (r"\cAb", r"\x{1}b"),
+            # `\0` is NUL, two characters read. Each `\0` row opens its pattern, so a
+            # reading that steps back from it leaves the pattern rather than reading it again.
+            (r"\0", r"\x{0}"),
             (r"\p{gc=L}", r"\p{gc=L}"),
             (r"\p{General_Category=Lu}", r"\p{General_Category=Lu}"),
             ("a{2,2}", "a{2,2}"),
@@ -3215,6 +3218,9 @@ class TestEcmaDialect:
             (r"\u12", r"a \u escape without four hex digits"),
             ("a\\", "a trailing backslash"),
             (r"\X", r"the escape \X"),
+            # ECMA-262 lets no digit follow `\0` under `u`, and the `)` after one is read.
+            (r"\01", r"the escape \0"),
+            (r"\0)", "an unmatched )"),
             ("*a", "a quantifier with nothing to repeat"),
             (r"\b+", "a quantifier with nothing to repeat"),
             ("(?=*a)", "a quantifier with nothing to repeat"),

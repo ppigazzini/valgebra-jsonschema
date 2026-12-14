@@ -45,6 +45,14 @@ for each test (`COVERAGE_CORE=ctrace`, `--cov-context=test`), and `tools/mutatio
 hands mutmut the tests that executed a line of a function the shard sweeps. A test that runs no
 line of a function calls no mutant of it, so it could not catch one.
 
+**A cache hides what it keeps from the sweep.** mutmut runs the chosen tests once in its own
+process and forks each mutant's run from it, so a cache those tests filled answers in the mutant's
+run before the mutated code is reached. `_ecma` keeps each pattern's translation by its text: a
+pattern that only `compile_schema` asks for is translated before any mutant exists, and under
+none. A function behind a cache is held by tests that call it directly, as the tables of
+`TestEcmaDialect` in `tests/test_schema.py` call `ecma`, and a survivor in one is read against
+those tests before it is argued as equivalent.
+
 **A push sweeps what it changes.** `mutants plan` lists the functions the diff changes against
 the base `tools/change_base.py` names (`tools/code_changes.py`), and the four `mutants K` shards
 sweep them and gate `--new-only`: a survivor of a changed function outside the baseline fails the

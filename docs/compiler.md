@@ -80,18 +80,21 @@ assertion does.
 
 Any other format is refused, since the assertion left out would admit what the schema refuses.
 
+`assert_format` also takes the names to assert, and any other format annotates:
 `INTEGER_FORMATS` maps the eight integer names to their least and greatest values. They are where
 a schema says how wide a Rust integer is. schemars, which writes the schemas of the Rust MCP SDK's
 tools, gives a `u32` as below, with no `maximum`:
 
 ```python
-from valgebra_jsonschema import compile_schema
+from valgebra_jsonschema import INTEGER_FORMATS, compile_schema
 
 U32 = {"type": "integer", "format": "uint32", "minimum": 0}
 
 assert compile_schema(U32).is_valid(2**32)
-assert not compile_schema(U32, assert_format=True).is_valid(2**32)
+assert not compile_schema(U32, assert_format=INTEGER_FORMATS).is_valid(2**32)
 ```
+
+A name that is none of these formats raises `ValueError`.
 
 The results page has [the official suite's counts](results.md#format-on-request), and the
 conformance ledger [the one difference](conformance.md#differences-ledger).

@@ -45,7 +45,7 @@ import json
 import math
 import re
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from typing import Annotated, Any, Literal, NamedTuple, TypeAlias
@@ -74,7 +74,7 @@ from valgebra_jsonschema._valgebra import (
     recursive,
     union,
 )
-from valgebra_jsonschema.formats import INTEGER_FORMATS, LANGUAGES, PREDICATES
+from valgebra_jsonschema.formats import INTEGER_FORMATS, LANGUAGES, PREDICATES, READ
 
 #: The floats ``json.loads`` returns for a JSON number: every float but NaN. RFC 8259 §6 has
 #: no NaN, which ``json.loads`` builds from the token ``NaN`` alone, and so a NaN is a value
@@ -471,7 +471,7 @@ class Compiler:
         self,
         root: object,
         *,
-        assert_format: bool = False,
+        assert_format: bool | Collection[str] = False,
         by_clauses: bool = True,
         by_predicate: bool = False,
         documents: Mapping[str, object] | None = None,
@@ -501,8 +501,9 @@ class Compiler:
         #: once per branch and a definition once per use. `compile_schema` turns it on for a
         #: schema past valgebra's limit with keys read by predicate too.
         self.by_predicate = by_predicate
-        #: Read ``format`` as an assertion, which draft 2020-12 leaves to the caller's request.
-        self.assert_format = assert_format
+        #: Which ``format`` values assert, which draft 2020-12 leaves to the caller's request:
+        #: every one, none, or the ones named, any other an annotation beside them.
+        self.assert_format: bool | frozenset[str] = _asserting(assert_format)
         self.opaque: set[str] = set()
         #: Keywords outside draft 2020-12's vocabularies, which it says to treat as
         #: annotations: they assert nothing, and each one met is recorded here.
@@ -785,7 +786,7 @@ class Compiler:
 
     def _keywords(self, schema: dict[str, Any], parts: list[object]) -> None:
         seen: set[str] = set()
-        if self.assert_format and "format" in schema:
+        if "format" in schema and self._asserts(schema["format"]):
             parts.append(self._format(schema["format"]))
         for keyword in schema:
             group = _READS.get(keyword, "")
@@ -817,6 +818,12 @@ class Compiler:
         if keyword.kind == "number":
             holding = intersection(holding, NOT_BOOL)
         return self.guard(keyword.kind, holding)
+
+    def _asserts(self, name: object) -> bool:
+        """Return whether a ``format`` holding ``name`` asserts here, and annotates no more."""
+        if isinstance(self.assert_format, bool):
+            return self.assert_format
+        return isinstance(name, str) and name in self.assert_format
 
     def _format(self, name: object) -> Validator[Any]:
         """Return the values a ``format`` admits: every other kind, and its own kind's of its form.
@@ -1682,12 +1689,11 @@ class Compiler:
     def _refuses(self, site: _Site, keyword: str) -> bool:
         """Return whether ``keyword`` refuses the site's value, its siblings' failures left out."""
         node, base, _, _, value = site
-        # `format` asserts where the compiler reads it so (draft 2020-12, section 7.2.2), and
-        # its refusal is then the keyword's own.
-        asserted = keyword == "format" and self.assert_format
         if not isinstance(node, dict) or keyword in _ENTERED:
             return False
-        if keyword in ANNOTATIONS and not asserted:
+        # `format` is read as the compiler reads it (draft 2020-12, section 7.2.2): one that
+        # asserts refuses as its own keyword, and one that annotates refuses no value.
+        if keyword in ANNOTATIONS and keyword != "format":
             return False
         beside = {name: node[name] for name in _BESIDE.get(keyword, ()) if name in node}
         if self._holds({**beside, keyword: node[keyword]}, base, value) is not False:
@@ -2354,6 +2360,20 @@ def _multiple_of(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
     exact = Fraction(int(step)) if isinstance(step, int) or step.is_integer() else None
     multiple = _multiples(exact if exact is not None else Fraction(str(step)))
     return c.guard("number", intersection(opaque(int | float, multiple), NOT_BOOL))
+
+
+def _asserting(formats: bool | Collection[str]) -> bool | frozenset[str]:  # noqa: FBT001
+    """Return which ``format`` values a caller asks to assert, each named one this package reads.
+
+    A name it does not read is the caller's mistake, where a schema holding it is refused.
+    """
+    if isinstance(formats, bool):
+        return formats
+    named = frozenset(formats)
+    if unread := sorted(map(repr, named - READ)):
+        msg = f"{', '.join(unread)}: no format read here, which are {', '.join(sorted(READ))}"
+        raise ValueError(msg)
+    return named
 
 
 @functools.cache
@@ -4128,7 +4148,7 @@ def dialect(
 def compile_schema(
     schema: object,
     *,
-    assert_format: bool = False,
+    assert_format: bool | Collection[str] = False,
     documents: Mapping[str, object] | None = None,
     keywords: Mapping[str, Keyword] | None = None,
     vocabularies: Mapping[str, Mapping[str, Keyword]] | None = None,
@@ -4138,7 +4158,8 @@ def compile_schema(
     A document with no ``$schema`` is draft 2020-12, as the Model Context Protocol states,
     and one naming any other dialect raises `UnsupportedDialect`. With ``assert_format``, a
     ``format`` this package reads asserts rather than annotates, and any other raises
-    `Unsupported`. ``documents`` maps a URI to the document a reference to it names; one
+    `Unsupported`; given names, such as `INTEGER_FORMATS`, those assert and any other
+    annotates. ``documents`` maps a URI to the document a reference to it names; one
     declaring no ``$schema`` is read in the dialect of the document compiled. ``keywords``
     maps a name to a `Keyword` the caller registers, which asserts as a predicate where any
     other keyword outside the vocabularies is an annotation. A ``$schema`` naming a meta-schema
@@ -4175,7 +4196,7 @@ def compile_with_fallbacks(
     root: object,
     schema: object,
     *,
-    assert_format: bool = False,
+    assert_format: bool | Collection[str] = False,
     documents: Mapping[str, object] | None = None,
     keywords: Mapping[str, Keyword] | None = None,
 ) -> tuple[Compiler, Validator[Any]]:

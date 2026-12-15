@@ -7,7 +7,7 @@ it names none, and the protocol has an unsupported dialect fail, which `compile_
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -36,7 +36,7 @@ def _names_an_object(schema: object) -> bool:
     return isinstance(schema, dict) and schema.get("type") == "object"
 
 
-def read_tool(spec: Mapping[str, Any], *, assert_format: bool = False) -> Tool:
+def read_tool(spec: Mapping[str, Any], *, assert_format: bool | Collection[str] = False) -> Tool:
     """Read one entry of a server's tool list into its two contracts.
 
     Raises `Unsupported` for an ``inputSchema`` that is missing or whose root does not state

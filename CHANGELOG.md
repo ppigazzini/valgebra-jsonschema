@@ -12,7 +12,9 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   and `uint8` to `uint64`, as the integers of each width, where a schema naming one was refused:
   `{"type": "integer", "format": "uint32", "minimum": 0}`, what schemars writes for a Rust `u32`,
   admits no integer past 4,294,967,295, and a relation through it is decided as a range's.
-  `INTEGER_FORMATS` maps each name to its least and greatest value.
+- `assert_format` takes the names to assert, any other format annotating, in `compile_schema`,
+  `read_tool`, `Compiler` and `compile_with_fallbacks`; `INTEGER_FORMATS` maps the eight integer
+  names to their least and greatest values. A name this package does not read raises `ValueError`.
 
 ## [0.0.14] - 2026-12-13
 

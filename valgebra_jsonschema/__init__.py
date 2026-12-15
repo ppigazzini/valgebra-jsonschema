@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from valgebra_jsonschema.closing import closed
+from valgebra_jsonschema.formats import INTEGER_FORMATS
 from valgebra_jsonschema.mcp import Tool, read_tool
 from valgebra_jsonschema.rename import renamed
 from valgebra_jsonschema.schema import (
@@ -45,6 +46,7 @@ __all__ = [
     "ARRAY",
     "BOOLEAN",
     "INTEGER",
+    "INTEGER_FORMATS",
     "ITEM",
     "JSON",
     "NULL",

@@ -69,14 +69,30 @@ embedded resource declaring another `$schema` is refused.
 ## `format`, on request
 
 `format` is an annotation, as draft 2020-12 makes it. `compile_schema(schema, assert_format=True)`
-reads it as an assertion over strings, and passes every other kind as any assertion does.
+reads it as an assertion over strings or over numbers, and passes every other kind as any
+assertion does.
 
 | format | read as |
 |---|---|
+| `int8`, `int16`, `int32`, `int64`, `uint8`, `uint16`, `uint32`, `uint64` | the integers of that width, as the [OpenAPI Format Registry](https://spec.openapis.org/registry/format/) gives them: a range, so a relation through it is decided |
 | `date`, `duration`, `ipv4`, `uuid` | a regular language, so a relation through it is decided |
 | `date-time`, `time`, `email`, `hostname`, `ipv6` | a predicate, exact on membership and opaque to a relation |
 
 Any other format is refused, since the assertion left out would admit what the schema refuses.
+
+`INTEGER_FORMATS` maps the eight integer names to their least and greatest values. They are where
+a schema says how wide a Rust integer is. schemars, which writes the schemas of the Rust MCP SDK's
+tools, gives a `u32` as below, with no `maximum`:
+
+```python
+from valgebra_jsonschema import compile_schema
+
+U32 = {"type": "integer", "format": "uint32", "minimum": 0}
+
+assert compile_schema(U32).is_valid(2**32)
+assert not compile_schema(U32, assert_format=True).is_valid(2**32)
+```
+
 The results page has [the official suite's counts](results.md#format-on-request), and the
 conformance ledger [the one difference](conformance.md#differences-ledger).
 

@@ -184,7 +184,7 @@ the command that prints it.
 
 - **No reference is fetched.** A `$ref` to a document neither the one compiled nor `documents`
   holds is refused.
-- **`format` is an annotation**, as draft 2020-12 makes it; `assert_format=True` reads nine
+- **`format` is an annotation**, as draft 2020-12 makes it; `assert_format=True` reads 17
   formats as assertions and refuses any other.
 - **An opaque keyword costs relations.** Membership through it is exact; an inclusion that has
   to look inside it is undecided.

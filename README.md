@@ -78,7 +78,7 @@ names a meta-schema the caller supplies whose vocabularies this package reads or
 registers ([registered keywords](https://ppigazzini.github.io/valgebra-jsonschema/compiler/#registered-keywords)).
 Patterns follow ECMA-262, as the specification requires, and numbers compare by value: `1` and
 `1.0` are one number, and `true` is none. `format` is an annotation, as 2020-12 makes it, and
-`assert_format=True` reads nine of them as assertions. A `$ref` resolves against the base URI it
+`assert_format=True` reads 17 of them as assertions. A `$ref` resolves against the base URI it
 sits under, within the document or to one passed in `documents={uri: document}`; nothing is
 fetched. A schema pydantic's `model_json_schema()` emits, as the MCP Python SDK and FastMCP
 publish a tool's, compiles as written: its definitions under `$defs` and a recursion through

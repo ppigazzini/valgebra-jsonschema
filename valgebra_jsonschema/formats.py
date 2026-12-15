@@ -1,16 +1,17 @@
 """The ``format`` values read when a caller asks for them to assert.
 
-Draft 2020-12 makes ``format`` an annotation by default, so this applies only on request. A
-format with a regular language is a pattern, so a relation through it is decided; the rest are
-predicates, exact on membership and opaque to a relation. Digits are ASCII throughout, since the
-grammars these come from are written over ASCII.
+Draft 2020-12 makes ``format`` an annotation by default, so this applies only on request. An
+integer format is a range and a format with a regular language is a pattern, so a relation
+through either is decided; the rest are predicates, exact on membership and opaque to a
+relation. Digits are ASCII throughout, since the grammars these come from are written over ASCII.
 """
 
 from __future__ import annotations
 
 import ipaddress
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from types import MappingProxyType
 
 _DAYS_31 = "(?:0[13578]|1[02])-(?:0[1-9]|[12][0-9]|3[01])"
 _DAYS_30 = "(?:0[469]|11)-(?:0[1-9]|[12][0-9]|30)"
@@ -21,6 +22,14 @@ _OCTET = "(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])"
 _HEX4 = "[0-9a-fA-F]{4}"
 _DUR_TIME = "T(?:[0-9]+H(?:[0-9]+M(?:[0-9]+S)?)?|[0-9]+M(?:[0-9]+S)?|[0-9]+S)"
 _DUR_DATE = "(?:[0-9]+D|[0-9]+M(?:[0-9]+D)?|[0-9]+Y(?:[0-9]+M(?:[0-9]+D)?)?)"
+
+#: The integer formats of the OpenAPI Format Registry, each by its least and its greatest value.
+#: They are what schemars, the schema writer of the Rust MCP SDK, says of a Rust integer wider
+#: than 16 bits: ``u32`` as ``"format": "uint32"`` with a ``minimum`` of 0 and no ``maximum``.
+INTEGER_FORMATS: Mapping[str, tuple[int, int]] = MappingProxyType(
+    {f"int{bits}": (-(2 ** (bits - 1)), 2 ** (bits - 1) - 1) for bits in (8, 16, 32, 64)}
+    | {f"uint{bits}": (0, 2**bits - 1) for bits in (8, 16, 32, 64)}
+)
 
 #: The formats that are regular languages, by a pattern over the whole string.
 LANGUAGES: dict[str, str] = {
@@ -131,3 +140,6 @@ PREDICATES: dict[str, Callable[[str], bool]] = {
     "ipv6": _is_ipv6,
     "time": _is_time,
 }
+
+#: Every format read, whichever way.
+READ = frozenset(INTEGER_FORMATS) | frozenset(LANGUAGES) | frozenset(PREDICATES)

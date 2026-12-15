@@ -32,8 +32,9 @@ are the suite's `remotes/`, vendored, and the drafts' meta-schemas from the
 uv run python tools/suite.py --draft format --check docs/studies/json-schema-test-suite-format.json
 ```
 
-The nine formats `assert_format` reads, on the suite's `optional/format` files: 471 of the 494
-cases pass. Each of the 23 that do not is a hostname, an `xn--` label the suite refuses for what it
+The nine formats over strings `assert_format` reads, on the suite's `optional/format` files: 471 of
+the 494 cases pass. The suite holds no case of an integer format, and `tests/test_formats.py` holds
+each to its range. Each of the 23 that do not is a hostname, an `xn--` label the suite refuses for what it
 decodes to, which the ledger records.
 
 ## Real-world schemas

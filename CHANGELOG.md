@@ -6,6 +6,14 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `assert_format` reads the eight integer formats of the OpenAPI Format Registry, `int8` to `int64`
+  and `uint8` to `uint64`, as the integers of each width, where a schema naming one was refused:
+  `{"type": "integer", "format": "uint32", "minimum": 0}`, what schemars writes for a Rust `u32`,
+  admits no integer past 4,294,967,295, and a relation through it is decided as a range's.
+  `INTEGER_FORMATS` maps each name to its least and greatest value.
+
 ## [0.0.14] - 2026-12-13
 
 A release of one security fix, two readings added, a faster compile and one fix, tested on

@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from valgebra_jsonschema import Unsupported, compile_schema, read_tool
-from valgebra_jsonschema.formats import LANGUAGES, PREDICATES
+from valgebra_jsonschema import INTEGER_FORMATS, Unsupported, compile_schema, read_tool
+from valgebra_jsonschema.formats import LANGUAGES, PREDICATES, READ
 from valgebra_jsonschema.suite import run_formats
 
 FORMATS = Path(__file__).parent / "data" / "json-schema-test-suite-format"
@@ -38,7 +38,7 @@ def test_a_format_passes_every_other_kind(name):
         assert compiled.is_valid(value), value
 
 
-@pytest.mark.parametrize("name", sorted(set(LANGUAGES) | set(PREDICATES)))
+@pytest.mark.parametrize("name", sorted(READ))
 def test_a_format_alone_admits_only_json_values(name):
     """An asserted format alone is met with the JSON values, as every keyword is.
 
@@ -53,6 +53,63 @@ def test_a_format_alone_admits_only_json_values(name):
         assert not compiled.is_valid(value), value
         assert not arguments.is_valid({"on": value}), value
     assert compiled.relation_to(compile_schema(True)) == "subset"
+
+
+def test_the_integer_formats_are_the_registry_s():
+    """The eight names and ranges the OpenAPI Format Registry gives."""
+    assert dict(INTEGER_FORMATS) == {
+        "int8": (-128, 127),
+        "int16": (-32768, 32767),
+        "int32": (-2147483648, 2147483647),
+        "int64": (-9223372036854775808, 9223372036854775807),
+        "uint8": (0, 255),
+        "uint16": (0, 65535),
+        "uint32": (0, 4294967295),
+        "uint64": (0, 18446744073709551615),
+    }
+
+
+@pytest.mark.parametrize("name", sorted(INTEGER_FORMATS))
+def test_an_integer_format_holds_the_integers_of_its_range_alone(name):
+    least, most = INTEGER_FORMATS[name]
+    compiled = compile_schema({"format": name}, assert_format=True)
+    for value in (least, most, 0, 1.0):
+        assert compiled.is_valid(value), value
+    # A fraction is a number, and so an instance the format is of; the float past 2**53 that
+    # rounds the greatest value up is out of the range.
+    for value in (least - 1, most + 1, 0.5, float(2 * most)):
+        assert not compiled.is_valid(value), value
+    # Every other kind passes, a string of an integer among them.
+    for value in (None, True, "300", [], {}):
+        assert compiled.is_valid(value), value
+
+
+@pytest.mark.parametrize("name", sorted(INTEGER_FORMATS))
+def test_an_integer_format_is_decided_as_its_range(name):
+    least, most = INTEGER_FORMATS[name]
+    asserted = compile_schema({"type": "integer", "format": name}, assert_format=True)
+    ranged = compile_schema({"type": "integer", "minimum": least, "maximum": most})
+    assert asserted.relation_to(ranged) == "subset"
+    assert ranged.relation_to(asserted) == "subset"
+    wider = compile_schema({"type": "integer", "minimum": least})
+    assert wider.relation_to(asserted) == "not_subset"
+
+
+def test_a_tool_s_contracts_read_the_widths_of_its_integers():
+    """What schemars writes for a Rust `u32`: no greatest value but the format's."""
+    size = {"type": "integer", "format": "uint32", "minimum": 0}
+    spec = {
+        "name": "t",
+        "inputSchema": {"type": "object", "properties": {"size": size}},
+        "outputSchema": {"type": "object", "properties": {"size": {**size, "format": "uint64"}}},
+    }
+    tool = read_tool(spec, assert_format=True)
+    assert tool.result is not None
+    assert tool.arguments.relation_to(tool.result) == "subset"
+    assert tool.result.relation_to(tool.arguments) == "not_subset"
+    annotated = read_tool(spec)
+    assert annotated.result is not None
+    assert annotated.result.relation_to(annotated.arguments) == "subset"
 
 
 def test_a_format_it_does_not_read_is_refused_when_it_asserts():

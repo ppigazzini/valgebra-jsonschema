@@ -69,7 +69,7 @@ value.
 
 **It checks, and does not convert.** `"days": "3"` is a string, and the model is told so rather
 than the value read as a number. `format` asserts nothing unless asked:
-`read_tool(spec, assert_format=True)` reads nine formats as assertions and refuses a schema
+`read_tool(spec, assert_format=True)` reads 17 formats as assertions and refuses a schema
 naming any other ([what a tool's schema may hold](mcp.md#what-a-tools-schema-may-hold)).
 
 ## A schema change, checked before release

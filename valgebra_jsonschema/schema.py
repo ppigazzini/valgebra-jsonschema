@@ -74,7 +74,7 @@ from valgebra_jsonschema._valgebra import (
     recursive,
     union,
 )
-from valgebra_jsonschema.formats import LANGUAGES, PREDICATES
+from valgebra_jsonschema.formats import INTEGER_FORMATS, LANGUAGES, PREDICATES
 
 #: The floats ``json.loads`` returns for a JSON number: every float but NaN. RFC 8259 §6 has
 #: no NaN, which ``json.loads`` builds from the token ``NaN`` alone, and so a NaN is a value
@@ -819,7 +819,12 @@ class Compiler:
         return self.guard(keyword.kind, holding)
 
     def _format(self, name: object) -> Validator[Any]:
-        """Return the values a ``format`` admits: every other kind, and strings of its form.
+        """Return the values a ``format`` admits: every other kind, and its own kind's of its form.
+
+        An integer format holds the integers in its range and no other number: a format is of a
+        type, which ``number`` is and ``integer`` is not (draft 2020-12, validation, section
+        7.1), so a fraction is one of its instances and refused. One of 64 bits may write its
+        integer in a string too, and a string is admitted as written.
 
         A format this does not read is refused, since an assertion left out would admit what
         the schema refuses, and the format-assertion vocabulary has it fail too. Guarded as
@@ -827,6 +832,8 @@ class Compiler:
         complement of the strings holds `nan`, a tuple, bytes and a set, which no JSON
         instance is.
         """
+        if isinstance(name, str) and name in INTEGER_FORMATS:
+            return self.guard("number", _integers(name))
         if isinstance(name, str) and name in LANGUAGES:
             return self.guard("string", _language(name))
         if isinstance(name, str) and name in PREDICATES:
@@ -2347,6 +2354,13 @@ def _multiple_of(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
     exact = Fraction(int(step)) if isinstance(step, int) or step.is_integer() else None
     multiple = _multiples(exact if exact is not None else Fraction(str(step)))
     return c.guard("number", intersection(opaque(int | float, multiple), NOT_BOOL))
+
+
+@functools.cache
+def _integers(name: str) -> Validator[Any]:
+    """Return the integers an integer format holds, in either spelling, built once a process."""
+    least, most = INTEGER_FORMATS[name]
+    return intersection(INTEGER, _number(Ge(least), Le(most)))
 
 
 @functools.cache

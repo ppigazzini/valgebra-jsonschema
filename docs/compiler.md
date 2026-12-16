@@ -53,7 +53,7 @@ bare meet where it declines that of a meet holding the recursive universe.
 | `properties`, `required`, `additionalProperties` | one record: optional and required fields, and a catch-all clause for every other key; a required key outside `properties` takes the additional schema |
 | `dependentRequired`, `dependentSchemas`, `dependencies` | "key absent, or the dependency holds"; `dependencies` holds an array of names or a subschema under each key, the two keywords it was split into |
 | `allOf`, `anyOf`, `not` | meet, union, complement within the JSON values; a branch beside its own `not` makes the meet empty and the union every value, [a predicate in it](#opaque-keywords) or none |
-| `oneOf` | each branch minus every other branch valgebra does not prove disjoint from it |
+| `oneOf` | each branch minus every other branch not proved disjoint from it, by what the two schemas say or else by valgebra |
 | `if`, `then`, `else` | `(if & then) | (~if & else)` |
 | `unevaluatedProperties`, `unevaluatedItems` | on each case of which in-place subschemas hold, the keys or items no keyword beside it nor holding subschema evaluates (draft 2020-12, section 11), read as the object group or the array of a prefix that leaves them to the subschema: an `anyOf` of more than four branches beside one, more than 64 cases, or a `$ref` reaching itself at one instance is refused |
 | `$ref` | resolved against the base URI it sits under, to a resource of the document and a JSON pointer or `$anchor` in it; compiled as a `recursive` fixpoint over its target |
@@ -136,7 +136,8 @@ pattern it matches, a conjunction, and valgebra reads two clauses over one key a
 keys are split where the patterns part, and no two clauses share a key. Patterns of one value schema are
 one set of keys. Up to four such sets split the keys into cells, sixteen at most, one clause to a cell;
 past four, each set splits the keys by itself into a record of two clauses, and the object is the meet
-of the records, a conjunction at each key.
+of the records, a conjunction at each key. Where the patterns open with texts none of which opens
+another, as `^a` and `^b` do, no key matches two of them, and each set is one clause however many they are.
 `propertyNames: true` names every key, as `{}` does, and `propertyNames: false` names none, so the one
 object it admits is the empty one. A `propertyNames` spelling its names out, an `enum`, a `const`, or an
 `anyOf` or `oneOf` of them, is the closed record of those keys, each optional: keys as `properties` writes

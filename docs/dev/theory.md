@@ -55,23 +55,26 @@ which is a clause over the keys where the schema is words or a list of names. `d
 two keywords it was split into, ask for their names or their subschema where the object holds the
 key. A `prefixItems` schema constrains its position and admits a shorter array, and `items` every
 position past the prefix (Attouche et al. 2022, §3.3). A complement is left out of a `oneOf` where
-valgebra proves the two branches disjoint, which leaves the set as it is.
+the two branches are proved disjoint, by the kinds, keys and values their schemas name or else by
+valgebra, which leaves the set as it is.
 **[LOAD-BEARING: keywords-read-together]**
 
 IMPLEMENTED-BY: schema.py::_object, schema.py::_object_by_each, schema.py::_if, schema.py::_property_names, schema.py::_dependent, schema.py::_items, _valgebra.py::exactly_one
 
-HELD-BY: test_a_required_key_outside_properties_takes_the_additional_schema, test_a_key_takes_each_schema_the_keywords_give_it_by_records_and_by_cells, test_a_one_of_whose_branches_meet_holds_a_value_in_exactly_one, test_a_one_of_whose_branches_are_disjoint_is_their_union, test_property_names_spelled_out_are_the_keys_of_a_closed_record, test_property_names_of_any_other_schema_are_checked_key_by_key, test_dependencies_assert_what_the_two_keywords_it_was_split_into_do, test_membership_agrees_with_the_jsonschema_package_on_random_schemas, test_every_case_the_compiler_accepts_gets_the_specified_verdict
+HELD-BY: test_a_required_key_outside_properties_takes_the_additional_schema, test_what_a_text_tells_of_schemas_drawn_at_random_holds_of_their_sets, test_a_one_of_is_one_set_whether_or_not_its_text_is_read, test_a_key_takes_each_schema_the_keywords_give_it_by_records_and_by_cells, test_a_one_of_whose_branches_meet_holds_a_value_in_exactly_one, test_a_one_of_whose_branches_are_disjoint_is_their_union, test_property_names_spelled_out_are_the_keys_of_a_closed_record, test_property_names_of_any_other_schema_are_checked_key_by_key, test_dependencies_assert_what_the_two_keywords_it_was_split_into_do, test_membership_agrees_with_the_jsonschema_package_on_random_schemas, test_every_case_the_compiler_accepts_gets_the_specified_verdict
 
 **The keys are split by the patterns they match.** The characteristic pattern of a set of patterns is
 the strings every one of them matches and none of the others does (Attouche et al. 2022, Def. 8), so
 no two sets' patterns share a string. valgebra reads two clauses over one key as a disjunction, where
 the keyword is a conjunction, so up to four value schemas an object is one clause a characteristic
 pattern, under the meet of the schemas in the set. The sets number two to the patterns, so past four
-the object is the records above. **[LOAD-BEARING: characteristic-patterns]**
+the object is the records above. Where no string is matched by two patterns, the characteristic
+pattern of a set of two or more is empty and that of one is the pattern itself, so any number of them
+is one clause each and one for the strings none matches. **[LOAD-BEARING: characteristic-patterns]**
 
 IMPLEMENTED-BY: schema.py::_object_by_cells
 
-HELD-BY: test_a_key_takes_every_pattern_it_matches, test_a_key_takes_each_schema_the_keywords_give_it_by_records_and_by_cells
+HELD-BY: test_patterns_sharing_no_key_are_told_by_their_openings, test_patterns_sharing_no_key_are_a_clause_each_and_one_for_every_other_key, test_a_key_takes_every_pattern_it_matches, test_a_key_takes_each_schema_the_keywords_give_it_by_records_and_by_cells
 
 **A count past one is checked, and what it implies is a set.** The algebra holds the arrays with from
 `i` to `j` elements in a schema, and writes "some element" as the complement of "every element

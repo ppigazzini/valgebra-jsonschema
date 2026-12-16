@@ -16,95 +16,109 @@ interpreter and the release, so read them against each other. The
 ## Counting a call
 
 ```bash
-count() {  # count SETUP CALL: the instructions of one call
-  for n in 200 1200; do
+count() {  # count SETUP CALL [CALLS]: the instructions of one call, over 1,000 or as many as given
+  local calls=${3:-1000}
+  for n in $((2 + calls / 5)) $((2 + calls / 5 + calls)); do
     PYTHONHASHSEED=0 setarch -R valgrind --tool=cachegrind --cache-sim=no \
       --cachegrind-out-file=/dev/null python -c "
+import json
 from valgebra_jsonschema import compile_schema
 $1
 for _ in range($n): $2" 2>&1 | grep -oE 'refs: +[0-9,]+' | tr -dc '0-9\n'
-  done | paste -sd' ' | awk '{ print ($2 - $1) / 1000 }'
+  done | paste -sd' ' | awk -v calls="$calls" '{ print ($2 - $1) / calls }'
 }
 count 's = compile_schema({"type": "integer", "minimum": 0})' 's.is_valid(5)'
+count 's = json.load(open("travis.json"))' 'compile_schema(s)' 4
 ```
 
 It needs valgrind on Linux. Two runs of unequal length leave the process's start out of the
 difference, which holds where the two start alike: one hash seed and no address randomization.
-A loaded machine reads the same count as an idle one. A time is read in environments taking
+A loaded machine reads the same count as an idle one. Where objects lie in memory moves a check of
+some 2,000 instructions by up to a tenth, as a class added to the package and never used does, so
+a smaller difference between two such checks says nothing. A time is read in environments taking
 turns, as [the releasing
 page](https://github.com/ppigazzini/valgebra-jsonschema/blob/main/docs/dev/releasing.md#before-the-bump)
 says.
 
+A file named here is a document of JSONSchemaBench, which `tools/corpus.py` fetches. "The sample"
+is every 29th of them by path, 327 documents with `cityjson` left out, each compiled once.
+
 ## Spending less
 
-**Compile once and hold the set.** Compiling an object of two properties costs 164,000
-instructions and checking a value against it 1,836. A process compiles at its start, at module
+**Compile once and hold the set.** Compiling an object of two properties costs 106,000
+instructions and checking a value against it 2,400. A process compiles at its start, at module
 level or behind `functools.cache`.
 
 **Ask one `Compiler` every question about one document.** It keeps what it read: where each
 reference points, the sets built, the pairs of branches compared. Reading what eight keys hold
-with `below` takes 360,000 instructions on one compiler and 587,000 on a new one for each key.
+with `below` takes 372,000 instructions on one compiler and 474,000 on a new one for each key.
 
 **Write a keyword so a set reads it.** A predicate runs Python for each value it is asked.
 
 | Schema | Value | Instructions a check |
 |---|---|---:|
-| `{"type": "number", "multipleOf": 2}` | `6` | 1,771 |
-| `{"type": "number", "multipleOf": 0.5}` | `6.5` | 3,214 |
-| `{"type": "number", "multipleOf": 0.01}` | `6` | 2,373 |
-| `{"type": "number", "multipleOf": 0.01}` | `6.25` | 32,434 |
-| an array, `contains` integers | `[1, "a", 2]` | 1,839 |
-| the same, `"minContains": 2` | `[1, 2, 3]` | 3,237 |
-| the same, `"minContains": 2` | `[1, "a", 2]` | 8,363 |
+| `{"type": "number", "multipleOf": 2}` | `6` | 1,600 |
+| `{"type": "number", "multipleOf": 0.5}` | `6.5` | 3,100 |
+| `{"type": "number", "multipleOf": 0.01}` | `6` | 2,200 |
+| `{"type": "number", "multipleOf": 0.01}` | `6.25` | 10,800 |
+| an array, `contains` integers | `[1, "a", 2]` | 1,800 |
+| the same, `"minContains": 2` | `[1, 2, 3]` | 3,200 |
+| the same, `"minContains": 2` | `[1, "a", 2]` | 8,400 |
 
 - A step that is an integer, or a half of one as `0.5` and `2.5`, is a set. Another fraction is
-  compared in exact rationals, which costs ten times as much on a number with a fraction. An
+  compared in exact integers, which costs four times as much on a number with a fraction. An
   amount of money held in integer cents is a set.
 - `minContains` past one is counted in Python, except on a list whose every item is in `contains`.
 
-**Keep the items of a `uniqueItems` plain.** Strings and numbers are compared as they are. A
-boolean, an array or an object is given a key first, since JSON tells `true` from `1` and Python
-does not.
+**Keep the items of a `uniqueItems` plain.** Strings and numbers are compared as they are. Arrays
+and objects are compared pair by pair while they are 24 or fewer, and given a key each past that,
+since JSON tells `true` from `1` and Python does not.
 
-| Twelve items under `uniqueItems` | Instructions a check |
+| Twelve items under `uniqueItems`, in an array | Instructions a check |
 |---|---:|
-| strings | 9,650 |
-| integers | 9,978 |
-| integers and a boolean | 17,244 |
-| objects of one integer | 99,425 |
-| objects of one array | 170,291 |
+| strings | 11,100 |
+| integers | 11,200 |
+| eleven integers and `true` | 18,100 |
+| objects of one integer, `{"a": 0}` | 45,000 |
+| objects of one array, `{"a": [0]}` | 57,200 |
 
-Where an object has an `id`, an array of the ids is checked for a tenth of what the objects cost.
+Where an object has an `id`, an array of the ids is checked for a quarter of what the objects cost.
 
-**Name a key in `properties` where it is known, and give patterns few value schemas.** A named key
-is one lookup. A `patternProperties` matches each key against the patterns, and patterns whose
-value schemas are equal are read as one.
+**Name a key in `properties` where it is known, and let patterns open differently.** A named key
+is one lookup. A `patternProperties` matches each key against the patterns. Patterns whose value
+schemas are equal are read as one, and so are patterns no key can share: `^a` and `^b` open with
+different texts, where `a` and `b` found anywhere both match `ab`.
 
-| An object of ten keys | Instructions a check |
+| An object of the ten keys `a0` to `j9`, each holding a string | Instructions a check |
 |---|---:|
-| ten names in `properties` | 3,009 |
-| one pattern | 17,589 |
-| five patterns, one value schema | 20,939 |
-| five patterns, four value schemas | 73,125 |
-| 400 patterns, one value schema | 1,007,800 |
-| 400 patterns, four value schemas | 1,803,300 |
+| ten names in `properties` | 3,000 |
+| one pattern, `^a` | 13,000 |
+| five patterns, `^a` to `^e`, one value schema | 43,600 |
+| five patterns, `^a` to `^e`, four value schemas | 45,800 |
+| five patterns, `a` to `e`, four value schemas | 87,100 |
+| 400 patterns, `^x000` to `^x399`, one value schema | 2,427,000 |
+| 400 patterns, `^x000` to `^x399`, four value schemas | 2,439,000 |
 
-**Tell the branches of a `oneOf` apart by a required `const`.** valgebra then proves them disjoint,
-and a check goes to the one the value names. Where the branches cannot overlap, `anyOf` is the
-same set and compiles for half as much, since nothing asks whether two of them meet.
+**Tell the branches of a `oneOf` apart by a required `const`.** The schema's text then shows them
+disjoint, and a check goes to the one the value names. Where the branches cannot overlap, `anyOf`
+is the same set and compiles for three quarters as much, since nothing asks whether two of them
+meet.
 
-| Eight object branches | Instructions to compile | To check |
+| Eight object branches of one or two keys | Instructions to compile | To check |
 |---|---:|---:|
-| `anyOf`, a required `const` in each | 1,163,000 | 2,791 |
-| `oneOf`, a required `const` in each | 2,234,000 | 2,792 |
-| `oneOf`, nothing telling them apart | 3,936,000 | 9,250 |
+| `anyOf`, a required `const` in each | 920,000 | 2,400 |
+| `oneOf`, a required `const` in each | 1,252,000 | 2,400 |
+| `oneOf`, a required key of its own in each | 2,062,000 | 6,000 |
+
+Closing the objects tells them apart too, where no two name a key alike: `"additionalProperties":
+false` on eight objects of one optional key each is checked in 3,600 instructions.
 
 **State `type` beside a keyword.** `{"minimum": 0}` admits every string, and a check reads that
-too: 1,874 instructions, where 1,652 with `"type": "integer"`. Beside `items`, the `type` tells
+too: 1,800 instructions, where 1,400 with `"type": "integer"`. Beside `items`, the `type` tells
 `uniqueItems` which repeats a list may hold, which every `oneOf` around it reads.
 
 **Write a schema in draft 2020-12.** An older document is written again in it before it compiles:
-206,000 instructions for the object above in draft-07, where 164,000.
+125,000 instructions for the object above in draft-07, where 106,000.
 
 ## How the speed is made
 
@@ -117,15 +131,26 @@ named.
 
 - **A set stands beside each predicate.** valgebra asks a union's sets before its predicate, so a
   value the set settles calls no Python: a list of one item under `uniqueItems`, and a list whose
-  every item is in `contains` (`_distinct`, `_contains`,
+  every item is in `contains` (`_distinct_but`, `_contains`,
   `TestWhatAPredicateLeavesDecided`). The first takes half the time the predicate alone
   does, and the second a third.
 - **A predicate gives way to the set it computes**, where one exists for that argument: a
   `multipleOf` in halves, a `minContains` of one, a `maxContains` of zero. `3.5` against a step of
   `0.5` is checked in a tenth of the time.
+- **A fraction is compared in integers.** `multipleOf: 0.01` reads a number's shortest decimal as
+  one integer over another and takes one remainder, with nothing reduced to lowest terms
+  (`_multiples`). `6.25` takes 10,800 instructions, and 30,200 as a quotient of two `Fraction`s.
 - **Plain values are compared as themselves.** Where each item is exactly a `str`, `int`, `float`
   or `None`, Python's equality is JSON Schema's, so a set of the items answers `uniqueItems`
-  (`_PLAIN`, `_unique`). Twelve integers take a third of the time that a key for each takes.
+  (`_PLAIN`, `_unique`). Twelve integers take a third of the time that a key for each takes. A
+  boolean among them equals a number in Python alone, so it is set apart in the same pass
+  (`test_a_boolean_beside_plain_items_is_no_number`): eleven integers and `true` take 18,100
+  instructions, and 46,000 read as arrays and objects are.
+- **A few items are compared before any is keyed.** A key costs a walk of its whole item, where
+  two items most often part at their first difference. So up to 24 are compared pair by pair, and
+  the keys settle a longer list and one holding an equal pair (`_COMPARED`,
+  `test_items_are_one_json_value_however_many_stand_beside_them`). Twelve objects of one integer
+  take 45,000 instructions, and 101,000 by their keys; twelve of one array 57,200, and 172,000.
 - **A key tags only what needs a tag.** `json_key` returns a plain value as its own key, and an
   object of plain values as its pairs, so only a boolean, an array and an object are wrapped
   (`test_a_value_s_key_is_equal_to_its_equals_alone` in `tests/test_properties.py`). Three
@@ -136,10 +161,19 @@ named.
   so a key is asked once for each value schema and not once for each pattern (`_object_by_each`,
   `test_patterns_of_one_value_schema_split_the_keys_once`). Ten keys against five patterns take a
   fifth of the time that a predicate over the patterns takes.
+- **Patterns that open differently split the keys in one clause each.** A key two patterns match
+  takes both their schemas, so n patterns split the keys 2ⁿ ways, or are met as a record each.
+  Where the text each pattern opens with opens no other, no key is matched twice, and n clauses
+  hold every matched key with one more for the rest (`_opening`, `_none_opens_another`,
+  `_object_by_cells`, `test_patterns_sharing_no_key_are_told_by_their_openings`,
+  `test_patterns_sharing_no_key_are_a_clause_each_and_one_for_every_other_key`). The ten keys
+  above against `^a` to `^e` of four value schemas take 45,900 instructions, and 87,000 with a
+  record each; the schema compiles in 586,000, and 1,408,000.
 - **A keyword's scope is read off the value's type.** `minItems` admits every value that is no
   array. Its guard complements the bare `list` and not the list of JSON values, which agree inside
   the universe, so no item is read to learn that a value is an array (`FAMILIES`,
-  `Compiler.guard`, `test_a_keyword_admitting_every_value_compiles_to_the_universe`). `{"minItems": 1}` over 100,000 records takes a ninth of the time.
+  `Compiler.guard`, `test_a_keyword_admitting_every_value_compiles_to_the_universe`).
+  `{"minItems": 1}` over 100,000 records takes a ninth of the time.
 - **A kind another set implies is not met again.** `items` compiles to a list whose every item is a
   JSON value, so the `array` a `type` names adds nothing to it, and an item is read once
   (`_implied`, `test_a_schema_of_one_kind_lies_inside_the_kind`).
@@ -155,36 +189,92 @@ named.
   `_ecma`, `_language`, `_joined`, `test_a_pattern_named_at_many_keys_is_translated_once`). A
   number's cache is typed, since `1` and `1.0` hash alike. JSONSchemaBench names 17,958 patterns,
   2,369 of them distinct.
-- **A set with no argument is built once**, and one for each kind of item once a kind (`_distinct`,
-  `_twice_each`).
+- **A set a schema repeats is built once**: the lists that repeat an item, once for each kind of
+  item, and the whole of `uniqueItems`, once for each set of repeats (`_twice_each`,
+  `_distinct_but`,
+  `test_the_set_of_unique_items_is_built_once_for_the_values_items_names`). `sarif-2.1.0.json`,
+  which holds 97 `uniqueItems`, compiles in 126 million instructions, and 130 with the second built
+  each time.
 - **An `enum` of strings is one `Literal`**, where the union of each string's set has the same
   normal form (`_strings_set`, `test_an_enum_of_strings_is_one_literal_of_them`). Eight strings
   take a fifth of the time.
 - **A meet or a union of one set is that set** (`_body`, `_type`). valgebra copies a lone operand,
-  and most schema objects hold one keyword. The corpus compiles in 0.90 of the time.
-- **Two branches of a `oneOf` are compared once.** `exactly_one` leaves out the complement of a
-  branch proved disjoint, so a `oneOf` nested in its own branches stays small
+  and most schema objects hold one keyword. The sample compiles in 742 million instructions, and
+  788 with the copies.
+- **A record is handed to valgebra once.** The entries of an object are one `Validator` of a
+  `dict`, where a meet of that one record reads them and copies what it read (`_of_record`). Two
+  keys take 11,300 instructions, and 16,500 as a meet.
+- **The largest operand goes first.** valgebra takes the first operand of a meet or a union as it
+  stands, and rebuilds each later one whose constants move to another place, a node at a time. So
+  the set with the most nodes leads (`Compiler.all_of`, `Compiler.named`, `_patterns`,
+  `test_the_largest_operand_is_handed_to_valgebra_first`). A compiled set's size is the count of
+  schema objects in it, a reference counting as the set it names. The sample compiles in 742
+  million instructions, and 805 in the order written; `sarif-2.1.0.json` in 126, and 262.
+- **Equal sets are found by their size, then by their hash.** The patterns of equal value schemas
+  are one set of keys. A set is compared only with those of its size, and where several are of one
+  size a `dict` finds the equal ones: a hash reads a set once, and a comparison with each of the
+  others reads it every time (`_patterns`,
+  `test_equal_schemas_of_several_patterns_are_one_set_of_keys`).
+  `strmprivacy.api.entities.v1.DataConnector.json` compiles in 46 million instructions, and 60 with
+  each pair compared. A set alone in its size is never hashed.
+- **A schema of one keyword is read at once.** A `type` or a `$ref` alone, or beside annotations, is
+  the set kept for it and passes no table of groups (`Compiler._at_once`,
+  `test_a_type_alone_is_the_set_kept_for_it`,
+  `test_a_type_or_a_reference_alone_is_refused_as_beside_another_keyword`). The sample compiles in
+  742 million instructions, and 819 with every schema read whole.
+- **The text tells whether two branches of a `oneOf` meet.** A proof that two sets meet is the
+  longest valgebra gives, and the schemas most often show it: one reads the kinds each branch
+  admits, the keys it requires, the values it lists for a key, and which of seven small values,
+  `{}`, `[]` and `[{}]` among them, it holds (`_Outline`, `Compiler.outline`, `Compiler.meeting`,
+  `tests/test_outline.py`). "Apart" is a proof, and leaves a complement out; "meet" needs none,
+  since it keeps a complement that changes no set. Over 9,557 documents valgebra is asked of 352
+  pairs, and of 15,794 with no text read. `travis.json` compiles in 39 million instructions, and
+  135; `pyrseas-0.8.json` in 13, and 69.
+- **A key is matched against a pattern before two objects are compared.** A closed object refuses
+  each key no pattern of it matches, so two objects are apart where one requires such a key. The
+  match reads one string, and valgebra's proof both objects whole (`Compiler._matched_at`,
+  `test_two_schemas_are_told_to_meet_or_apart_by_their_text`). `o37787.json` compiles in 33 million
+  instructions, and 79 with valgebra asked.
+- **No predicate runs while a schema compiles.** Trying a value on a set asks its predicates, and
+  one under a fixpoint compiles its subschema when first asked. The text holds no set, so it is
+  read and nothing runs (`test_a_predicate_is_run_on_no_value_while_a_schema_compiles`).
+- **Many branches are told apart in one count.** Eight branches make 28 pairs. Where each requires
+  one key and lists its own values for it, or each is of its own kind, the values or the kinds are
+  counted once: no two share one where as many stand in their union as in all of them
+  (`Compiler.apart`, `_disjoint`,
+  `test_schemas_no_two_of_which_meet_are_told_by_one_count`). The sample compiles in 742 million
+  instructions, and 748 pair by pair.
+- **What one count reads of a key serves each pair after it.** Where the values do not part all the
+  branches, the kinds of the value each gives the key part most pairs, with neither object read
+  again (`Compiler.tag`, `Compiler.meeting`,
+  `test_a_key_every_branch_requires_tells_two_apart_by_the_kinds_of_its_value`). `o48770.json`, a
+  `oneOf` of 17 branches, compiles in 8.8 million instructions, and 12.7 with each pair read whole.
+- **Closed objects of keys of their own meet at `{}` alone**, whatever their values are, so a
+  `oneOf` of them is their union less `{}`: each branch is written once, where each less every
+  other writes it once a branch. The keys are read as one list, a name or the text a pattern opens
+  with, and no two open a key alike (`Compiler.share_no_key`, `_none_opens_another`,
+  `test_closed_objects_of_keys_of_their_own_share_the_empty_object_alone`,
+  `test_a_one_of_of_closed_objects_writes_each_branch_once`). Eight closed objects of one optional
+  key each compile in 811,000 instructions, and 1,229,000 a pair at a time, and one is checked in
+  3,600, and 6,400; `pyrseas-0.8.json` compiles in 13 million, and 39.
+- **A question whose answer changes no set is not asked.** An empty clause of a record may stay:
+  it holds no key. It is left out where the text shows it empty, and valgebra is not asked of the
+  rest (`Compiler.holds_none`, `test_an_empty_clause_is_left_out_of_a_record_split_by_patterns`).
+  `pyrseas-0.8.json` compiles in 13 million instructions, and 20 with the question; the sample in
+  742, and 751.
+- **A pair of sets is asked of once.** `exactly_one` leaves out the complement of a branch known
+  disjoint, so a `oneOf` nested in its own branches stays small
   (`test_a_one_of_nested_in_its_disjoint_branches_stays_under_the_node_bound`), and `_meets` keeps
   each answer by the two sets, which hash and compare by their normal form, so equal sets built
   apart ask once (`test_a_one_of_written_twice_asks_once_whether_its_branches_meet`).
-  `cityjson.min.schema.json` asks 58,656 pairs, 728 of them distinct.
-- **Two branches that share a small value are known to meet.** A meet that is not empty can be the
-  longest for valgebra to read, so `_meets` tries `{}` and `[{}]` first (`SAMPLES`,
-  `test_a_pair_holding_one_sample_meets_with_valgebra_not_asked`). A branch of objects naming a
-  required key holds neither and is not tried: the first value a set is asked of has valgebra build
-  what its walk reads (`Compiler.may_hold_a_sample`). None is tried once a predicate stands that
-  compiles its subschema when first asked
-  (`test_a_predicate_compiling_its_subschema_when_asked_is_tried_on_no_sample`). `travis.json`
-  compiles in 0.45 of the instructions, and `pyrseas-0.8.json`, whose patterns are built for the
-  trial, in 1.04.
 - **A schema and its body are read in one pass.** A `oneOf` branch is used whole and complemented
   without the universe, and two passes would compile one nested d deep 2ᵈ times
   (`Compiler.compile_with_body`).
 - **A set beside a predicate holds only what its siblings admit.** Every relation and every `oneOf`
   around `uniqueItems` reads the repeated lists it leaves out, so it leaves out those of the kinds
   `items` names (`_repeating`, `test_a_list_of_any_items_may_repeat_one` in
-  `tests/test_properties.py`). `sarif-2.1.0.json` compiles in 0.67 of the instructions that leaving
-  out every kind takes.
+  `tests/test_properties.py`). `sarif-2.1.0.json` compiles in 126 million instructions, and 188
+  with every kind left out.
 - **A reference is followed once.** Where one points from each base (`_locate`), which references a
   subtree holds (`test_a_chain_of_references_reads_each_subtree_once`), the root's draft, nesting
   and dialect (`test_a_root_compiled_again_as_a_target_is_read_once`), and the walk to a failure's
@@ -196,20 +286,37 @@ named.
 - **The dynamic scope is kept only where a `$dynamicRef` needs it.** A document is compiled without
   it, and again with it where two schema objects set the anchor a reference names
   (`_keep_the_dynamic_scope`).
-- **A fallback keeps what the way before it read.** A schema past valgebra's limit is read up to
-  three ways. `Compiler.replace` hands on what the document alone decides
-  (`test_each_fallback_reads_the_root_and_its_references_once`), and a way that would be refused
-  at the same node is passed over, which a property recording each read of the flag tells
-  (`Compiler.by_clauses_read`,
-  `test_a_way_the_refused_compile_cannot_tell_apart_is_passed_over`). `cityjson.min.schema.json`
-  compiles in 0.55 of the time.
+- **A fallback keeps what the way before it built.** A schema past valgebra's limit is read up to
+  three ways: keys split in clauses, then read by a predicate, then each `oneOf` and reference a
+  predicate too. Each set compiled records whether its compile read the flag that tells two ways
+  apart, and `Compiler.replace` hands on the sets that did not, with what the document alone
+  decides (`Compiler.by_clauses`, `Compiler.by_predicate`,
+  `test_a_reading_takes_over_each_set_it_would_build_alike`,
+  `test_a_reading_handed_sets_is_the_one_read_anew`,
+  `test_each_fallback_reads_the_root_and_its_references_once`). `cloudformation.schema.json`
+  compiles in 3,760 million instructions, and 5,272 with each way building its own sets;
+  `service-schema.json` in 368, and 720. A way that would be refused at the same node is passed
+  over (`test_a_way_the_refused_compile_cannot_tell_apart_is_passed_over`).
 - **A refusal comes before the work.** The nodes of an `enum` or a `const` are counted, by a bound
   first and one at a time only past it, before any is built (`_within_budget`, `TestNodeBudget`):
   50,000 integers are refused in 0.05 s and not 3.
-- **A keyword is one lookup.** `_READS` maps each keyword to its group, or to none for an
-  annotation, so only a keyword outside it is asked whether it is registered, refused or ignored.
-  `upgrade` copies a keyword no draft changed with one lookup too (`_REWRITTEN`,
-  `test_upgrade_rewrites_only_the_keywords_a_draft_changed_or_that_hold_subschemas`).
+- **A schema object is read in one pass over its keywords.** `_KEYWORDS` maps each to the test of
+  its shape and to its group, so one lookup checks a keyword and names what reads it, and only a
+  keyword outside the table is asked whether it is registered, refused or ignored (`_checked`,
+  `test_what_reads_a_schema_names_each_group_once_and_no_annotation`).
+- **The types of many values are one set.** `set(map(type, values)) <= {dict, bool}` runs in C and
+  settles a list of schemas, where `isinstance` is a call for each; a subclass, which the set does
+  not show, is asked one by one (`_each_is_schema`, `_LEAVES`). The sample compiles in 742 million
+  instructions, and 782 asked each time.
+- **A compiler keeps its attributes in slots.** It holds more than CPython keeps inline in an
+  object, and past that each read goes through a `dict` (`Compiler.__slots__`). The sample takes
+  742 million instructions, and 793 with the `dict`.
+- **An older schema no draft changed is not copied.** `upgrade` returns an object holding no changed
+  keyword and no changed subschema as it stands, and copies a keyword no draft changed with one
+  lookup (`_CHANGED`, `_REWRITTEN`,
+  `test_an_older_schema_whose_meaning_no_draft_changed_is_the_same_object`,
+  `test_upgrade_rewrites_only_the_keywords_a_draft_changed_or_that_hold_subschemas`). The sample
+  takes 742 million instructions, and 753 with each object copied.
 - **The common case is tested first.** A name that is ASCII holds no lone surrogate and is not
   scanned (`_field`), a product by the case of no condition is the other list
   (`test_a_product_by_the_case_of_no_condition_is_the_other_list_as_it_stands`), an empty base
@@ -217,7 +324,9 @@ named.
   valgebra's walk made is searched for in no schema (`_NO_KEYWORD`), and names given to
   `assert_format` are sorted only to say which is wrong.
 - **The nesting check keeps containers alone.** It reads a document a level at a time, and a scalar,
-  most of a document, is read once and held nowhere (`_check_nesting`). It takes half the time.
+  most of a document, is read once and held nowhere (`_check_nesting`). It takes half the time. A
+  document `upgrade` read is nested no deeper once written again, and is not read twice: the sample
+  takes 742 million instructions, and 779 with the second reading.
 
 ### Relating two schemas
 
@@ -235,9 +344,14 @@ named.
 - **Kinds read through the branches of `items`.** `uniqueItems` beside an `items` of `anyOf` leaves
   out a repeat of every kind. Reading the branches' kinds moves no schema of the corpus: with one
   kind left out in place of six, `travis.json` takes 4% fewer instructions.
-- **A memo of the shapes checked**, by the identity of each schema object: 3.9% fewer instructions
-  on `cloudformation.schema.json`, whose objects compile three times, and 1.0% more on the corpus
-  without its heaviest schemas, whose objects compile once.
+- **A memo of the shapes checked**, by the identity of each schema object and read by a fallback
+  alone: 7% fewer instructions on `cloudformation.schema.json`, whose objects compile three times,
+  and 1% more on the sample, whose objects compile once.
+- **Every set told from the others by its hash**, with no size read first. A hash reads the whole
+  set, and one alone in its size needs none: `pyrseas-0.8.json`, whose patterns hold large objects,
+  compiles in 1.1 ms more.
+- **A value tried on the built set** in place of the text. The first value a set is asked of has
+  valgebra build what its walk reads, and a set holding a predicate runs it.
 - **References that reach themselves, found in one pass** as strongly connected components. A
   subtree read under two base URIs is two nodes there and one here, so an answer could change.
 - **The dynamic scope kept from the first walk.** It spares a schema with a `$dynamicRef` the walk

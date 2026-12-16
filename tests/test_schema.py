@@ -4671,7 +4671,137 @@ class TestPastTheLimit:
             compiler = Compiler(schema)
             assert not compiler.by_clauses_read
             compiler.compile(schema)
-            assert compiler.by_clauses_read is read
+            assert bool(compiler.by_clauses_read) is read
+
+    #: Definitions each reading compiles alike or apart: `plain` and `uses` read neither flag but
+    #: for a reference, `keyed` splits its keys by a pattern, and `around` names it.
+    _MIXED: ClassVar[dict[str, Any]] = {
+        "$defs": {
+            "plain": {"type": "object", "properties": {"a": {"uniqueItems": True}}},
+            "uses": {"type": "array", "items": {"$ref": "#/$defs/plain"}},
+            "keyed": {"type": "object", "patternProperties": {"^a": _STR, "b": _INT}},
+            "around": {"anyOf": [{"$ref": "#/$defs/keyed"}, {"type": "null"}]},
+            "pick": {"oneOf": [{"type": "string"}, {"maxLength": 2}]},
+            "tree": {"type": "object", "properties": {"kids": {"items": {"$ref": "#/$defs/tree"}}}},
+        },
+        "type": "object",
+        "x-note": 1,
+        "properties": {
+            name: {"$ref": f"#/$defs/{name}"}
+            for name in ("plain", "uses", "keyed", "around", "pick", "tree")
+        },
+    }
+
+    def test_a_reading_takes_over_each_set_it_would_build_alike(self, monkeypatch):
+        compiled: list[str] = []
+        names = {id(node): name for name, node in self._MIXED["$defs"].items()}
+        compile_at = Compiler._compile_at
+
+        def counted(self: Compiler, schema: object, base: str) -> Validator[Any]:
+            compiled.append(names[id(schema)])
+            return compile_at(self, schema, base)
+
+        first = Compiler(self._MIXED)
+        first.compile(self._MIXED)
+        monkeypatch.setattr(Compiler, "_compile_at", counted)
+        second = first.replace(by_clauses=False, by_predicate=False)
+        second.compile(self._MIXED)
+        assert compiled == ["keyed", "around"]
+        # A reference is a predicate there, over the set itself where that set holds none.
+        compiled.clear()
+        closed: list[str] = []
+        compile_closed = Compiler.compile_closed
+
+        def closing(self: Compiler, schema: object) -> tuple[Validator[Any], Callable[[], Any]]:
+            closed.extend([names[id(schema)]] if id(schema) in names else [])
+            return compile_closed(self, schema)
+
+        monkeypatch.setattr(Compiler, "compile_closed", closing)
+        third = second.replace(by_clauses=False, by_predicate=True)
+        third.compile(self._MIXED)
+        assert closed == ["uses", "keyed", "around", "pick"]
+        assert compiled == ["tree"]
+
+    @pytest.mark.parametrize(
+        "options",
+        [
+            {"by_clauses": True, "by_predicate": False},
+            {"by_clauses": False, "by_predicate": False},
+            {"by_clauses": False, "by_predicate": True},
+        ],
+    )
+    def test_a_reading_handed_sets_is_the_one_read_anew(self, options):
+        rng = random.Random(7)
+        names = list(self._MIXED["$defs"])
+        values = [
+            {},
+            {"a": [1, 1]},
+            {"a": "s"},
+            {"ab": 1},
+            {"kids": [{"kids": 1}]},
+            None,
+            "ab",
+            "abc",
+        ]
+        for _ in range(40):
+            used = rng.sample(names, rng.randint(1, 4))
+            root = {
+                "$defs": self._MIXED["$defs"],
+                "properties": {name: {"$ref": f"#/$defs/{name}"} for name in used},
+                "additionalProperties": {"$ref": f"#/$defs/{rng.choice(names)}"},
+                "x-note": 1,
+            }
+            first = Compiler(root)
+            first.compile(root)
+            again, anew = first.replace(**options), Compiler(root, **options)
+            assert again._exact is first._exact
+            s, fresh = again.compile(root), anew.compile(root)
+            assert again.opaque == anew.opaque
+            assert again.ignored == anew.ignored == {"x-note"}
+            assert again.patterns == anew.patterns
+            assert again.compiled == anew.compiled
+            if not options["by_predicate"]:
+                assert s == fresh
+            for name in (*used, "other"):
+                for value in values:
+                    assert s.is_valid({name: value}) is fresh.is_valid({name: value})
+
+    @pytest.mark.parametrize(("by_clauses", "by_predicate"), [(True, True), (False, False)])
+    def test_a_reading_with_more_sets_takes_over_none(self, by_clauses, by_predicate):
+        # Read by predicate, a set records what reading it as a set does not.
+        root = self._MIXED
+        refused = Compiler(root, by_clauses=False, by_predicate=True)
+        refused.compile(root)
+        again = refused.replace(by_clauses=by_clauses, by_predicate=by_predicate)
+        assert again._done == again._alike == again._exact == {}
+        anew = Compiler(root, by_clauses=by_clauses, by_predicate=by_predicate)
+        again.compile(root)
+        anew.compile(root)
+        assert again.opaque == anew.opaque
+
+    def test_a_reading_of_a_document_with_a_dynamic_scope_takes_over_no_set(self):
+        root = {
+            "$id": "http://e/r",
+            "$dynamicAnchor": "n",
+            "$defs": {
+                "s": {
+                    "$id": "s",
+                    "$dynamicAnchor": "n",
+                    "properties": {"in": {"$dynamicRef": "#n"}},
+                },
+                "t": _STR,
+            },
+            "properties": {"a": {"$ref": "s"}, "b": {"$ref": "#/$defs/t"}},
+            "required": ["b"],
+        }
+        first = Compiler(root)
+        first.compile(root)
+        assert first._alike
+        again = first.replace(by_clauses=False, by_predicate=False)
+        assert again._done == again._alike == again._exact == {}
+        s = again.compile(root)
+        assert s.is_valid({"b": "x", "a": {"in": {"b": "x"}}})
+        assert not s.is_valid({"b": "x", "a": {"in": {}}})
 
     def test_a_format_annotates_unless_asked_to_assert(self):
         _, s = compile_with_fallbacks({"format": "date"}, {"format": "date"})

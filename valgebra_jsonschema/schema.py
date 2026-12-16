@@ -667,18 +667,21 @@ class Compiler:
     # More attributes than CPython keeps in an object itself: a slot is read at its place, where
     # each would be looked up in a dict.
     __slots__ = (
+        "_alike",
         "_anchors",
         "_around",
         "_bases",
         "_beside_a_kind",
         "_bound",
         "_by_clauses",
+        "_by_predicate",
         "_claimed_twice",
         "_done",
         "_dynamic",
         "_dynamic_in",
         "_dynamic_scope",
         "_escaped",
+        "_exact",
         "_indexed",
         "_located",
         "_open",
@@ -701,7 +704,7 @@ class Compiler:
         "asked",
         "assert_format",
         "by_clauses_read",
-        "by_predicate",
+        "by_predicate_read",
         "compiled",
         "documents",
         "ignored",
@@ -739,15 +742,13 @@ class Compiler:
         #: by; a reference to any other is refused, and none is fetched.
         self.documents: Mapping[str, object] = documents or {}
         self._by_clauses = by_clauses
-        #: Whether a compile has read `by_clauses`: where none has, the other setting compiles
-        #: each schema this compiler compiled as it did.
-        self.by_clauses_read = False
-        #: Read a ``oneOf`` as its union met with a predicate counting the branches that hold,
-        #: and a reference to a definition that does not reach itself as a predicate over the
-        #: definition's own set: each is one node where its exact spelling writes a branch once
-        #: per branch and a definition once per use. `compile_schema` turns it on for a schema
-        #: past valgebra's limit with keys read by predicate too.
-        self.by_predicate = by_predicate
+        #: How many times a compile has read `by_clauses`: where none has, the other setting
+        #: compiles each schema this compiler compiled as it did. Naming a set whose compile
+        #: read it counts as a read.
+        self.by_clauses_read = 0
+        self._by_predicate = by_predicate
+        #: How many times a compile has read `by_predicate`, as a ``oneOf`` and a reference do.
+        self.by_predicate_read = 0
         #: Which ``format`` values assert, which draft 2020-12 leaves to the caller's request:
         #: every one, none, or the ones named, any other an annotation beside them.
         self.assert_format: bool | frozenset[str] = _asserting(assert_format)
@@ -832,6 +833,12 @@ class Compiler:
         #: many as it took (`_sizes`): the difference over one part is the part's size.
         self.compiled = 0
         self._sizes: dict[_Key, int] = {}
+        #: The set of each target whose compile read `by_clauses` nowhere, which is the same set
+        #: under either setting of it, and of each that read `by_predicate` nowhere either:
+        #: `replace` hands them on. Each stands beside its schema, so no other object takes the
+        #: identity a target is found by, and its size (`_sizes`).
+        self._alike: dict[_Key, _Built] = {}
+        self._exact: dict[_Key, _Built] = {}
 
     @property
     def base(self) -> str:
@@ -843,10 +850,23 @@ class Compiler:
         """Read a key narrowed by a pattern as a clause, which a relation can read.
 
         Off, it is read as a predicate: `compile_schema` turns it off for a schema past
-        valgebra's limit. Each read sets `by_clauses_read`.
+        valgebra's limit. Each read counts in `by_clauses_read`.
         """
-        self.by_clauses_read = True
+        self.by_clauses_read += 1
         return self._by_clauses
+
+    @property
+    def by_predicate(self) -> bool:
+        """Read a ``oneOf`` and a reference as predicates over the sets they name.
+
+        A ``oneOf`` is its union met with a predicate counting the branches that hold, and a
+        reference to a definition that does not reach itself a predicate over the definition's own
+        set: each is one node where its exact spelling writes a branch once per branch and a
+        definition once per use. `compile_schema` turns it on for a schema past valgebra's limit
+        with keys read by predicate too. Each read counts in `by_predicate_read`.
+        """
+        self.by_predicate_read += 1
+        return self._by_predicate
 
     def outline(self, schema: object, base: str, hops: int = _HOPS) -> _Outline:
         """Return what the text of ``schema``, with ``base`` around it, says of its values.
@@ -1300,6 +1320,7 @@ class Compiler:
         """Forget every set compiled, for each to be compiled again under the dynamic scope."""
         self._dynamic_scope = True
         self._done, self._open, self._used, self._scoped = {}, {}, [], {}
+        self._alike, self._exact = {}, {}
         if not self._indexed:
             self._index(self.root)
 
@@ -1479,29 +1500,40 @@ class Compiler:
             (node, around), fixpoint = self._locate(reference, self._bases[-1]), False
         scope = self._entering(_within(around, node)) if self._dynamic_scope else ()
         target: _Key = ((id(node), around), scope)
+        by_predicate = self.by_predicate
+        # A set named again was compiled under what its own compile read.
         if target in self._done:
             self.compiled += self._sizes[target]
+            self.by_clauses_read += target not in self._alike
             return self._done[target]
         if target in self._open:
             self._used.append(target)
             return self._open[target]
         if target in self._scoped:
             built, needs = self._scoped[target]
+            self.by_clauses_read += 1
             self._used.extend(needs)
             self.compiled += self._sizes[target]
             return built
         mark, before = len(self._used), self.compiled
+        reads = self.by_clauses_read, self.by_predicate_read
         if fixpoint or self._reaches_itself(node, around):
             built = self._fixpoint(target, node, around, reference)
             # The fixpoint closes over its own placeholder; what it leaves open is the rest.
             self._used[mark:] = [t for t in self._used[mark:] if t != target]
+        elif by_predicate:
+            built = self._checked_at(node, around, self._exact.get(target))
         else:
-            built = (self._checked_at if self.by_predicate else self._compile_at)(node, around)
+            built = self._compile_at(node, around)
         self._sizes[target] = self.compiled - before
         if needs := frozenset(self._used[mark:]):
             self._scoped[target] = (built, needs)
             return built
         self._done[target] = built
+        if self.by_clauses_read == reads[0]:
+            self._alike[target] = kept = (node, built, self._sizes[target])
+            if self.by_predicate_read == reads[1] and not by_predicate:
+                self._exact[target] = kept
         return built
 
     def _fixpoint(self, target: _Key, node: object, around: str, reference: str) -> Validator[Any]:
@@ -1527,14 +1559,23 @@ class Compiler:
                 t: (v, needs) for t, (v, needs) in self._scoped.items() if target not in needs
             }
 
-    def _checked_at(self, schema: object, base: str) -> Validator[Any]:
-        """Return the values of ``schema``, under ``base``, as a predicate over its own set."""
+    def _checked_at(self, schema: object, base: str, kept: _Built | None) -> Validator[Any]:
+        """Return the values of ``schema``, under ``base``, as a predicate over its own set.
+
+        ``kept`` is that set where a compile before this one built it (`replace`).
+        """
+        self.opaque.add("$ref")
+        if kept is not None:
+            self.compiled += kept[2]
+            return intersection(JSON, opaque(object, kept[1].is_valid))
+        mark = len(self._used)
         self._bases.append(base)
         try:
-            _, get = self.compile_closed(schema)
+            built, get = self.compile_closed(schema)
         finally:
             self._bases.pop()
-        self.opaque.add("$ref")
+        if len(self._used) == mark:
+            return intersection(JSON, opaque(object, built.is_valid))
         return intersection(JSON, opaque(object, lambda value: get().is_valid(value)))
 
     def _entering(self, uri: str) -> _Scope:
@@ -1618,7 +1659,7 @@ class Compiler:
                     root,
                     assert_format=self.assert_format,
                     by_clauses=self._by_clauses,
-                    by_predicate=self.by_predicate,
+                    by_predicate=self._by_predicate,
                     documents=self.documents,
                 )
                 if dynamic:
@@ -1930,6 +1971,9 @@ class Compiler:
         from the root and the documents alone, and ``by_clauses`` and ``by_predicate`` change
         how keys and definitions compile, none of them. A node is held beside its references,
         so no other object takes the identity a kept answer is found by.
+
+        A reading with no more sets than this one's takes over each set the two build alike, and
+        what compiling it recorded: every one whose compile read neither flag that changes.
         `compile_with_fallbacks` reads a schema past valgebra's limit through it.
         """
         again = Compiler(
@@ -1943,6 +1987,23 @@ class Compiler:
         # What `_read_root`, `_reaches_itself` and `_named_under` read.
         again._recursive, again._subtree_references = self._recursive, self._subtree_references
         again._root_read = self._root_read
+        # What valgebra answered of two sets is true of them whoever compiled them.
+        again.asked = self.asked
+        # Compiled in a dynamic scope, a set is one the compile that starts without it, and
+        # meets the reference that needs it, has not reached.
+        if (
+            self._dynamic_scope
+            or by_clauses > self._by_clauses
+            or by_predicate < self._by_predicate
+        ):
+            return again
+        if by_predicate == self._by_predicate:
+            again._alike = self._alike
+            for target, (_, built, size) in self._alike.items():
+                again._done[target], again._sizes[target] = built, size
+        again._exact = self._exact
+        again.opaque, again.ignored = set(self.opaque), set(self.ignored)
+        again.patterns = {text: set(named) for text, named in self.patterns.items()}
         return again
 
     def _named_under(self, node: object, base: str) -> list[tuple[object, str]]:
@@ -2741,6 +2802,9 @@ _Scope: TypeAlias = tuple[tuple[str, _Target], ...]
 
 #: A target, under the dynamic scope it is compiled in.
 _Key: TypeAlias = tuple[_Target, _Scope]
+
+#: A schema, the set it compiles to and the set's size (`Compiler.compiled`).
+_Built: TypeAlias = tuple[object, Validator[Any], int]
 
 
 @dataclass(frozen=True, slots=True)

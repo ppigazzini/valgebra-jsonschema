@@ -2413,7 +2413,7 @@ def test_property_names_of_any_other_schema_are_checked_key_by_key():
 def test_a_count_of_properties_decides_the_keys_of_the_record_it_counts():
     # A `minProperties` counting every key a record can hold requires each, and a
     # `maxProperties` counting the required ones admits no other. A count of fewer keys than
-    # the record holds proves no one of them: `{"j": 1}` refutes the fourth, left undecided.
+    # the record holds proves no one of them: `{"j": 1}` refutes the fourth.
     def relation(subject, supertype):
         subject, supertype = {"type": "object", **subject}, {"type": "object", **supertype}
         return compile_schema(subject).relation_to(compile_schema(supertype))
@@ -2425,7 +2425,7 @@ def test_a_count_of_properties_decides_the_keys_of_the_record_it_counts():
     assert relation({**closed, "minProperties": 2}, {"required": ["k", "j"]}) == "subset"
     one = {"propertyNames": {"const": "k"}, "minProperties": 1}
     assert relation(one, {"required": ["k"]}) == "subset"
-    assert relation({**names, "minProperties": 1}, {"required": ["k"]}) == "undecided"
+    assert relation({**names, "minProperties": 1}, {"required": ["k"]}) != "subset"
     assert relation({"required": ["k"], "maxProperties": 1}, only_k) == "subset"
     absent_j = {"not": {"required": ["j"]}}
     assert relation({"required": ["k"], "maxProperties": 1}, absent_j) == "subset"

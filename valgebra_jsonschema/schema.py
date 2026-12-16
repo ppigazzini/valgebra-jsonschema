@@ -3723,6 +3723,28 @@ def _tempered(pattern: str) -> list[str] | None:
 #: How many patterns one object group splits its keys by where two may match one key: the cells
 #: number two to this. Where no two may, they number one more than the patterns.
 _CELLS_FROM = 4
+#: A pattern that opens with the anchor and a run of characters meaning themselves, some behind
+#: a backslash, and ends with the anchor right after it, or goes on with no bar but inside one
+#: last group: the run opens every string it matches, less its last character under a quantifier.
+_OPENING = re.compile(
+    r"""\^((?:[\w @:/\#%&=~,;'"<>!-]|\\[./$-])+)"""
+    r"""(?:(\$)|(?=([?*{]?))(?:[^|]*|\([^()\[\]\\]*\)\$?))"""
+)
+
+
+@functools.lru_cache(maxsize=4096)
+def _opening(pattern: str) -> str:
+    """Return a text opening every string ``pattern`` matches, as its own text shows it.
+
+    It is empty where the text shows none, and ends in a line feed where the pattern matches
+    that one string alone: no run `_OPENING` reads holds one, so it ends the string.
+    """
+    if (read := _OPENING.fullmatch(pattern)) is None:
+        return ""
+    text = read[1].replace("\\", "")
+    if read[2]:
+        return text + "\n"
+    return text[:-1] if read[3] else text
 
 
 class _Keyed(NamedTuple):
@@ -3731,6 +3753,21 @@ class _Keyed(NamedTuple):
     keys: Validator[Any]
     values: Validator[Any]
     schema: object
+    openings: tuple[str, ...]
+
+    def match(self, key: str) -> bool:
+        """Return whether a pattern matches ``key``: none does where no opening opens it."""
+        return f"{key}\n".startswith(self.openings) and self.keys.is_valid(key)
+
+
+def _share_no_key(patterns: list[_Keyed]) -> bool:
+    """Return whether the openings show that no key matches the patterns of two schemas.
+
+    Two strings that open with two texts differ where neither text opens the other, and among
+    sorted texts one that opens another opens the next.
+    """
+    openings = sorted(opening for part in patterns for opening in part.openings)
+    return all(openings) and not any(b.startswith(a) for a, b in itertools.pairwise(openings))
 
 
 def _patterns(c: Compiler, s: dict[str, Any]) -> list[_Keyed]:
@@ -3759,17 +3796,21 @@ def _patterns(c: Compiler, s: dict[str, Any]) -> list[_Keyed]:
         for named, built, value in alike:
             regexes = [_search(pattern, c.patterns) for pattern in named]
             keys = regexes[0] if len(regexes) == 1 else union(*regexes)
-            read.append(_Keyed(keys, built, value))
+            read.append(_Keyed(keys, built, value, tuple(map(_opening, named))))
     return read
 
 
-def _object_by_cells(c: Compiler, s: dict[str, Any], patterns: list[_Keyed]) -> Validator[Any]:
+def _object_by_cells(
+    c: Compiler, s: dict[str, Any], patterns: list[_Keyed], *, apart: bool
+) -> Validator[Any]:
     """Compile an object group with ``patternProperties`` to one clause per cell of keys.
 
     A key takes the schema of every pattern it matches, a conjunction, and valgebra reads
     two clauses over one key as a disjunction. So the keys are split where the patterns
     part: one clause over the keys exactly these patterns match, keyed by their meet with
     the others' complements (Attouche et al. 2022, Def. 8), and no two clauses share a key.
+    Where no key matches two patterns, ``apart``, a cell of two is empty, and the cell of one
+    is the keys it matches: the cells number one more than the patterns, not two to them.
     """
     props: dict[str, Any] = s.get("properties", {})
     required = set(s.get("required", []))
@@ -3778,16 +3819,18 @@ def _object_by_cells(c: Compiler, s: dict[str, Any], patterns: list[_Keyed]) -> 
     record: dict[object, object] = {}
 
     def reading(key: str, named: list[object]) -> Validator[Any]:
-        matched = [part.values for part in patterns if part.keys.is_valid(key)]
+        matched = [part.values for part in patterns if part.match(key)]
         return _body([*named, *matched]) if named or matched else extra
 
     for key, sub in props.items():
         record[_record_key(key, required=key in required)] = reading(key, [c.compile(sub)])
     for key in sorted(required - props.keys()):
         record[_record_key(key, required=True)] = reading(key, [])
+    if apart:
+        record |= {part.keys: part.values for part in patterns if not c.holds_none([part.schema])}
     no_other = c.holds_none([others])
-    unmatched = [complement(part.keys) for part in patterns]
-    for chosen in itertools.product((True, False), repeat=len(patterns)):
+    unmatched = [] if apart and no_other else [complement(part.keys) for part in patterns]
+    for chosen in itertools.product((False,) if apart else (True, False), repeat=len(patterns)):
         taken = [part for take, part in zip(chosen, patterns, strict=True) if take]
         if c.holds_none([part.schema for part in taken]) if taken else no_other:
             continue
@@ -3814,7 +3857,7 @@ def _object_by_each(c: Compiler, s: dict[str, Any], patterns: list[_Keyed]) -> V
     extra = c.compile(s.get("additionalProperties", True))
     record, _ = c.named(props, required)
     for key in sorted(required - props.keys()):
-        matched = any(part.keys.is_valid(key) for part in patterns)
+        matched = any(part.match(key) for part in patterns)
         record[_record_key(key, required=True)] = JSON if matched else extra
     unmatched = [complement(part.keys) for part in patterns]
     if extra == JSON:
@@ -3843,7 +3886,9 @@ def _object_by_pattern(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
     """
     if c.by_clauses:
         split = _patterns(c, s)
-        return (_object_by_cells if len(split) <= _CELLS_FROM else _object_by_each)(c, s, split)
+        if (apart := _share_no_key(split)) or len(split) <= _CELLS_FROM:
+            return _object_by_cells(c, s, split, apart=apart)
+        return _object_by_each(c, s, split)
     c.opaque.add("patternProperties")
     props, patterns = s.get("properties", {}), s["patternProperties"]
     admits = c.shared(

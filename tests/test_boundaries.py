@@ -167,7 +167,8 @@ def test_the_patterns_of_a_schema_past_the_limit_are_opaque():
     def level(depth: int, leaf: int = 0) -> dict[str, object]:
         if depth == 0:
             return {"maxLength": leaf}
-        patterns = {f"^{c}": level(depth - 1, 4 * leaf + i) for i, c in enumerate("abcd")}
+        # One key may match any two, so the keys split into sixteen cells a level.
+        patterns = {c: level(depth - 1, 4 * leaf + i) for i, c in enumerate("abcd")}
         return {"patternProperties": patterns, "additionalProperties": False}
 
     assert compile_with_fallbacks(level(1), level(1))[0].opaque == set()

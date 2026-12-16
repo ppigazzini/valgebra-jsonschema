@@ -4744,23 +4744,133 @@ class TestKeys:
         assert merged.relation_to(compile_schema(level(0))) == "subset"
         assert compile_schema(level(0)).relation_to(merged) == "subset"
 
+    @pytest.mark.parametrize(
+        ("pattern", "opening"),
+        [
+            ("^a", "a"),
+            ("^a$", "a\n"),
+            ("^x-", "x-"),
+            (r"^x\-y\.z", "x-y.z"),
+            (r"^a\$b$", "a$b\n"),
+            ("^table ", "table "),
+            # A quantifier may leave out the character before it, and `+` may not.
+            ("^ab*", "a"),
+            ("^ab?c", "a"),
+            ("^ab{2}", "a"),
+            ("^ab+", "ab"),
+            ("^a?", ""),
+            # What follows the run may be anything with no bar, or one last group with some.
+            (r"^a\d+$", "a"),
+            ("^a[bc]", "a"),
+            ("^a(b|c)$", "a"),
+            ("^a(?:b|c)", "a"),
+            ("^ab|c", ""),
+            ("^a(b|c)|d", ""),
+            ("^a(b|c)*$", ""),
+            ("^(a|b)c", ""),
+            # No anchor, or no run after it.
+            ("a", ""),
+            ("^", ""),
+            (r"^\d", ""),
+            (r"^a\|b", ""),
+        ],
+    )
+    def test_the_text_a_pattern_opens_with_opens_every_key_it_matches(self, pattern, opening):
+        assert schema_module._opening(pattern) == opening
+        keys = ["", "a", "ab", "abb", "ac", "abc", "a$b", "x-", "x-y.z", "table a", "b", "c", "a1"]
+        matched = [key for key in keys if re.search(pattern.replace("$", r"\Z"), key)]
+        assert all(f"{key}\n".startswith(opening) for key in matched)
+
+    @pytest.mark.parametrize(
+        ("patterns", "apart"),
+        [
+            (["^a", "^b"], True),
+            (["^a$", "^ab$", "^ab-"], True),
+            (["^table ", "^tablespace ", "^tab$"], True),
+            (["^a", "^ab"], False),
+            (["^b", "^a$", "^a"], False),
+            (["^a", "b"], False),
+            (["^a"], True),
+            (["a"], False),
+        ],
+    )
+    def test_patterns_sharing_no_key_are_told_by_their_openings(self, patterns, apart):
+        keyed = {"patternProperties": {p: {"maxLength": i} for i, p in enumerate(patterns)}}
+        read = schema_module._patterns(Compiler(keyed), keyed)
+        assert [part.openings for part in read] == [(schema_module._opening(p),) for p in patterns]
+        assert schema_module._share_no_key(read) is apart
+        if apart:
+            for a, b in itertools.combinations(read, 2):
+                assert intersection(a.keys, b.keys).is_empty()
+
+    def test_a_named_key_is_matched_against_the_patterns_whose_opening_it_has(self, monkeypatch):
+        seen = []
+        match = schema_module._Keyed.match
+        monkeypatch.setattr(
+            schema_module._Keyed, "match", lambda part, key: seen.append(key) or match(part, key)
+        )
+        keyed = {
+            "patternProperties": {"^x-a$": {"type": "integer"}},
+            "properties": {"x-a": {"minimum": 3}, "x-a\n": True, "y": True},
+        }
+        s = compile_schema(keyed)
+        assert seen == ["x-a", "x-a\n", "y"]
+        assert [s.is_valid({"x-a": v}) for v in (3, 2, "s")] == [True, False, False]
+        assert s.is_valid({"x-a\n": "s", "y": "s"})
+
+    def test_patterns_sharing_no_key_are_a_clause_each_and_one_for_every_other_key(self):
+        # Nine patterns split 512 ways where any two may match one key; each of these is a clause
+        # over the keys it matches, whatever the others are.
+        words = [f"^{word} " for word in ("table", "view", "type", "index", "rule", "role")]
+        keyed = {
+            "type": "object",
+            "patternProperties": {word: {"maxLength": i} for i, word in enumerate(words)},
+            "additionalProperties": {"type": "null"},
+        }
+        starts = [schema_module._search(word) for word in words]
+        written = {start: compile_schema({"maxLength": i}) for i, start in enumerate(starts)} | {
+            intersection(str, *map(complement, starts)): None
+        }
+        compiler = Compiler(keyed)
+        assert compiler.compile(keyed) == Validator(written)
+        assert compiler.opaque == set()
+
+    def test_an_empty_clause_is_left_out_of_a_record_split_by_patterns(self):
+        # A key under a schema of no value is one the record does not expect.
+        s = compile_schema(
+            {
+                "type": "object",
+                "patternProperties": {"^a": False, "^b": {"type": "null"}},
+                "additionalProperties": False,
+            }
+        )
+        assert s == Validator({schema_module._search("^b"): None})
+
     def test_equal_schemas_of_several_patterns_are_one_set_of_keys(self):
         # The largest schema comes first, and the rest in the order written.
         big = {"type": "object", "properties": {"k": _STR}}
         keyed = {"patternProperties": {"a": _INT, "b": _STR, "c": dict(_INT), "d": big, "e": _INT}}
         read = schema_module._patterns(Compiler(keyed), keyed)
         assert [part.schema for part in read] == [big, _INT, _STR]
+        assert [part.openings for part in read] == [("",), ("", "", ""), ("",)]
         assert [read[1].keys.is_valid(key) for key in "abcde"] == [True, False, True, False, True]
 
     @pytest.mark.parametrize("cells", [0, 4])
+    @pytest.mark.parametrize(
+        "patterns",
+        [
+            ["^a", "b$", "c", "^.$", "d|e", "^[a-c]+$"],
+            ["^ab", "^b", "^c$", "^cc$", r"^d\?", "^z", "^q(q|z)?"],
+        ],
+        ids=["sharing keys", "apart"],
+    )
     def test_a_key_takes_each_schema_the_keywords_give_it_by_records_and_by_cells(
-        self, cells, monkeypatch
+        self, cells, patterns, monkeypatch
     ):
         # 60 schemas of three to six patterns, beside `properties`, `required` and, in four of
         # five, `additionalProperties`, on 40 objects each against the second implementation;
         # seed 5. A key ending in `?` is one the record literal does not write as required.
         monkeypatch.setattr(schema_module, "_CELLS_FROM", cells)
-        patterns = ["^a", "b$", "c", "^.$", "d|e", "^[a-c]+$"]
         rng = random.Random(5)
         subs = [True, False, _INT, _STR, {"minimum": 3}, {"type": ["integer", "string"]}]
         keys = ["a", "b", "c", "ab", "abc", "z", "q", "cc", "d", "dd", "a?", "q?"]

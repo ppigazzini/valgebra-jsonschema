@@ -168,14 +168,23 @@ named.
   each answer by the two sets, which hash and compare by their normal form, so equal sets built
   apart ask once (`test_a_one_of_written_twice_asks_once_whether_its_branches_meet`).
   `cityjson.min.schema.json` asks 58,656 pairs, 728 of them distinct.
+- **Two branches that share a small value are known to meet.** A meet that is not empty can be the
+  longest for valgebra to read, so `_meets` tries `{}` and `[{}]` first (`SAMPLES`,
+  `test_a_pair_holding_one_sample_meets_with_valgebra_not_asked`). A branch of objects naming a
+  required key holds neither and is not tried: the first value a set is asked of has valgebra build
+  what its walk reads (`Compiler.may_hold_a_sample`). None is tried once a predicate stands that
+  compiles its subschema when first asked
+  (`test_a_predicate_compiling_its_subschema_when_asked_is_tried_on_no_sample`). `travis.json`
+  compiles in 0.45 of the instructions, and `pyrseas-0.8.json`, whose patterns are built for the
+  trial, in 1.04.
 - **A schema and its body are read in one pass.** A `oneOf` branch is used whole and complemented
   without the universe, and two passes would compile one nested d deep 2ᵈ times
   (`Compiler.compile_with_body`).
 - **A set beside a predicate holds only what its siblings admit.** Every relation and every `oneOf`
   around `uniqueItems` reads the repeated lists it leaves out, so it leaves out those of the kinds
   `items` names (`_repeating`, `test_a_list_of_any_items_may_repeat_one` in
-  `tests/test_properties.py`). `travis.json` compiles in half the time that leaving out every kind
-  takes.
+  `tests/test_properties.py`). `sarif-2.1.0.json` compiles in 0.67 of the instructions that leaving
+  out every kind takes.
 - **A reference is followed once.** Where one points from each base (`_locate`), which references a
   subtree holds (`test_a_chain_of_references_reads_each_subtree_once`), the root's draft, nesting
   and dialect (`test_a_root_compiled_again_as_a_target_is_read_once`), and the walk to a failure's
@@ -224,8 +233,8 @@ named.
 ## Measured and not taken
 
 - **Kinds read through the branches of `items`.** `uniqueItems` beside an `items` of `anyOf` leaves
-  out a repeat of every kind. Reading the branches' kinds moves no schema of the corpus: one known
-  repeat costs `travis.json` what six do.
+  out a repeat of every kind. Reading the branches' kinds moves no schema of the corpus: with one
+  kind left out in place of six, `travis.json` takes 4% fewer instructions.
 - **A memo of the shapes checked**, by the identity of each schema object: 3.9% fewer instructions
   on `cloudformation.schema.json`, whose objects compile three times, and 1.0% more on the corpus
   without its heaviest schemas, whose objects compile once.

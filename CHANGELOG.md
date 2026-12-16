@@ -60,9 +60,13 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 - A list whose every item is in `contains` meets a `minContains` in 0.19 µs where it took 0.45, with
   no callback. Where a predicate counts still, the sets read beside it, which decide the relations
   above, cost up to 60 ns a check.
-- `travis.json` of JSONSchemaBench compiles in 14 ms where it took 5, and `sarif-2.1.0.json` in 27
-  where it took 23: each `oneOf` in them meets lists of unique items, and reads the repeats the
-  relations above are decided by. Over a fourth of the corpus a schema takes 1.7% longer.
+- A `oneOf` whose branches overlap compiles faster where two of them both hold `{}` or `[{}]`, which
+  shows that they meet with no question asked of valgebra: `o46658.json` of JSONSchemaBench takes
+  0.42 of the instructions it took.
+- `travis.json` of JSONSchemaBench compiles in 1.1 times the instructions it took, and
+  `sarif-2.1.0.json` in 1.2: the lists that repeat an item are sets there, for the relations above.
+  `pyrseas-0.8.json` takes 3.3 times, its objects of six and nine patterns being sets and not
+  predicates. Over a fourth of the corpus a compile takes 0.4% more.
 
 ### Security
 

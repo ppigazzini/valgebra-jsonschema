@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from itertools import combinations
-from typing import Annotated, Any, TypedDict
+from typing import Annotated, Any, Final, TypedDict
 
 from annotated_types import Len, Predicate
 from valgebra import (
@@ -106,11 +106,16 @@ def has(key: str) -> Validator[Any]:
 #: one key.
 Asked = dict[tuple[Validator[Any], Validator[Any]], bool]
 
+#: Values a branch naming no required key admits: between them they lie in nearly every pair of
+#: branches of real schemas that some small value shows meeting.
+SAMPLES: Final[tuple[object, ...]] = ({}, [{}])
+
 
 def exactly_one(
     *branches: Validator[Any],
     complemented: Sequence[Validator[Any]],
     asked: Asked,
+    sampled: Sequence[bool],
 ) -> Validator[Any]:
     """Return the values in exactly one branch: each branch minus every other it may meet.
 
@@ -124,10 +129,13 @@ def exactly_one(
     ``complemented`` holds the set each branch is complemented as: one that agrees with it on
     every value a branch holds. ``asked`` holds the pairs asked before and takes the ones
     asked here: a pair of two equal sets, asked in the same order, is the same question
-    (`_meets`), whether the two were built once or at each use.
+    (`_meets`), whether the two were built once or at each use. ``sampled`` says of each
+    branch whether one of `SAMPLES` may lie in it: two that are so are tried on them first.
     """
     meet = {
-        (i, j): _meets(branches[i], branches[j], asked)
+        (i, j): _meets(
+            branches[i], branches[j], asked, SAMPLES if sampled[i] and sampled[j] else ()
+        )
         for i, j in combinations(range(len(branches)), 2)
     }
     return union(
@@ -145,8 +153,15 @@ def exactly_one(
     )
 
 
-def _meets(a: Validator[Any], b: Validator[Any], asked: Asked) -> bool:
+def _meets(
+    a: Validator[Any], b: Validator[Any], asked: Asked, samples: Sequence[object] = ()
+) -> bool:
     """Return whether valgebra leaves ``a & b`` possibly nonempty, asking once a pair of sets.
+
+    A value of ``samples`` both hold shows that they meet, and valgebra is not asked: a pair
+    that meets is the one it may spend longest on, reading the sets of both. Where a set holds
+    a placeholder of a fixpoint still being built, a value may seem to lie in a set it does
+    not, and the pair keeps a complement, which leaves the set as it is.
 
     Two validators are equal where their normal forms are, and equal ones denote one set
     (valgebra's ``Validator.__eq__``), so a meet proved empty for one pair is empty for an
@@ -156,7 +171,10 @@ def _meets(a: Validator[Any], b: Validator[Any], asked: Asked) -> bool:
     """
     key = (a, b)
     if key not in asked:
-        asked[key] = not intersection(a, b).is_empty()
+        asked[key] = (
+            any(a.is_valid(value) and b.is_valid(value) for value in samples)
+            or not intersection(a, b).is_empty()
+        )
     return asked[key]
 
 

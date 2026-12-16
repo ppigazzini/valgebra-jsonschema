@@ -603,6 +603,22 @@ class Compiler:
         self.by_clauses_read = True
         return self._by_clauses
 
+    def may_hold_a_sample(self, schema: object) -> bool:
+        """Return whether a value of `SAMPLES` may lie in ``schema``, or in what its ``$ref`` names.
+
+        A schema of objects naming a required key holds none, and most branches of a ``oneOf``
+        are such: they are not tried, since the first value a set is asked of has valgebra
+        build what its walk reads, each pattern among it. A registered keyword's test is the
+        caller's, and runs on no value the caller did not give.
+        """
+        if self.keywords:
+            return False
+        if isinstance(schema, dict) and "$ref" in schema:
+            schema, _ = self._locate(schema["$ref"], _within(self._bases[-1], schema))
+        return not (
+            isinstance(schema, dict) and schema.get("type") == "object" and schema.get("required")
+        )
+
     def guard(self, family: str, refined: object) -> Validator[Any]:
         """Return the values outside the family's kind, or ``refined`` ones.
 
@@ -3552,6 +3568,7 @@ def _one_of(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
         *(whole for whole, _ in compiled),
         complemented=[body for _, body in compiled],
         asked=c.asked,
+        sampled=[c.may_hold_a_sample(sub) for sub in s["oneOf"]],
     )
 
 

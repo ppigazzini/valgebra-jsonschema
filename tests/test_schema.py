@@ -29,8 +29,9 @@ from valgebra_jsonschema import (
     length,
     spellings,
 )
+from valgebra_jsonschema import _valgebra as valgebra_module
 from valgebra_jsonschema import schema as schema_module
-from valgebra_jsonschema._valgebra import Asked, _meets
+from valgebra_jsonschema._valgebra import SAMPLES, Asked, _meets
 from valgebra_jsonschema.schema import (
     ANNOTATIONS,
     ARRAY,
@@ -2911,6 +2912,94 @@ def test_a_pair_asked_before_is_answered_as_it_was_kept():
     assert _meets(compile_schema({"type": "string"}), compile_schema({"type": "integer"}), asked)
     assert not _meets(number, text, asked)
     assert asked == {(text, number): True, (number, text): False}
+
+
+def test_a_pair_holding_one_sample_meets_with_valgebra_not_asked(monkeypatch):
+    # `{}` lies in both of the first pair and `[{}]` in both of the second; no sample lies in
+    # both of the third, so valgebra is asked, and finds `{"a": 1}`.
+    pairs = [
+        ({"minProperties": 0}, {"type": "object"}),
+        ({"type": "array", "minItems": 1}, {"type": "array", "uniqueItems": True}),
+        ({"type": "object"}, {"type": "object", "required": ["a"]}),
+    ]
+    sets = [(compile_schema(a), compile_schema(b)) for a, b in pairs]
+    built = []
+    meet = valgebra_module.intersection
+    monkeypatch.setattr(
+        valgebra_module, "intersection", lambda *parts: built.append(parts) or meet(*parts)
+    )
+    assert [_meets(a, b, {}, SAMPLES) for a, b in sets] == [True, True, True]
+    assert built == [sets[2]]
+
+
+@pytest.mark.parametrize(
+    ("branch", "may"),
+    [
+        ({"type": "object", "required": ["a"]}, False),
+        ({"$ref": "#/$defs/needs"}, False),
+        ({"type": "object", "required": []}, True),
+        ({"type": "object"}, True),
+        ({"required": ["a"]}, True),
+        ({"$ref": "#/$defs/free"}, True),
+        (True, True),
+    ],
+)
+def test_a_branch_of_objects_naming_a_required_key_is_tried_on_no_sample(branch, may):
+    defs = {"needs": {"type": "object", "required": ["a"]}, "free": {"type": "object"}}
+    root = {"$defs": defs, "oneOf": [branch, {"type": "null"}]}
+    assert Compiler(root).may_hold_a_sample(branch) is may
+    if not may:
+        assert not any(compile_schema({**branch, "$defs": defs}).is_valid(v) for v in SAMPLES)
+
+
+def test_a_pair_is_tried_on_the_samples_only_where_both_branches_may_hold_one(monkeypatch):
+    given = []
+    meets = valgebra_module._meets
+    monkeypatch.setattr(
+        valgebra_module,
+        "_meets",
+        lambda a, b, asked, samples: given.append(samples) or meets(a, b, asked, samples),
+    )
+    needs = {"type": "object", "required": ["a"]}
+    compile_schema({"oneOf": [{"type": "object"}, {"minProperties": 1}, needs]})
+    assert given == [SAMPLES, (), ()]
+
+
+def test_a_registered_keyword_is_tested_on_no_sample():
+    # The caller's test runs on the values the caller checks, and not while a schema compiles.
+    seen = []
+    keyword = Keyword("object", lambda _, value: seen.append(value) or True)
+    root = {"oneOf": [{"x-size": 1}, {"type": "object", "x-size": 2}]}
+    s = compile_schema(root, keywords={"x-size": keyword})
+    assert seen == []
+    assert not s.is_valid({"a": 1})
+    assert seen
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"oneOf": [{"type": "object"}, {"minProperties": 1}, {"type": "array"}]},
+        {"oneOf": [{"uniqueItems": True}, {"type": "array", "contains": {"type": "object"}}]},
+        {
+            "$defs": {"t": {"oneOf": [{"type": "object"}, {"items": {"$ref": "#/$defs/t"}}]}},
+            "$ref": "#/$defs/t",
+        },
+        {
+            "$defs": {
+                "t": {"oneOf": [{"not": {"$ref": "#/$defs/u"}}, {"type": "object"}]},
+                "u": {"type": "array", "items": {"$ref": "#/$defs/t"}},
+            },
+            "$ref": "#/$defs/t",
+        },
+    ],
+    ids=["kinds", "predicates", "fixpoint", "complement of a fixpoint"],
+)
+def test_a_one_of_is_one_set_whether_or_not_its_branches_are_tried(monkeypatch, schema):
+    # The last two try a branch holding a placeholder of a fixpoint still being built.
+    tried = compile_schema(schema)
+    monkeypatch.setattr(valgebra_module, "SAMPLES", ())
+    assert compile_schema(schema) == tried
 
 
 def test_a_one_of_written_twice_asks_once_whether_its_branches_meet():

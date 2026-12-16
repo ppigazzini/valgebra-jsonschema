@@ -48,9 +48,10 @@ Six conditions stand between a dispatch and an upload, each a job, a step or a j
 - **`confirm_version` equals the built version**, and an empty input aborts.
 - **The ref is `main`**, and each environment admits `main` alone
   ([below](#what-the-repository-and-the-indexes-hold)).
-- **`ci.yml` passed on the commit.** A push run of it on `main`, at this very commit,
-  concluded in success; a failed, canceled or unfinished run, none at all, or an API that does
-  not answer refuses. So step 3 waits for the push of step 2 to go green.
+- **`ci.yml` passed on the commit.** A push run of it at this very commit concluded in success; a
+  failed, canceled or unfinished run, none at all, or an API that does not answer refuses. A run
+  on `github_ci` counts, since the commit, and the copy of `ci.yml` its run read, is the same. So
+  step 3 waits for the push of step 2 to go green.
 - **The version is absent from the index.** Only a definitive 404 for it proceeds: a 200 is a
   re-publish, and any other answer leaves the question open. A version the index names as its
   latest is refused as well.
@@ -90,9 +91,8 @@ window is `git log --oneline "v$LAST"..HEAD`.
 **A push, a dispatch, a tag and an advisory each wait for the maintainer's word.** A word given
 for one is not given for the next, and a request to run the tests is a word for `github_ci`,
 never for `main`: a push to `main` deploys the site and puts the changelog's `Security` entries in
-public. A push to `github_ci` runs the same jobs on a branch, where the publish job reads none of
-them, and a dispatch of `ci.yml` runs them with the night's mutation sweep in place of the push's,
-or with none where `nightly` is cleared.
+public. A push to `github_ci` runs the same jobs on a branch, and a dispatch of `ci.yml` runs them
+with the night's mutation sweep in place of the push's, or with none where `nightly` is cleared.
 
 **Dependencies, tools and actions**, in one `build` commit. Each moves to its latest tagged
 release; the commit names each one held back, and why, and each one younger than the week

@@ -182,10 +182,10 @@ jobs:
     needs: [build, smoke]
     runs-on: ubuntu-26.04
     timeout-minutes: 10
-    # A dry run uploads nothing, and a dispatch from another branch cannot publish a commit the
-    # push lanes never read on `main`. A dispatch from a branch runs that branch's copy of this
-    # file, which can drop the condition, so each environment admits `main` alone as well: a
-    # rule of the repository's settings, which no branch edits.
+    # A dry run uploads nothing, and a dispatch from another branch publishes no commit. A
+    # dispatch from a branch runs that branch's copy of this file, which can drop the condition,
+    # so each environment admits `main` alone as well: a rule of the repository's settings, which
+    # no branch edits.
     if: ${{ inputs.publish_target != 'none' && github.ref == 'refs/heads/main' }}
     # The environment named after the index is the one its trusted publisher names: PyPI and
     # TestPyPI each trust this workflow file in it.
@@ -198,14 +198,15 @@ jobs:
       contents: read
     steps:
       - name: Refuse a commit the push lanes have not passed
-        # The commit is one `ci.yml` passed on `main`: a push run of it on this very commit
-        # concluded in success. A failed, canceled or unfinished run, none at all, or an API
-        # that does not answer refuses.
+        # The commit is one `ci.yml` passed: a push run of it on this very commit concluded in
+        # success. A failed, canceled or unfinished run, none at all, or an API that does not
+        # answer refuses. A push run on `github_ci` counts as one on `main`, since the commit, and
+        # with it the copy of `ci.yml` the run read, is the same.
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          passed="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&branch=main&event=push&status=success&per_page=1" --jq .total_count)"
+          passed="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=push&status=success&per_page=1" --jq .total_count)"
           if [ "$passed" -lt 1 ]; then
             echo "::error::ci.yml has no successful push run on $GITHUB_SHA"; exit 1
           fi

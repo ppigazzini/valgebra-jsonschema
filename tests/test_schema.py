@@ -9,7 +9,7 @@ import random
 import re
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import replace
 from fractions import Fraction
 from typing import Annotated, Any, ClassVar
@@ -29,9 +29,8 @@ from valgebra_jsonschema import (
     length,
     spellings,
 )
-from valgebra_jsonschema import _valgebra as valgebra_module
 from valgebra_jsonschema import schema as schema_module
-from valgebra_jsonschema._valgebra import SAMPLES, Asked, _meets
+from valgebra_jsonschema._valgebra import Asked, _meets
 from valgebra_jsonschema.schema import (
     ANNOTATIONS,
     ARRAY,
@@ -508,6 +507,20 @@ class TestUnevaluated:
         assert compiler.opaque == {"uniqueItems"}
         assert s.is_valid([1, 2])
         assert not s.is_valid([1, 1.0])
+
+    def test_the_set_of_unique_items_is_built_once_for_the_values_items_names(self):
+        # Beside two `items` of one type the keyword is one set, and `items` narrows what the
+        # predicate is known to refuse to lists those `items` admit.
+        def keyword(items: object) -> Validator[Any]:
+            return compile_schema({"uniqueItems": True, "items": items})
+
+        assert keyword({"type": "string"}) == keyword({"type": "string", "title": "t"})
+        twice = [[""] * 2, [0] * 2, [None] * 2]
+        for items, inside in (({"type": "string"}, [False]), ({"enum": ["", 0]}, [False, False])):
+            assert [keyword(items).is_valid(v) for v in twice[: len(inside)]] == inside
+        both = compile_schema({"type": "array", "uniqueItems": True, "items": {"type": ["string"]}})
+        assert not both.is_valid(["a", "a"])
+        assert both.is_valid(["a", "b"])
 
     def test_a_count_of_contained_items_is_named_as_the_opaque_keyword_pair(self):
         compiler = Compiler({"contains": _INT, "minContains": 2})
@@ -1401,7 +1414,7 @@ class TestUniverse:
         keyed = {"type": "object", "patternProperties": {"^a": {"type": "string"}}}
         starts = schema_module._search("^a")
         others = intersection(str, complement(starts))
-        split = Validator({intersection(str, starts): str, others: JSON})
+        split = Validator({starts: str, others: JSON})
         assert compile_schema(keyed) == split
         # A predicate is asked of every `dict`, so the kind is met beside it.
         predicate = Compiler(keyed, by_clauses=False).compile(keyed)
@@ -1966,12 +1979,13 @@ def test_a_definition_built_inside_another_fixpoint_is_built_again_outside_it():
 
 
 _SHORT = {"type": "string", "maxLength": 3}
-_NATURAL = {"type": "integer", "minimum": 0}
+#: Neither holds the empty string for certain, so the text leaves the pair to valgebra.
+_LONG = {"type": "string", "minLength": 2}
 _PICK = {"oneOf": [{"$ref": "#/$defs/T"}, {"$ref": "#/$defs/U"}]}
 _RESOURCE = {
     "$id": "http://e/r",
     "$dynamicAnchor": "n",
-    "$defs": {"T": _SHORT, "U": _NATURAL},
+    "$defs": {"T": _SHORT, "U": _LONG},
     "properties": {"self": {"$dynamicRef": "#n"}, "inner": _PICK},
 }
 
@@ -1982,7 +1996,7 @@ _RESOURCE = {
         {
             # `#c` builds the index between the two uses, which reads the dynamic anchor
             # of the targets' resource; outside the dynamic scope no anchor keys a target.
-            "$defs": {"T": {"$dynamicAnchor": "x", **_SHORT}, "U": _NATURAL, "c": {"$anchor": "c"}},
+            "$defs": {"T": {"$dynamicAnchor": "x", **_SHORT}, "U": _LONG, "c": {"$anchor": "c"}},
             "properties": {"p": _PICK, "q": {"$ref": "#c"}, "r": _PICK},
         },
         {
@@ -1993,7 +2007,7 @@ _RESOURCE = {
                     "properties": {"self": {"$ref": "#/$defs/F"}, "pick": _PICK},
                 },
                 "T": _SHORT,
-                "U": _NATURAL,
+                "U": _LONG,
             },
             "properties": {"f": {"$ref": "#/$defs/F"}, "g": _PICK},
         },
@@ -2040,6 +2054,140 @@ def test_a_schema_its_values_pin_is_not_met_with_the_universe_again(schema):
     # keywords' meet alone, its body.
     compiler = Compiler(schema)
     assert compiler.compile(schema) == compiler.compile_body(schema)
+
+
+def test_the_largest_operand_is_handed_to_valgebra_first():
+    # valgebra writes again every node of an operand that is not the first, and the set is one
+    # either way: of two of one size, the first written stays first.
+    big = {"type": "object", "properties": {"k": _STR, "l": _STR}}
+    small, other = {"minimum": 1}, {"maximum": 9}
+    compiler = Compiler({})
+    assert compiler.all_of([small, big, other]) == [
+        compile_schema(big),
+        compiler.compile(small),
+        compiler.compile(other),
+    ]
+    record, size = compiler.named({"a": small, "b": big, "c": other, "d": big}, ["b"])
+    assert list(record) == ["b", "a?", "c?", "d?"]
+    assert size == 3
+    assert list(compiler.named({"a": big, "b": small}, [])[0]) == ["a?", "b?"]
+    assert compiler.named({}, []) == ({}, 0)
+    parts, _ = compiler._parts({"minimum": 1, "properties": {"b": big}, "maxLength": 2})
+    alone = [{"properties": {"b": big}}, {"minimum": 1}, {"maxLength": 2}]
+    assert parts == [compiler._parts(schema)[0][0] for schema in alone]
+
+
+def test_a_reference_counts_as_the_set_it_names():
+    # A set kept for a second use counts there as it did where it was built, so the part
+    # holding it is the largest at both.
+    big = {"type": "object", "properties": {"k": _STR, "l": _STR}}
+    compiler = Compiler({"$defs": {"big": big}})
+    sizes = []
+    for _ in range(2):
+        before = compiler.compiled
+        compiler.compile({"allOf": [{"minimum": 1}, {"$ref": "#/$defs/big"}]})
+        sizes.append(compiler.compiled - before)
+    assert sizes == [6, 6]
+
+
+@pytest.mark.parametrize(
+    ("schema", "words"),
+    [
+        ({"type": "text"}, "keyword 'type' holds 'text', as no schema may"),
+        ({"type": ["string", "string"]}, "keyword 'type' holds .*, as no schema may"),
+        ({"type": None}, "keyword 'type' holds None, as no schema may"),
+        ({"type": []}, "keyword 'type' holds .*, as no schema may"),
+        ({"$ref": 1}, "keyword '\\$ref' holds 1, as no schema may"),
+        ({"$ref": "#/$defs/none", "title": "t"}, "none"),
+    ],
+)
+def test_a_type_or_a_reference_alone_is_refused_as_beside_another_keyword(schema, words):
+    for nested in ({"properties": {"a": schema}}, {"properties": {"a": {"minimum": 1, **schema}}}):
+        with pytest.raises(Unsupported, match=words):
+            compile_schema(nested)
+
+
+def test_a_type_alone_is_the_set_kept_for_it():
+    compiler = Compiler({"$defs": {"t": _STR}})
+    beside = {"title": "t", "description": "d", "default": 1, "examples": [1], "format": "date"}
+    compiler.compile({"allOf": [{"type": "string"}]})
+    for schema, kept in (
+        ({"type": "string", **beside}, schema_module.KINDS["string"]),
+        ({**beside}, JSON),
+        ({"type": ["string", "null"]}, schema_module._any_of_kinds(("string", "null"))),
+    ):
+        assert compiler._at_once(schema) is kept
+    asserting = Compiler({}, assert_format=True)
+    assert asserting._at_once({"type": "string", "format": "date"}) is None
+    assert asserting._at_once({"type": "string"}) is schema_module.KINDS["string"]
+    assert compiler._at_once({"type": "string", "minLength": 1}) is None
+
+
+def test_a_chain_of_references_nests_as_deep_as_any_other_keyword():
+    def chain(n: int) -> dict[str, Any]:
+        defs = {f"d{i}": {"$ref": f"#/$defs/d{i + 1}"} for i in range(n)}
+        return {"$defs": {**defs, f"d{n}": _STR}, "$ref": "#/$defs/d0"}
+
+    # The root is a level, and so is each reference, and the string the last one names.
+    most = schema_module.MAX_SCHEMA_DEPTH - 2
+    assert compile_schema(chain(most)) == compile_schema(_STR)
+    with pytest.raises(Unsupported, match="the schema nests past"):
+        compile_schema(chain(most + 1))
+
+
+def test_an_id_that_is_no_uri_is_refused_wherever_it_stands():
+    bad = {"$id": "http://[x", "minimum": 1}
+    for schema in (bad, {"properties": {"a": bad}}, {"not": bad}):
+        with pytest.raises(Unsupported, match="Invalid IPv6 URL"):
+            Compiler({"$id": "http://e/r"}).compile(schema)
+
+
+def test_what_reads_a_schema_names_each_group_once_and_no_annotation():
+    schema = {
+        "title": "t",
+        "maximum": 2,
+        "x-mine": 1,
+        "minimum": 1,
+        "required": ["a"],
+        "type": "number",
+        "properties": {},
+    }
+    read = schema_module._checked(schema)
+    assert read == [
+        schema_module._READS["minimum"],
+        "x-mine",
+        schema_module._READS["required"],
+        "type",
+    ]
+    assert len(set(read)) == 4
+
+
+def test_each_reference_is_read_once_with_the_base_around_it():
+    inner = {"$id": "in", "$ref": "#x", "items": [{"$ref": "#y"}]}
+    node = {
+        "$id": "http://e/out",
+        "allOf": [{"$ref": "#x"}, {"$ref": "#x"}, {"$dynamicRef": "#d"}],
+        "properties": {"a": inner, "$ref": {"$ref": "#z"}},
+        "enum": [1, "s", None],
+    }
+    assert set(schema_module._references(node, "http://e/root")) == {
+        ("#x", "http://e/out"),
+        ("#d", "http://e/out"),
+        ("#z", "http://e/out"),
+        ("#x", "http://e/in"),
+        ("#y", "http://e/in"),
+    }
+
+
+def test_an_older_schema_whose_meaning_no_draft_changed_is_the_same_object():
+    unchanged = {"type": "string", "minLength": 1, "enum": ["a"]}
+    schema = {"properties": {"a": unchanged, "b": {"items": [unchanged]}}}
+    for draft in (4, 6, 7, schema_module.DRAFT2019):
+        read: Any = upgrade(schema, draft)
+        assert read["properties"]["a"] is unchanged
+        assert read["properties"]["b"] == {"prefixItems": [unchanged]}
+        assert read["properties"]["b"]["prefixItems"][0] is unchanged
+        assert upgrade(unchanged, draft) is unchanged
 
 
 def test_an_anchor_and_an_annotation_are_neither_compiled_nor_recorded_as_ignored():
@@ -3053,95 +3201,6 @@ def test_a_pair_asked_before_is_answered_as_it_was_kept():
     assert asked == {(text, number): True, (number, text): False}
 
 
-def test_a_pair_holding_one_sample_meets_with_valgebra_not_asked(monkeypatch):
-    # `{}` lies in both of the first pair and `[{}]` in both of the second; no sample lies in
-    # both of the third, so valgebra is asked, and finds `{"a": 1}`.
-    pairs = [
-        ({"minProperties": 0}, {"type": "object"}),
-        ({"type": "array", "minItems": 1}, {"type": "array", "uniqueItems": True}),
-        ({"type": "object"}, {"type": "object", "required": ["a"]}),
-    ]
-    sets = [(compile_schema(a), compile_schema(b)) for a, b in pairs]
-    built = []
-    meet = valgebra_module.intersection
-    monkeypatch.setattr(
-        valgebra_module, "intersection", lambda *parts: built.append(parts) or meet(*parts)
-    )
-    assert [_meets(a, b, {}, SAMPLES) for a, b in sets] == [True, True, True]
-    assert built == [sets[2]]
-
-
-@pytest.mark.parametrize(
-    ("branch", "may"),
-    [
-        ({"type": "object", "required": ["a"]}, False),
-        ({"$ref": "#/$defs/needs"}, False),
-        ({"type": "object", "required": []}, True),
-        ({"type": "object"}, True),
-        ({"required": ["a"]}, True),
-        ({"$ref": "#/$defs/free"}, True),
-        (True, True),
-    ],
-)
-def test_a_branch_of_objects_naming_a_required_key_is_tried_on_no_sample(branch, may):
-    defs = {"needs": {"type": "object", "required": ["a"]}, "free": {"type": "object"}}
-    root = {"$defs": defs, "oneOf": [branch, {"type": "null"}]}
-    assert Compiler(root).may_hold_a_sample(branch) is may
-    if not may:
-        assert not any(compile_schema({**branch, "$defs": defs}).is_valid(v) for v in SAMPLES)
-
-
-def test_a_branch_s_reference_is_read_under_the_base_the_branch_sets():
-    # The branch's `$id` starts a resource, whose own `$defs` its reference names.
-    needs = {"o": {"type": "object", "required": ["a"]}}
-    branch = {"$id": "https://example.test/in", "$ref": "#/$defs/o", "$defs": needs}
-    root = {"$defs": {"o": {"type": "object"}}, "oneOf": [branch, {"type": "null"}]}
-    assert not Compiler(root).may_hold_a_sample(branch)
-
-
-def test_a_predicate_over_a_schema_that_reaches_no_fixpoint_stops_no_sample():
-    compiler = Compiler({})
-    compiler.compile_closed({"type": "integer"})
-    assert compiler.may_hold_a_sample({})
-
-
-def test_a_pair_is_tried_on_the_samples_only_where_both_branches_may_hold_one(monkeypatch):
-    given = []
-    meets = valgebra_module._meets
-    monkeypatch.setattr(
-        valgebra_module,
-        "_meets",
-        lambda a, b, asked, samples: given.append(samples) or meets(a, b, asked, samples),
-    )
-    needs = {"type": "object", "required": ["a"]}
-    compile_schema({"oneOf": [{"type": "object"}, {"minProperties": 1}, needs]})
-    assert given == [SAMPLES, (), ()]
-
-
-@pytest.mark.parametrize("by_clauses", [True, False])
-@pytest.mark.parametrize(
-    "branch",
-    [
-        {"type": "array", "contains": {"$ref": "#/$defs/t"}, "maxContains": 1},
-        {"type": "object", "patternProperties": {"^a": {"$ref": "#/$defs/t"}}},
-        {"type": "array", "items": {"patternProperties": {"^a": {"$ref": "#/$defs/t"}}}},
-    ],
-    ids=["contains", "patternProperties", "below items"],
-)
-def test_a_predicate_compiling_its_subschema_when_asked_is_tried_on_no_sample(
-    monkeypatch, branch, by_clauses
-):
-    # The predicate reads the definition the `oneOf` stands in. Tried, it compiles that
-    # definition again, whose `oneOf` tries it again.
-    defs = {"t": {"oneOf": [branch, {"type": ["array", "object"]}]}}
-    root = {"$defs": defs, "$ref": "#/$defs/t"}
-    tried = Compiler(root, by_clauses=by_clauses).compile(root)
-    monkeypatch.setattr(valgebra_module, "SAMPLES", ())
-    untried = Compiler(root, by_clauses=by_clauses).compile(root)
-    values = [{}, [], [{}], [[], []], {"a": {}}, {"a": 1}, [{"a": {}}], [{"a": 1}], None]
-    assert [tried.is_valid(v) for v in values] == [untried.is_valid(v) for v in values]
-
-
 def test_a_registered_keyword_is_tested_on_no_sample():
     # The caller's test runs on the values the caller checks, and not while a schema compiles.
     seen = []
@@ -3153,55 +3212,28 @@ def test_a_registered_keyword_is_tested_on_no_sample():
     assert seen
 
 
-@pytest.mark.parametrize(
-    "schema",
-    [
-        {"oneOf": [{"type": "object"}, {"minProperties": 1}, {"type": "array"}]},
-        {"oneOf": [{"uniqueItems": True}, {"type": "array", "contains": {"type": "object"}}]},
-        {
-            "$defs": {"t": {"oneOf": [{"type": "object"}, {"items": {"$ref": "#/$defs/t"}}]}},
-            "$ref": "#/$defs/t",
-        },
-        {
-            "$defs": {
-                "t": {"oneOf": [{"not": {"$ref": "#/$defs/u"}}, {"type": "object"}]},
-                "u": {"type": "array", "items": {"$ref": "#/$defs/t"}},
-            },
-            "$ref": "#/$defs/t",
-        },
-    ],
-    ids=["kinds", "predicates", "fixpoint", "complement of a fixpoint"],
-)
-def test_a_one_of_is_one_set_whether_or_not_its_branches_are_tried(monkeypatch, schema):
-    # The last two try a branch holding a placeholder of a fixpoint still being built.
-    tried = compile_schema(schema)
-    monkeypatch.setattr(valgebra_module, "SAMPLES", ())
-    assert compile_schema(schema) == tried
-
-
 def test_a_one_of_written_twice_asks_once_whether_its_branches_meet():
     # The two `oneOf`s compile apart, to equal sets: the second asks the first one's question.
-    one_of = {"oneOf": [{"type": "object", "required": ["a"]}, {"required": ["b"]}]}
+    one_of = {"oneOf": [{"type": "string", "maxLength": 2}, {"type": "string", "minLength": 2}]}
     root = {"properties": {"x": one_of, "y": json.loads(json.dumps(one_of))}}
     compiler = Compiler(root)
     s = compiler.compile(root)
     assert len(compiler.asked) == 1
-    assert s.is_valid({"x": {"a": 1}, "y": {"b": 1}})
-    assert not s.is_valid({"y": {"a": 1, "b": 1}})
+    assert s.is_valid({"x": "a", "y": "abc"})
+    assert not s.is_valid({"y": "ab"})
 
 
 def test_a_one_of_naming_two_targets_asks_once_whether_they_meet():
     # Each use of a reference is the one set compiled for its target, so the second `oneOf`
     # is the first one's question, and the two compile to one set.
-    a = {"type": "object", "required": ["a"]}
-    b = {"type": "object", "required": ["b"]}
+    a, b = {"type": "string", "maxLength": 2}, {"type": "string", "minLength": 2}
     one_of = {"oneOf": [{"$ref": "#/$defs/a"}, {"$ref": "#/$defs/b"}]}
     root = {"$defs": {"a": a, "b": b}, "properties": {"x": one_of, "y": one_of}}
     compiler = Compiler(root)
     s = compiler.compile(root)
     assert len(compiler.asked) == 1
-    assert s.is_valid({"x": {"a": 1}, "y": {"b": 1}})
-    assert not s.is_valid({"x": {"a": 1, "b": 1}})
+    assert s.is_valid({"x": "a", "y": "abc"})
+    assert not s.is_valid({"x": "ab"})
 
 
 def test_a_one_of_nested_in_its_disjoint_branches_stays_under_the_node_bound():
@@ -3236,7 +3268,7 @@ def test_a_chain_of_references_reads_each_subtree_once(monkeypatch: pytest.Monke
     reads: list[object] = []
     read = schema_module._references
 
-    def counted(node: object, base: str) -> list[str]:
+    def counted(node: object, base: str) -> Iterable[tuple[str, str]]:
         reads.append(node)
         return read(node, base)
 
@@ -4409,10 +4441,13 @@ _DEFINED = {
 
 
 def _patterned(depth: int, leaf: int = 0) -> dict[str, Any]:
-    """Return objects ``depth`` deep whose four patterns have each a value schema of its own."""
+    """Return objects ``depth`` deep whose four patterns have each a value schema of its own.
+
+    One key may match any two of them, so the keys split into sixteen cells a level.
+    """
     if depth == 0:
         return {"type": "string", "maxLength": leaf}
-    patterns = {f"^{c}": _patterned(depth - 1, 4 * leaf + i) for i, c in enumerate("abcd")}
+    patterns = {c: _patterned(depth - 1, 4 * leaf + i) for i, c in enumerate("abcd")}
     return {"type": "object", "patternProperties": patterns, "additionalProperties": False}
 
 
@@ -4421,13 +4456,13 @@ class TestPastTheLimit:
         ("schema", "options", "admitted", "refused"),
         [
             (
-                # Past the limit by clauses, `t`'s patterns are predicates, and `^b`'s
+                # Past the limit by clauses, `t`'s patterns are predicates, and `b`'s
                 # reaches `t` again, so it is compiled again at membership.
                 {
                     "$defs": {
                         "t": {
                             "type": "object",
-                            "patternProperties": {"^a": _patterned(3), "^b": {"$ref": "#/$defs/t"}},
+                            "patternProperties": {"a": _patterned(3), "b": {"$ref": "#/$defs/t"}},
                         }
                     },
                     "$ref": "#/$defs/t",
@@ -4709,6 +4744,14 @@ class TestKeys:
         assert merged.relation_to(compile_schema(level(0))) == "subset"
         assert compile_schema(level(0)).relation_to(merged) == "subset"
 
+    def test_equal_schemas_of_several_patterns_are_one_set_of_keys(self):
+        # The largest schema comes first, and the rest in the order written.
+        big = {"type": "object", "properties": {"k": _STR}}
+        keyed = {"patternProperties": {"a": _INT, "b": _STR, "c": dict(_INT), "d": big, "e": _INT}}
+        read = schema_module._patterns(Compiler(keyed), keyed)
+        assert [part.schema for part in read] == [big, _INT, _STR]
+        assert [read[1].keys.is_valid(key) for key in "abcde"] == [True, False, True, False, True]
+
     @pytest.mark.parametrize("cells", [0, 4])
     def test_a_key_takes_each_schema_the_keywords_give_it_by_records_and_by_cells(
         self, cells, monkeypatch
@@ -4717,8 +4760,8 @@ class TestKeys:
         # five, `additionalProperties`, on 40 objects each against the second implementation;
         # seed 5. A key ending in `?` is one the record literal does not write as required.
         monkeypatch.setattr(schema_module, "_CELLS_FROM", cells)
-        rng = random.Random(5)
         patterns = ["^a", "b$", "c", "^.$", "d|e", "^[a-c]+$"]
+        rng = random.Random(5)
         subs = [True, False, _INT, _STR, {"minimum": 3}, {"type": ["integer", "string"]}]
         keys = ["a", "b", "c", "ab", "abc", "z", "q", "cc", "d", "dd", "a?", "q?"]
         for _ in range(60):
@@ -5177,7 +5220,7 @@ class TestLocated:
         def searched(*_: object) -> list[tuple[str, str]]:
             raise AssertionError
 
-        monkeypatch.setattr(compiler, "keywords_failed", searched)
+        monkeypatch.setattr(Compiler, "keywords_failed", searched)
         for failure in refused:
             assert compiler.located(failure, deep) == dict(failure)
 
@@ -5440,13 +5483,13 @@ class TestLocated:
         with pytest.raises(ValidationError) as refused:
             compiler.compile(schema).validate({"pos": 2})
         walks: list[str] = []
-        walk = compiler._walk
+        walk = Compiler._walk
 
-        def counted(location: str) -> tuple[object, str | None]:
+        def counted(self: Compiler, location: str) -> tuple[object, str | None]:
             walks.append(location)
-            return walk(location)
+            return walk(self, location)
 
-        monkeypatch.setattr(compiler, "_walk", counted)
+        monkeypatch.setattr(Compiler, "_walk", counted)
         failure = refused.value.errors[0]
         first, second = (compiler.located(failure, {"pos": 2}) for _ in range(2))
         assert first == second

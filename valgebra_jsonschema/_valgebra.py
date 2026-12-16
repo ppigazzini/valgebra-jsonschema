@@ -13,9 +13,9 @@ as an ``annotated_types`` marker, the one constraint vocabulary it reads.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from itertools import combinations
-from typing import Annotated, Any, Final, TypedDict
+from typing import Annotated, Any, TypedDict
 
 from annotated_types import Len, Predicate
 from valgebra import (
@@ -106,78 +106,67 @@ def has(key: str) -> Validator[Any]:
 #: one key.
 Asked = dict[tuple[Validator[Any], Validator[Any]], bool]
 
-#: Values a branch naming no required key admits: between them they lie in nearly every pair of
-#: branches of real schemas that some small value shows meeting.
-SAMPLES: Final[tuple[object, ...]] = ({}, [{}])
-
 
 def exactly_one(
     *branches: Validator[Any],
     complemented: Sequence[Validator[Any]],
     asked: Asked,
-    sampled: Sequence[bool],
+    known: Callable[[int, int], bool | None],
 ) -> Validator[Any]:
     """Return the values in exactly one branch: each branch minus every other it may meet.
 
     ``oneOf`` is the union, over the branches, of each met with the complements of the others
     (Attouche et al. 2022, §3.5).
 
-    A branch valgebra proves disjoint from another holds none of its values, so ``b & ~o``
-    is ``b`` and the complement is left out. Spelled whole, each of ``n`` branches appears
-    ``n`` times, and a ``oneOf`` nested in its own branches multiplies a branch by ``n`` at
-    every level, past valgebra's node bound. A pair not proved disjoint keeps the
-    complement, and a placeholder of a fixpoint still being built is never proved empty,
-    so the set is the same either way.
+    A branch proved disjoint from another holds none of its values, so ``b & ~o`` is ``b``
+    and the complement is left out. Spelled whole, each of ``n`` branches appears ``n`` times,
+    and a ``oneOf`` nested in its own branches multiplies a branch by ``n`` at every level,
+    past valgebra's node bound. A pair not proved disjoint keeps the complement, and a
+    placeholder of a fixpoint still being built is never proved empty, so the set is the same
+    either way.
 
     ``complemented`` holds the set each branch is complemented as: one that agrees with it on
-    every value a branch holds. ``asked`` holds the pairs asked before and takes the ones
-    asked here: a pair of two equal sets, asked in the same order, is the same question
-    (`_meets`), whether the two were built once or at each use. ``sampled`` says of each
-    branch whether one of `SAMPLES` may lie in it: two that are so are tried on them first.
+    every value a branch holds, so a pair is asked of it too, where the universe it leaves out
+    is one more part to read. ``known`` says of two branches, by their places,
+    whether they meet, or None where valgebra is to be asked. ``asked`` holds the pairs asked
+    before and takes the ones asked here: a pair of two equal sets, asked in the same order, is
+    the same question (`_meets`), whether the two were built once or at each use.
     """
-    meet = {
-        (i, j): _meets(
-            branches[i], branches[j], asked, SAMPLES if sampled[i] and sampled[j] else ()
-        )
-        for i, j in combinations(range(len(branches)), 2)
+    places = range(len(branches))
+    meeting = {
+        pair
+        for i, j in combinations(places, 2)
+        if (_meets(branches[i], complemented[j], asked) if (told := known(i, j)) is None else told)
+        for pair in ((i, j), (j, i))
     }
+    if not meeting:
+        return union(*branches)
+    outside = {i: complement(complemented[i]) for i in {i for i, _ in meeting}}
+    # Each branch stays at its place in every term: valgebra numbers the constants of a set's
+    # parts in one table, and reads a term whose table is the one before it as it is written.
     return union(
         *(
             intersection(
-                b,
-                *(
-                    complement(o)
-                    for j, o in enumerate(complemented)
-                    if j != i and meet[min(i, j), max(i, j)]
-                ),
+                *(b if i == j else outside[j] for j in places if i == j or (i, j) in meeting)
             )
+            if i in outside
+            else b
             for i, b in enumerate(branches)
         )
     )
 
 
-def _meets(
-    a: Validator[Any], b: Validator[Any], asked: Asked, samples: Sequence[object] = ()
-) -> bool:
+def _meets(a: Validator[Any], b: Validator[Any], asked: Asked) -> bool:
     """Return whether valgebra leaves ``a & b`` possibly nonempty, asking once a pair of sets.
-
-    A value of ``samples`` both hold shows that they meet, and valgebra is not asked: a pair
-    that meets is the one it may spend longest on, reading the sets of both. Where a set holds
-    a placeholder of a fixpoint still being built, a value may seem to lie in a set it does
-    not, and the pair keeps a complement, which leaves the set as it is.
 
     Two validators are equal where their normal forms are, and equal ones denote one set
     (valgebra's ``Validator.__eq__``), so a meet proved empty for one pair is empty for an
     equal pair, and a pair kept as meeting keeps a complement, which leaves the set as it is.
-    A schema compiling one ``oneOf`` again around each fixpoint asks a pair once: the
-    corpus study's ``cityjson.min.schema.json`` asks 58,656 pairs, 728 of them distinct.
+    A schema compiling one ``oneOf`` again around each fixpoint asks a pair once.
     """
     key = (a, b)
     if key not in asked:
-        asked[key] = (
-            any(a.is_valid(value) and b.is_valid(value) for value in samples)
-            or not intersection(a, b).is_empty()
-        )
+        asked[key] = not intersection(a, b).is_empty()
     return asked[key]
 
 

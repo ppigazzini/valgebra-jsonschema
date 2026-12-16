@@ -40,6 +40,7 @@ every inclusion decided from it would be wrong.
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import itertools
 import json
@@ -47,6 +48,7 @@ import math
 import re
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from fractions import Fraction
 from typing import Annotated, Any, Literal, NamedTuple, TypeAlias
@@ -62,7 +64,6 @@ from valgebra_jsonschema._valgebra import (
     Asked,
     Regex,
     Validator,
-    anything,
     complement,
     each,
     exactly_one,
@@ -328,11 +329,17 @@ def _record_key(key: str, *, required: bool) -> str:
     written with one more, and a required key that ends in ``?`` is written as an optional
     one and met with `has`, which names it whole (`_carried`).
     """
-    name = _field(key)
+    name = key if type(key) is str and key.isascii() else _field(key)
     return name if required and not name.endswith("?") else f"{name}?"
 
 
-def _carried(required: Iterable[str]) -> list[Validator[Any]]:
+def _of_record(record: dict[object, object], required: Collection[str]) -> Validator[Any]:
+    """Return the set of ``record``, met with what `_carried` returns where it returns any."""
+    carried = _carried(required)
+    return intersection(record, *carried) if carried else Validator(record)
+
+
+def _carried(required: Collection[str]) -> list[Validator[Any]]:
     """Return the presence of each required key the record literal writes as optional."""
     return [has(key) for key in required if key.endswith("?")]
 
@@ -362,7 +369,7 @@ _INSIDE_OBJECT = frozenset({"properties", "required", "additionalProperties", "p
 
 
 def _implied(
-    c: Compiler, parts: list[object], schema: dict[str, Any], typed: frozenset[str] | None
+    c: Compiler, parts: list[object], schema: dict[str, Any], typed: frozenset[str]
 ) -> list[object]:
     """Return ``parts`` without the universe's kind ``type`` adds where another part implies it.
 
@@ -477,6 +484,177 @@ def _shared(
     return _SHARED.setdefault((test, sets, beside), test(lambda: sets, *beside))
 
 
+#: The kinds of JSON values, an integer being a number.
+_EVERY_KIND = frozenset({"null", "boolean", "number", "string", "array", "object"})
+_OBJECT_ALONE = frozenset({"object"})
+#: The set of the one name a single ``type`` holds, by the name.
+_NAMED_ALONE = {name: frozenset({name}) for name in KINDS}
+#: The kind a single ``type`` names.
+_KIND_NAMED = {name: frozenset({name}) for name in _EVERY_KIND} | {"integer": frozenset({"number"})}
+#: The types of a value that holds no other. A walk asks whether a value's exact type is one of
+#: them first, which costs a third of `isinstance`, and most values of a document are.
+_LEAVES = frozenset({type(None), bool, int, float, str})
+#: The kind of each type a JSON document decodes to.
+_KIND_OF: Mapping[type, str] = {
+    type(None): "null",
+    bool: "boolean",
+    int: "number",
+    float: "number",
+    str: "string",
+    list: "array",
+    dict: "object",
+}
+#: The samples an outline tells of, as bits: `{}`, `[{}]`, `[]`, ``""``, ``0``, ``null`` and
+#: ``true``.
+_NO_KEY, _ONE_ITEM, _NO_ITEM, _NO_TEXT, _ZERO, _NULL, _TRUE = (1 << at for at in range(7))
+#: The samples of each kind.
+_OF_A_KIND_HELD = {
+    "object": _NO_KEY,
+    "array": _ONE_ITEM | _NO_ITEM,
+    "string": _NO_TEXT,
+    "number": _ZERO,
+    "null": _NULL,
+    "boolean": _TRUE,
+}
+#: How many references one outline follows (`Compiler.outline`).
+_HOPS = 4
+#: The keywords that may refuse a sample of any kind and that an outline does not read: it
+#: reads `required`, the least and greatest counts of an object and a list, `$ref`, `allOf`,
+#: `anyOf` and `oneOf`, and a keyword of none of these sets refuses no sample.
+_DECIDING = frozenset({"$dynamicRef", "if", "not", "const", "enum"})
+#: The keywords that may refuse an object for its keys and that `Compiler.hold` does not read.
+_OF_KEYS = _DECIDING - {"not"} | {
+    "propertyNames",
+    "dependentRequired",
+    "dependentSchemas",
+    "unevaluatedProperties",
+}
+#: The keywords that may refuse the empty string.
+_OF_TEXT = frozenset({"pattern", "minLength", "format"})
+#: The keywords that may refuse zero, a multiple of every number.
+_OF_SIZE = frozenset({"minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "format"})
+#: The keywords reading a list's first item by its place, or counting it.
+_PLACED = frozenset({"prefixItems", "contains", "unevaluatedItems"})
+
+
+#: ``type`` with the annotations that carry nothing a compile reads, and with ``format`` where
+#: it annotates.
+_KIND_ALONE = frozenset(
+    {"type", "title", "description", "default", "examples", "$comment", "deprecated"}
+    | {"readOnly", "writeOnly"}
+)
+_KIND_AND_FORMAT = _KIND_ALONE | {"format"}
+#: ``$ref`` with the same annotations.
+_REFERENCE_ALONE = _KIND_ALONE - {"type"} | {"$ref"}
+
+
+#: A pattern matching one word and no more, or one of several: no character of it but the
+#: anchors, the group and the bars means anything but itself.
+_WORDS = re.compile(r"\^(?:([\w @:/-]+)|\((?:\?:)?([\w @:/|-]+)\))\$")
+
+
+def _spelled_out(schema: Mapping[str, Any]) -> list[Any] | None:
+    """Return the values the text of ``schema`` lists, every value it holds among them, or None.
+
+    A ``const`` and an ``enum`` list them, and so does the ``pattern`` of a string that is one
+    word, or one of several, between its anchors: `^(left|right)$` is two values.
+    """
+    if "const" in schema:
+        return [schema["const"]]
+    if "enum" in schema:
+        return schema["enum"]
+    if "pattern" in schema and schema.get("type") == "string":
+        words = _WORDS.fullmatch(schema["pattern"])
+        return (words[1] or words[2]).split("|") if words else None
+    return None
+
+
+def _kinds_named(schema: Mapping[str, Any]) -> frozenset[str]:
+    """Return the kinds the ``type`` of ``schema`` names, and every one without it."""
+    if "type" not in schema:
+        return _EVERY_KIND
+    named = schema["type"]
+    if isinstance(named, str):
+        return _KIND_NAMED[named]
+    return frozenset().union(*(_KIND_NAMED[name] for name in named))
+
+
+def _kinds_of(values: list[Any]) -> frozenset[str]:
+    """Return the kinds ``values`` are of: every one where a value is of no type of a document."""
+    types = set(map(type, values))
+    return frozenset(map(_KIND_OF.__getitem__, types)) if types <= _KIND_OF.keys() else _EVERY_KIND
+
+
+class _Outline:
+    """What a schema's text says of the values it holds, read with no set built.
+
+    ``kinds`` are the kinds they are of, and ``samples`` which small values are surely among them,
+    as bits (`_NO_KEY`). ``listed`` holds the keys (`json_key`) of the values a ``const`` or an
+    ``enum`` confines them to, or None. ``met`` holds the schema objects each value satisfies
+    whole, with the base URI inside each, ``either`` the outlines of the branches of each `anyOf`
+    and `oneOf` among them, and ``tags`` the values listed for a key, where `Compiler.tag` read it.
+    """
+
+    __slots__ = ("either", "kinds", "listed", "met", "samples", "tags")
+
+    def __init__(
+        self,
+        kinds: frozenset[str],
+        samples: int = 0,
+        listed: frozenset[object] | None = None,
+        met: Sequence[tuple[dict[str, Any], str]] = (),
+        either: Sequence[Sequence[_Outline]] = (),
+    ) -> None:
+        self.kinds, self.samples, self.listed, self.met = kinds, samples, listed, met
+        self.either = either
+        self.tags: dict[str, frozenset[object] | None] = {}
+
+    def beside(self, other: _Outline) -> _Outline:
+        """Return the outline of the values both hold."""
+        if self.listed is None or other.listed is None:
+            listed = other.listed if self.listed is None else self.listed
+        else:
+            listed = self.listed & other.listed
+        return _Outline(
+            self.kinds & other.kinds,
+            self.samples & other.samples,
+            listed,
+            [*self.met, *other.met],
+            [*self.either, *other.either],
+        )
+
+
+def _disjoint(sets: Sequence[AbstractSet[object]]) -> bool:
+    """Return whether no two of ``sets`` share a member."""
+    return sum(map(len, sets)) == len(set().union(*sets))
+
+
+def _held(branches: Sequence[_Outline], *, once: bool) -> int:
+    """Return the samples surely in one of ``branches``, or, ``once``, in exactly one.
+
+    A sample is surely outside a branch holding no value of its kind.
+    """
+    held = 0
+    for branch in branches:
+        held |= branch.samples
+    if once:
+        for kind, samples in _OF_A_KIND_HELD.items():
+            if held & samples and sum(kind in branch.kinds for branch in branches) > 1:
+                held &= ~samples
+    return held
+
+
+#: The outlines of ``true``, of ``false``, and of a schema past the references followed.
+_HOLDS_ALL = _Outline(_EVERY_KIND, sum(_OF_A_KIND_HELD.values()))
+_HOLDS_NONE = _Outline(frozenset())
+_UNREAD = _Outline(_EVERY_KIND)
+#: The outline of a schema object that is one ``type`` and no more, by the type.
+_OF_KIND = {
+    name: _Outline(kinds, sum(_OF_A_KIND_HELD[kind] for kind in kinds))
+    for name, kinds in _KIND_NAMED.items()
+}
+
+
 class Compiler:
     """Compile one root document, resolving ``$ref`` against it.
 
@@ -484,6 +662,54 @@ class Compiler:
     schema that names itself (a tree, a linked list) compiles to the recursive set it
     denotes rather than looping. A target is compiled once and reused.
     """
+
+    # More attributes than CPython keeps in an object itself: a slot is read at its place, where
+    # each would be looked up in a dict.
+    __slots__ = (
+        "_anchors",
+        "_around",
+        "_bases",
+        "_beside_a_kind",
+        "_bound",
+        "_by_clauses",
+        "_claimed_twice",
+        "_done",
+        "_dynamic",
+        "_dynamic_in",
+        "_dynamic_scope",
+        "_escaped",
+        "_indexed",
+        "_located",
+        "_open",
+        "_outlines",
+        "_placed",
+        "_recursive",
+        "_refused",
+        "_resources",
+        "_root_base",
+        "_root_read",
+        "_scope",
+        "_scoped",
+        "_shaped",
+        "_sizes",
+        "_subtree_references",
+        "_typed",
+        "_used",
+        "_walking",
+        "_walks",
+        "asked",
+        "assert_format",
+        "by_clauses_read",
+        "by_predicate",
+        "compiled",
+        "documents",
+        "ignored",
+        "keywords",
+        "nesting_read",
+        "opaque",
+        "patterns",
+        "root",
+    )
 
     def __init__(
         self,
@@ -498,10 +724,12 @@ class Compiler:
         self.root = root
         #: The keywords the caller registers, each asserting on its kind as a predicate.
         self.keywords: Mapping[str, Keyword] = keywords or {}
-        if defined := sorted(
-            name
-            for name in self.keywords
-            if name in _HANDLERS or name in ANNOTATIONS or name in REFUSED or name in _GROUPS
+        if self.keywords and (
+            defined := sorted(
+                name
+                for name in self.keywords
+                if name in _HANDLERS or name in ANNOTATIONS or name in REFUSED or name in _GROUPS
+            )
         ):
             named = ", ".join(map(repr, defined))
             msg = f"{named}: a keyword draft 2020-12 defines is not registered"
@@ -515,13 +743,15 @@ class Compiler:
         self.by_clauses_read = False
         #: Read a ``oneOf`` as its union met with a predicate counting the branches that hold,
         #: and a reference to a definition that does not reach itself as a predicate over the
-        #: definition's own set: each is one node where its exact spelling writes a branch
-        #: once per branch and a definition once per use. `compile_schema` turns it on for a
-        #: schema past valgebra's limit with keys read by predicate too.
+        #: definition's own set: each is one node where its exact spelling writes a branch once
+        #: per branch and a definition once per use. `compile_schema` turns it on for a schema
+        #: past valgebra's limit with keys read by predicate too.
         self.by_predicate = by_predicate
         #: Which ``format`` values assert, which draft 2020-12 leaves to the caller's request:
         #: every one, none, or the ones named, any other an annotation beside them.
         self.assert_format: bool | frozenset[str] = _asserting(assert_format)
+        #: The keywords a schema object may hold and be one kind whole (`_at_once`).
+        self._beside_a_kind = _KIND_AND_FORMAT if self.assert_format is False else _KIND_ALONE
         self.opaque: set[str] = set()
         #: Keywords outside draft 2020-12's vocabularies, which it says to treat as
         #: annotations: they assert nothing, and each one met is recorded here.
@@ -551,10 +781,9 @@ class Compiler:
         self._dynamic_in: dict[str, dict[str, tuple[object, str]]] = {}
         #: Whether each target reaches itself through references.
         self._recursive: dict[_Target, bool] = {}
-        #: Every reference in a node's subtree, resolved (`_references`), by the node and the
-        #: base URI around it, with the node held: each target's walk reads the subtrees the
-        #: others read.
-        self._subtree_references: dict[_Target, tuple[object, list[str]]] = {}
+        #: What the references in a node's subtree name (`_named_under`), by the node and the
+        #: base URI around it, with the node held.
+        self._subtree_references: dict[_Target, tuple[object, list[tuple[object, str]]]] = {}
         #: What each reference names from a base URI, and the base around it (`_locate`): one
         #: schema for the whole compile, as the document compiled names its own URI before
         #: `_index` runs and after.
@@ -569,9 +798,10 @@ class Compiler:
         self._walks: dict[str, tuple[object, str | None]] = {}
         #: Each pair of ``oneOf`` branches asked whether it meets (`exactly_one`).
         self.asked: Asked = {}
-        #: Whether a predicate built here compiles its subschema when first asked
-        #: (`compile_closed`): no value is tried in this compile after it (`may_hold_a_sample`).
-        self._defers = False
+        #: What each schema's text says of its values, by the schema and the base around it.
+        self._outlines: dict[_Target, _Outline] = {}
+        #: Each schema object whose shapes were checked, held by its identity.
+        self._shaped: dict[int, dict[str, Any]] = {}
         #: Each resource by its URI and each anchor by its resource's URI and its name, with
         #: the base URI around the schema object it names: `_index` fills both at the first
         #: reference past the root's own resource, which most documents never make.
@@ -585,8 +815,10 @@ class Compiler:
         #: Why each supplied document a reference may not read is refused, by its URI.
         self._refused: dict[str, str] = {}
         #: How many schema objects set each ``$dynamicAnchor`` name, over every document.
-        self._dynamic: Counter[str] = Counter()
+        self._dynamic: dict[str, int] = {}
         self._indexed = False
+        #: Whether `upgrade` read the root's nesting, for `_read_root` to leave.
+        self.nesting_read = False
         #: Whether the root has passed `_read_root`.
         self._root_read = False
         #: The base URI inside each schema object being compiled.
@@ -595,6 +827,15 @@ class Compiler:
         #: Whether a keyword of each schema being compiled has guarded itself past the
         #: universe (`guard`): only then does the schema need its meet with ``JSON``.
         self._escaped: list[bool] = []
+        #: How many schema objects were compiled, a set a reference names again counting as
+        #: many as it took (`_sizes`): the difference over one part is the part's size.
+        self.compiled = 0
+        self._sizes: dict[_Key, int] = {}
+
+    @property
+    def base(self) -> str:
+        """The base URI inside the schema object being compiled."""
+        return self._bases[-1]
 
     @property
     def by_clauses(self) -> bool:
@@ -606,26 +847,248 @@ class Compiler:
         self.by_clauses_read = True
         return self._by_clauses
 
-    def may_hold_a_sample(self, schema: object) -> bool:
-        """Return whether a value of `SAMPLES` may lie in ``schema``, or in what its ``$ref`` names.
+    def outline(self, schema: object, base: str, hops: int = _HOPS) -> _Outline:
+        """Return what the text of ``schema``, with ``base`` around it, says of its values.
 
-        A schema of objects naming a required key holds none, and most branches of a ``oneOf``
-        are such: they are not tried, since the first value a set is asked of has valgebra
-        build what its walk reads, each pattern among it. A registered keyword's test is the
-        caller's, and runs on no value the caller did not give. A predicate that compiles its
-        subschema when first asked would compile it inside this compile, and one under a
-        ``oneOf`` that reaches itself without end.
+        Each keyword narrows a schema object, so what one says holds whatever the others say,
+        and what a ``$ref`` or an ``allOf`` beside them names says holds too. ``hops`` bounds the
+        references followed, as one may name itself, and an outline is kept once read.
         """
-        if self.keywords or self._defers:
-            return False
-        if isinstance(schema, dict) and "$ref" in schema:
-            schema, _ = self._locate(schema["$ref"], _within(self._bases[-1], schema))
-        return not (
-            isinstance(schema, dict) and schema.get("type") == "object" and schema.get("required")
-        )
+        if not isinstance(schema, dict):
+            return _HOLDS_ALL if schema is True else _HOLDS_NONE
+        if (kept := self._outlines.get((id(schema), base))) is not None:
+            return kept
+        if schema.keys() <= self._beside_a_kind and isinstance(named := schema.get("type"), str):
+            return _OF_KIND.get(named, _UNREAD)
+        if len(schema) == 1 and hops and isinstance(named := schema.get("$ref"), str):
+            return self.outline(*self._locate(named, base), hops - 1)
+        if id(schema) not in self._shaped:
+            # A reference still being compiled names keywords `compile` has yet to reach.
+            _checked(schema)
+        inside = _within(base, schema) if "$id" in schema else base
+        if (listed := _spelled_out(schema)) is not None:
+            # The values are few, and what stands beside them only leaves some out.
+            return _Outline(_kinds_of(listed), 0, frozenset(map(json_key, listed)))
+        kinds = _kinds_named(schema)
+        told = _Outline(kinds, self._samples(schema, kinds, inside, hops), None, [(schema, inside)])
+        for sub in schema.get("allOf", ()):
+            told = told.beside(self.outline(sub, inside, hops - 1) if hops else _UNREAD)
+        if "$ref" in schema:
+            target, around = self._locate(schema["$ref"], inside)
+            told = told.beside(self.outline(target, around, hops - 1) if hops else _UNREAD)
+        for keyword in ("anyOf", "oneOf"):
+            if keyword in schema:
+                branches = [
+                    self.outline(sub, inside, hops - 1) if hops else _UNREAD
+                    for sub in schema[keyword]
+                ]
+                told.kinds &= frozenset().union(*(branch.kinds for branch in branches))
+                told.samples &= _held(branches, once=keyword == "oneOf")
+                told.either = [*told.either, branches]
+                if all(branch.listed is not None for branch in branches):
+                    listed = frozenset().union(*(branch.listed or () for branch in branches))
+                    told.listed = listed if told.listed is None else told.listed & listed
+        self._outlines[id(schema), base] = told
+        return told
 
-    def guard(self, family: str, refined: object) -> Validator[Any]:
+    def _samples(
+        self, schema: dict[str, Any], kinds: AbstractSet[str], inside: str, hops: int
+    ) -> int:
+        """Return which samples of ``kinds`` the keywords of ``schema`` but a reference admit.
+
+        They are the bits `_NO_KEY` and the ones after it. A registered keyword's test is the
+        caller's, and may refuse any.
+        """
+        keys = schema.keys()
+        if not (keys.isdisjoint(_DECIDING) and keys.isdisjoint(self.keywords)):
+            return 0
+        held = (_NULL if "null" in kinds else 0) | (_TRUE if "boolean" in kinds else 0)
+        if "string" in kinds and keys.isdisjoint(_OF_TEXT):
+            held |= _NO_TEXT
+        if "number" in kinds and keys.isdisjoint(_OF_SIZE):
+            held |= _ZERO
+        if "object" in kinds and not (schema.get("required") or schema.get("minProperties")):
+            held |= _NO_KEY
+        if "array" not in kinds:
+            return held
+        fewest = schema.get("minItems", 0)
+        if not fewest and "contains" not in keys:
+            held |= _NO_ITEM
+        if fewest > 1 or schema.get("maxItems", 1) < 1 or not keys.isdisjoint(_PLACED):
+            return held
+        told = self.outline(schema.get("items", True), inside, hops - 1) if hops else _UNREAD
+        return held | _ONE_ITEM if told.samples & _NO_KEY else held
+
+    def holds_none(self, schemas: Sequence[object]) -> bool:
+        """Return whether the text of ``schemas`` proves that no value satisfies all of them.
+
+        A clause of a record whose values are none of these is left out, and a key it governs is
+        then reported as one the record does not expect. valgebra is not asked where the text
+        proves nothing: the question reads the whole set, and the record is the same set with
+        the clause or without it.
+        """
+        return self.hold([self.outline(schema, self.base) for schema in schemas]) is False
+
+    def apart(self, told: Sequence[_Outline]) -> bool:
+        """Return whether no two schemas share a value, as one count over their texts tells.
+
+        Sets no two of which meet hold as many members together as their union does: the kinds
+        of the schemas, the values each lists, or the ones each lists for a key all require.
+        `meeting` asks it of a pair, and ``n`` schemas are ``n * (n - 1) / 2`` pairs.
+        """
+        if _disjoint([one.kinds for one in told]):
+            return True
+        listed = [one.listed for one in told if one.listed is not None]
+        if len(listed) == len(told):
+            return _disjoint(listed)
+        if any(one.kinds != _OBJECT_ALONE for one in told):
+            return False
+        keys = [
+            {key for schema, _ in one.met for key in schema.get("required", ())} for one in told
+        ]
+        for key in keys[0].intersection(*keys[1:]):
+            tags = [tag for one in told if (tag := self.tag(one, key)) is not None]
+            if len(tags) == len(told) and _disjoint(tags):
+                return True
+        return False
+
+    def meeting(self, a: _Outline, b: _Outline) -> bool | None:
+        """Return whether two schemas share a value, as their text tells, or None where it does not.
+
+        ``False`` is proved, and ``True`` may be a guess (`hold`). The keys `apart` read for
+        every schema tell two of them apart before any other is read.
+        """
+        for key, tag in a.tags.items():
+            if tag is not None and (other := b.tags.get(key)) is not None and tag.isdisjoint(other):
+                return False
+        return self.hold((a, b))
+
+    def hold(self, told: Sequence[_Outline], hops: int = _HOPS) -> bool | None:
+        """Return whether one value satisfies every schema of ``told``, or None where unread.
+
+        They hold one where each holds one sample, and none where no kind is in all, or where the
+        values two of them list have none in common. Past that the smallest object they may hold
+        is read: the one of the keys they require and no more (`_required_hold`).
+
+        ``False`` is proved by the text. ``True`` may be a guess, as a key one schema alone
+        constrains is taken to have a value: a caller keeps what is guessed to hold a value as
+        it would keep what valgebra does not prove empty, and the set it builds is the same.
+        """
+        samples, kinds = told[0].samples, told[0].kinds
+        for one in told[1:]:
+            samples &= one.samples
+            kinds &= one.kinds
+        if samples:
+            return True
+        if not kinds:
+            return False
+        listed = [one.listed for one in told if one.listed is not None]
+        if listed:
+            return None if frozenset.intersection(*listed) else False
+        if "object" not in kinds:
+            return None
+        met = [part for one in told for part in one.met]
+        either = [branches for one in told for branches in one.either]
+        held = self._required_hold(met, either, hops)
+        # No object at all leaves the other kinds, and the text has no sample of them.
+        return None if held is False and kinds != _OBJECT_ALONE else held
+
+    def _required_hold(
+        self,
+        met: Sequence[tuple[dict[str, Any], str]],
+        either: Sequence[Sequence[_Outline]],
+        hops: int,
+    ) -> bool | None:
+        """Return whether an object of the keys ``met`` requires satisfies each of its schemas.
+
+        An object of a schema with branches satisfies one of them too (``either``), so each is
+        read beside the rest: one that holds an object is enough, and none is left where no
+        branch holds one.
+        """
+        held = self._keys_hold(met, hops)
+        if held is False or not either:
+            return held
+        branches, *others = either
+        if not hops:
+            return None
+        held = False
+        for branch in branches:
+            if "object" not in branch.kinds:
+                continue
+            if branch.listed is None:
+                one = self._required_hold([*met, *branch.met], [*others, *branch.either], hops - 1)
+                if one:
+                    return True
+                if one is False:
+                    continue
+            held = None
+        return held
+
+    def _keys_hold(self, met: Sequence[tuple[dict[str, Any], str]], hops: int) -> bool | None:
+        """Return whether an object of the keys ``met`` requires satisfies each but its branches."""
+        keys = {key for schema, _ in met if "required" in schema for key in schema["required"]}
+        held: bool | None = True
+        for key in keys:
+            values: list[tuple[object, str]] = []
+            for schema, inside in met:
+                if "properties" in schema and key in (props := schema["properties"]):
+                    value = props[key]
+                elif "patternProperties" in schema:
+                    held = None
+                    continue
+                elif (value := schema.get("additionalProperties", True)) is True:
+                    continue
+                if value is False:
+                    return False
+                if value is not True and not (values and (value, inside) in values):
+                    values.append((value, inside))
+            if len(values) > 1:
+                read = [self.outline(value, inside) for value, inside in values]
+                one = self.hold(read, hops - 1) if hops else None
+                if one is False:
+                    return False
+                held = held and one
+        return held if all(self._admits_keys(schema, keys) for schema, _ in met) else None
+
+    def _admits_keys(self, schema: dict[str, Any], keys: AbstractSet[str]) -> bool:
+        """Return whether the keywords that read no one key's value admit an object of ``keys``."""
+        if not (schema.keys().isdisjoint(_OF_KEYS) and schema.keys().isdisjoint(self.keywords)):
+            return False
+        if (
+            not schema.get("minProperties", 0)
+            <= len(keys)
+            <= schema.get("maxProperties", len(keys))
+        ):
+            return False
+        if "not" not in schema:
+            return True
+        refused = schema["not"]
+        # An object without a key `refused` requires is no value of it.
+        return isinstance(refused, dict) and not keys >= set(refused.get("required", ()))
+
+    def tag(self, told: _Outline, key: str) -> frozenset[object] | None:
+        """Return the values an outline's schemas list for a key they require, or None for any.
+
+        A schema of several shapes tells one from another by such a key.
+        """
+        if key not in told.tags:
+            listed = None
+            for schema, inside in told.met:
+                if key in (props := schema.get("properties", {})):
+                    values = self.outline(props[key], inside).listed
+                    if listed is None or values is None:
+                        listed = values if listed is None else listed
+                    else:
+                        listed &= values
+            told.tags[key] = listed
+        return told.tags[key]
+
+    def guard(
+        self, family: str, refined: object, guarded: Validator[Any] | None = None
+    ) -> Validator[Any]:
         """Return the values outside the family's kind, or ``refined`` ones.
+
+        ``guarded`` is that set where it was built before.
 
         Where the schema's own ``type`` already confines the instance to the family, the
         guard's other half is empty after the meet with ``type``, so it is left out: the
@@ -634,15 +1097,14 @@ class Compiler:
         kind, complemented, names = FAMILIES[family]
         typed = self._typed[-1] if self._typed else None
         if typed is not None and typed <= names:
-            return Validator(refined)
+            return refined if isinstance(refined, Validator) else Validator(refined)
         if self._escaped:
             self._escaped[-1] = True
-        whole = guard(kind, refined)
-        # A refinement holding the whole kind leaves every value, which the union with the
+        if guarded is not None:
+            return guarded
+        # A refinement that is the whole kind leaves every value, which the union with the
         # kind's complement folds to and the one with the bare kind's does not.
-        if complemented is kind or whole == anything:
-            return whole
-        return guard(complemented, refined)
+        return guard(kind if refined == kind else complemented, refined)
 
     def reworded(self, failure: Mapping[str, object]) -> dict[str, object]:
         r"""Return a failure valgebra reports, each pattern it names in the schema's text.
@@ -681,9 +1143,19 @@ class Compiler:
         embedded resource reads that resource's ``$defs``, not the root's. Any other object
         reads from the root's base.
         """
+        if isinstance(schema, dict) and (built := self._at_once(schema)) is not None:
+            return built
+        if schema is True:
+            return JSON
         # A compile under way reads its subschemas under its own bases, and this frame is one
-        # of each level a deep schema nests: only a call starting one asks where it sits.
-        parts, met = self._parts(schema) if len(self._bases) > 1 else self._placed_parts(schema)
+        # of each level a deep schema nests: only a call starting one asks where it sits, and a
+        # schema object inside one asks nothing `_parts` answers.
+        if len(self._bases) == 1:
+            parts, met = self._placed_parts(schema)
+        elif isinstance(schema, dict) and schema is not self.root:
+            parts, met = self._compile_object(schema)
+        else:
+            parts, met = self._parts(schema)
         try:
             return _whole(parts, met=met)
         except ValueError as exc:
@@ -712,11 +1184,53 @@ class Compiler:
         down ``2**d`` times. A schema object of the document is read under its base URI, as
         `compile` reads one.
         """
+        if isinstance(schema, dict) and (built := self._at_once(schema)) is not None:
+            return built, built
         parts, met = self._parts(schema) if len(self._bases) > 1 else self._placed_parts(schema)
         try:
-            return _whole(parts, met=met), _body(parts)
+            whole = _whole(parts, met=met)
+            # With no universe to meet, the two are one meet, built once.
+            return whole, _body(parts) if met or not parts else whole
         except ValueError as exc:
             raise _past_valgebras_limit(exc) from exc
+
+    def _at_once(self, schema: dict[str, Any]) -> Validator[Any] | None:
+        """Return the set of a schema object of one ``type`` or one ``$ref``, or None for another.
+
+        Most schema objects of a document are one of the two beside annotations. The set of a
+        ``type`` is one `KINDS` holds or a union kept of them, and the set of a ``$ref`` the one
+        it names: nothing else in the object is read, so the checks, the base and the readings
+        `_compile_object` keeps for a keyword's handler are left out. None is returned too for
+        what `_compile_object` alone reads: the root, whose nesting is checked with it, a value no
+        schema may hold, which is refused there, the level past valgebra's depth, and a ``$ref``
+        that starts a compile or stands in a dynamic scope.
+        """
+        if schema is self.root or len(self._typed) >= MAX_SCHEMA_DEPTH:
+            return None
+        if schema.keys() <= self._beside_a_kind:
+            if "type" not in schema:
+                built = JSON
+            elif type(named := schema["type"]) is str:
+                built = KINDS.get(named)
+            else:
+                built = _any_of_kinds(tuple(named)) if _is_type(named) else None
+            self.compiled += built is not None
+            return built
+        if (
+            "$ref" not in schema
+            or not schema.keys() <= _REFERENCE_ALONE
+            or len(self._bases) == 1
+            or self._dynamic_scope
+            or not isinstance(schema["$ref"], str)
+        ):
+            return None
+        self.compiled += 1
+        # A level of its own: a chain of references nests as deep as any other keyword.
+        self._typed.append(None)
+        try:
+            return self.ref(schema["$ref"])
+        finally:
+            self._typed.pop()
 
     def _parts(self, schema: object) -> tuple[list[object], bool]:
         """Return the sets of ``schema``'s keywords, and whether a guard reaches past JSON."""
@@ -740,6 +1254,7 @@ class Compiler:
         except Unsupported:
             raise
         except ValueError as exc:
+            # An `$id` that is no URI, read before any keyword is.
             raise _past_valgebras_limit(exc) from exc
 
     def _read_root(self, root: dict[str, Any]) -> None:
@@ -754,7 +1269,8 @@ class Compiler:
             name = "2019-09" if draft == DRAFT2019 else f"0{draft}"
             msg = f"a draft-{name} document compiles through `upgrade` (`compile_schema` does it)"
             raise Unsupported(msg)
-        _check_nesting(root)
+        if not self.nesting_read:
+            _check_nesting(root)
         if root.get("$schema", DRAFT) != DRAFT:
             msg = (
                 f"$schema {root['$schema']!r}: this dialect is not supported; "
@@ -787,7 +1303,9 @@ class Compiler:
             self._index(self.root)
 
     def _compile_object(self, schema: dict[str, Any]) -> tuple[list[object], bool]:
-        _check_shapes(schema)
+        self.compiled += 1
+        read = _checked(schema)
+        self._shaped[id(schema)] = schema
         if len(self._typed) >= MAX_SCHEMA_DEPTH:
             # Python's recursion stops a few hundred levels down with no keyword to name.
             # valgebra's own limit bounds the sets it builds; the same bound on the
@@ -795,18 +1313,22 @@ class Compiler:
             msg = f"the schema nests past {MAX_SCHEMA_DEPTH} levels, valgebra's depth limit"
             raise Unsupported(msg)
         named = schema.get("type")
-        typed = frozenset(named if isinstance(named, list) else [named]) if named else None
+        typed = _NAMED_ALONE[named] if isinstance(named, str) else frozenset(named or ()) or None
         parts: list[object] = []
         self._typed.append(typed)
         self._escaped.append(False)
-        base = _within(self._bases[-1], schema)
+        base = _within(self._bases[-1], schema) if "$id" in schema else self._bases[-1]
         self._bases.append(base)
         # A resource setting a dynamic anchor enters the dynamic scope, where one is kept.
         entered = self._dynamic_scope and base in self._dynamic_in
         if entered:
             self._scope.append(self._entering(base))
         try:
-            self._keywords(schema, parts)
+            self._keywords(schema, read, parts)
+        except Unsupported:
+            raise
+        except ValueError as exc:
+            raise _past_valgebras_limit(exc) from exc
         finally:
             self._typed.pop()
             self._bases.pop()
@@ -819,19 +1341,22 @@ class Compiler:
         # there alone, and only where no `type`, `enum` or `const` pins the kind: anywhere
         # else the meet is the same set, with a recursive term every question about it
         # would carry.
-        return _implied(self, parts, schema, typed), escaped and not (
-            typed or "enum" in schema or "const" in schema
-        )
+        if typed is not None:
+            return _implied(self, parts, schema, typed), False
+        return parts, escaped and "enum" not in schema and "const" not in schema
 
-    def _keywords(self, schema: dict[str, Any], parts: list[object]) -> None:
-        seen: set[str] = set()
+    def _keywords(self, schema: dict[str, Any], read: Iterable[str], parts: list[object]) -> None:
+        """Append the set of each keyword group of ``schema`` in ``read``, the largest first.
+
+        valgebra numbers the constants and the definitions of a set's parts in one table, and
+        writes again every node of a part that is not the first: a large set after a small one
+        costs eight times what it costs before it, and the set is the same either way.
+        """
+        largest = 0
         if "format" in schema and self.asserts(schema["format"]):
             parts.append(self._format(schema["format"]))
-        for keyword in schema:
-            group = _READS.get(keyword, "")
-            if group is None or (keyword == "$id" and self._inert(schema)):
-                continue
-            if not group:
+        for keyword in read:
+            if (handler := _HANDLERS.get(keyword)) is None:
                 # Outside the keywords read here, which a registered one never names.
                 if keyword in self.keywords:
                     parts.append(self._registered(keyword, schema.get(keyword)))
@@ -848,9 +1373,44 @@ class Compiler:
                     raise Unsupported(msg)
                 self.ignored.add(keyword)
                 continue
-            if group not in seen:
-                seen.add(group)
-                parts.append(_HANDLERS[group](self, schema))
+            if keyword == "$id" and self._inert(schema):
+                continue
+            before = self.compiled
+            part = handler(self, schema)
+            if (size := self.compiled - before) > largest:
+                largest = size
+                parts.insert(0, part)
+            else:
+                parts.append(part)
+
+    def all_of(self, schemas: Iterable[object]) -> list[Validator[Any]]:
+        """Return the set each of ``schemas`` compiles to, the largest first (`_keywords`)."""
+        built: list[Validator[Any]] = []
+        largest = 0
+        for schema in schemas:
+            before = self.compiled
+            built.append(self.compile(schema))
+            if (size := self.compiled - before) > largest:
+                largest = size
+                built.insert(0, built.pop())
+        return built
+
+    def named(
+        self, props: Mapping[str, object], required: Collection[str]
+    ) -> tuple[dict[object, object], int]:
+        """Return the fields of ``properties``, the largest first (`_keywords`), and its size."""
+        record: dict[object, object] = {}
+        largest, first = 0, ""
+        for key, schema in props.items():
+            before = self.compiled
+            field = _record_key(key, required=key in required)
+            record[field] = self.compile(schema)
+            if (size := self.compiled - before) > largest:
+                largest, first = size, field
+        if largest and first != next(iter(record)):
+            # A field written again keeps its first place.
+            record = {first: record[first], **record}
+        return record, largest
 
     def _registered(self, name: str, value: object) -> Validator[Any]:
         """Return the values a registered keyword admits: every other kind, and those it holds.
@@ -919,6 +1479,7 @@ class Compiler:
         scope = self._entering(_within(around, node)) if self._dynamic_scope else ()
         target: _Key = ((id(node), around), scope)
         if target in self._done:
+            self.compiled += self._sizes[target]
             return self._done[target]
         if target in self._open:
             self._used.append(target)
@@ -926,45 +1487,50 @@ class Compiler:
         if target in self._scoped:
             built, needs = self._scoped[target]
             self._used.extend(needs)
+            self.compiled += self._sizes[target]
             return built
-        mark = len(self._used)
-        if not (fixpoint or self._reaches_itself(node, around)):
-            built = (self._checked_at if self.by_predicate else self._compile_at)(node, around)
-        else:
-
-            def body(this: Validator[Any]) -> Validator[Any]:
-                self._open[target] = this
-                try:
-                    return self._compile_at(node, around)
-                finally:
-                    del self._open[target]
-
-            try:
-                built = recursive(body)
-            except Unsupported:
-                raise
-            except ValueError as exc:
-                msg = f"{_PAST_VALGEBRAS_LIMIT}: $ref {reference!r}: {exc}"
-                raise Unsupported(msg) from exc
-            finally:
-                # Sets built around this fixpoint's placeholder mean nothing once it closes.
-                self._scoped = {
-                    t: (v, needs) for t, (v, needs) in self._scoped.items() if target not in needs
-                }
+        mark, before = len(self._used), self.compiled
+        if fixpoint or self._reaches_itself(node, around):
+            built = self._fixpoint(target, node, around, reference)
             # The fixpoint closes over its own placeholder; what it leaves open is the rest.
             self._used[mark:] = [t for t in self._used[mark:] if t != target]
-        needs = frozenset(self._used[mark:])
-        if needs:
-            self._scoped[target] = (built, needs)
         else:
-            self._done[target] = built
+            built = (self._checked_at if self.by_predicate else self._compile_at)(node, around)
+        self._sizes[target] = self.compiled - before
+        if needs := frozenset(self._used[mark:]):
+            self._scoped[target] = (built, needs)
+            return built
+        self._done[target] = built
         return built
+
+    def _fixpoint(self, target: _Key, node: object, around: str, reference: str) -> Validator[Any]:
+        """Return the `valgebra.recursive` fixpoint a target that reaches itself denotes."""
+
+        def body(this: Validator[Any]) -> Validator[Any]:
+            self._open[target] = this
+            try:
+                return self._compile_at(node, around)
+            finally:
+                del self._open[target]
+
+        try:
+            return recursive(body)
+        except Unsupported:
+            raise
+        except ValueError as exc:
+            msg = f"{_PAST_VALGEBRAS_LIMIT}: $ref {reference!r}: {exc}"
+            raise Unsupported(msg) from exc
+        finally:
+            # Sets built around this fixpoint's placeholder mean nothing once it closes.
+            self._scoped = {
+                t: (v, needs) for t, (v, needs) in self._scoped.items() if target not in needs
+            }
 
     def _checked_at(self, schema: object, base: str) -> Validator[Any]:
         """Return the values of ``schema``, under ``base``, as a predicate over its own set."""
         self._bases.append(base)
         try:
-            get = self.closed(schema)
+            _, get = self.compile_closed(schema)
         finally:
             self._bases.pop()
         self.opaque.add("$ref")
@@ -1029,23 +1595,18 @@ class Compiler:
         finally:
             self._bases.pop()
 
-    def closed(self, schema: object) -> Callable[[], Validator[Any]]:
-        """Return a getter of the set ``schema`` compiles to, for a callback to check against.
+    def compile_closed(self, schema: object) -> tuple[Validator[Any], Callable[[], Validator[Any]]]:
+        """Return the set ``schema`` compiles to, and a getter of it for a callback.
 
         An opaque predicate's callback runs at membership time, outside every fixpoint's
         builder, where a set holding the placeholder of a fixpoint then being built means
         nothing. Such a set is compiled again, by a fresh compiler, the first time the
         callback asks for it; any other is the set compiled now.
         """
-        return self.compile_closed(schema)[1]
-
-    def compile_closed(self, schema: object) -> tuple[Validator[Any], Callable[[], Validator[Any]]]:
-        """Return the set ``schema`` compiles to now, and the getter `closed` returns."""
         mark = len(self._used)
         built = self.compile(schema)
         if len(self._used) == mark:
             return built, lambda: built
-        self._defers = True
         root, base = self.root, self._bases[-1]
         dynamic, scope = self._dynamic_scope, self._scope[-1]
         cache: list[Validator[Any]] = []
@@ -1055,7 +1616,7 @@ class Compiler:
                 again = Compiler(
                     root,
                     assert_format=self.assert_format,
-                    by_clauses=self.by_clauses,
+                    by_clauses=self._by_clauses,
                     by_predicate=self.by_predicate,
                     documents=self.documents,
                 )
@@ -1075,7 +1636,7 @@ class Compiler:
         valgebra relates a predicate to itself and to no other, and tells two apart by the
         object they are. Two schemas asking one test of equal sets hold one callable, so they
         are the one set they denote, where each would be a predicate of its own. A set holding
-        the placeholder of a fixpoint being built is another at each compile (`closed`), and
+        the placeholder of a fixpoint being built is another at each compile (`compile_closed`), and
         its test is made anew.
         """
         mark = len(self._used)
@@ -1168,7 +1729,7 @@ class Compiler:
                 self._resources.setdefault(base, (node, around))
             if isinstance(dynamic := node.get("$dynamicAnchor"), str):
                 # A dynamic anchor names its schema object as a plain one does too.
-                self._dynamic[dynamic] += 1
+                self._dynamic[dynamic] = self._dynamic.get(dynamic, 0) + 1
                 self._claim((base, dynamic), node, document, first)
                 self._anchors.setdefault((base, dynamic), (node, around))
                 self._dynamic_in.setdefault(base, {}).setdefault(dynamic, (node, around))
@@ -1195,7 +1756,7 @@ class Compiler:
         """Return how many schema objects of every document set ``$dynamicAnchor`` ``name``."""
         if not self._indexed:
             self._index(self.root)
-        return self._dynamic[name]
+        return self._dynamic.get(name, 0)
 
     def evaluations(self, schema: dict[str, Any]) -> list[Case]:
         """Return the cases a schema object being compiled evaluates on.
@@ -1349,17 +1910,14 @@ class Compiler:
 
     def _walks_back(self, target: object, around: str) -> bool:
         seen: set[int] = set()
-        stack = list(self._references_under(target, around))
+        stack = [*self._named_under(target, around)]
         while stack:
-            try:
-                node, base = self._locate(stack.pop(), "")
-            except Unsupported:
-                continue
+            node, base = stack.pop()
             if node is target:
                 return True
             if id(node) not in seen:
                 seen.add(id(node))
-                stack.extend(self._references_under(node, base))
+                stack += self._named_under(node, base)
         return False
 
     def replace(self, *, by_clauses: bool, by_predicate: bool) -> Compiler:
@@ -1381,16 +1939,24 @@ class Compiler:
             documents=self.documents,
             keywords=self.keywords,
         )
-        # What `_read_root`, `_reaches_itself` and `_references_under` read.
+        # What `_read_root`, `_reaches_itself` and `_named_under` read.
         again._recursive, again._subtree_references = self._recursive, self._subtree_references
         again._root_read = self._root_read
         return again
 
-    def _references_under(self, node: object, base: str) -> list[str]:
-        """Return `_references` of ``node`` under ``base``, read once a compile."""
+    def _named_under(self, node: object, base: str) -> list[tuple[object, str]]:
+        """Return each schema a reference in ``node``'s subtree names, with the base around it.
+
+        Each is listed once and found once a compile: every target's walk reads the subtrees the
+        others read. A reference that names nothing is left to be refused where it is compiled.
+        """
         key = (id(node), base)
         if (kept := self._subtree_references.get(key)) is None:
-            kept = self._subtree_references[key] = (node, _references(node, base))
+            named = []
+            for reference, around in _references(node, base):
+                with contextlib.suppress(Unsupported):
+                    named.append(self._locate(reference, around))
+            kept = self._subtree_references[key] = (node, named)
         return kept[1]
 
     def resolve(self, reference: str, *, within: object = None) -> object:
@@ -2062,7 +2628,7 @@ class Compiler:
 
     def _find(self, reference: str, base: str) -> tuple[object, str]:
         uri, _, fragment = _join(base, reference).partition("#")
-        fragment = unquote(fragment)
+        fragment = unquote(fragment) if "%" in fragment else fragment
         anchor = fragment and not fragment.startswith("/")
         if not self._indexed and (anchor or uri != self._root_base):
             self._index(self.root)
@@ -2076,7 +2642,7 @@ class Compiler:
                 raise Unsupported(msg)
             return self._anchors[uri, fragment]
         for raw in fragment.split("/")[1:]:
-            part = raw.replace("~1", "/").replace("~0", "~")
+            part = raw.replace("~1", "/").replace("~0", "~") if "~" in raw else raw
             inside = _within(around, node)
             if isinstance(node, dict) and part in node:
                 node = node[part]
@@ -2273,39 +2839,49 @@ def _subschemas(schema: dict[str, Any]) -> Iterator[object]:
             yield from value.values()
 
 
-def _references(node: object, base: str) -> list[str]:
-    """Return every reference in ``node``'s subtree, resolved against its base URI.
+def _references(node: object, base: str) -> Iterable[tuple[str, str]]:
+    """Return every reference in ``node``'s subtree once, with the base URI it resolves against.
 
-    A ``$dynamicRef`` counts as the ``$ref`` it is read as (`_dynamic_ref`).
+    A ``$dynamicRef`` counts as the ``$ref`` it is read as (`_dynamic_ref`). The walk holds one
+    base for a whole resource, and begins again at each schema object whose ``$id`` starts one.
     """
-    found: list[str] = []
-    stack: list[tuple[object, str]] = [(node, base)]
-    while stack:
-        here, around = stack.pop()
-        if isinstance(here, dict):
-            if "$id" in here:
-                around = _within(around, here)
-            if isinstance(reference := here.get("$ref"), str):
-                found.append(_join(around, reference))
-            if isinstance(reference := here.get("$dynamicRef"), str):
-                found.append(_join(around, reference))
-            values: Iterable[object] = here.values()
-        elif isinstance(here, list):
-            values = here
-        else:
-            continue
-        stack.extend([(value, around) for value in values if isinstance(value, (dict, list))])
+    found: dict[tuple[str, str], None] = {}
+    resources = [(node, base)]
+    for top, around in resources:
+        inside = _within(around, top)
+        stack = [top]
+        while stack:
+            here = stack.pop()
+            if isinstance(here, dict):
+                if "$id" in here and here is not top:
+                    resources.append((here, inside))
+                    continue
+                for keyword in ("$ref", "$dynamicRef"):
+                    if keyword in here and isinstance(here[keyword], str):
+                        found[here[keyword], inside] = None
+                stack += [v for v in here.values() if type(v) not in _LEAVES]
+            elif isinstance(here, list):
+                stack += [v for v in here if type(v) not in _LEAVES]
     return found
 
 
 def _type(_c: Compiler, s: dict[str, Any]) -> Validator[Any]:
-    names = s["type"] if isinstance(s["type"], list) else [s["type"]]
+    named = s["type"]
     try:
         # Hand on a single kind's set itself, which `union` would copy (`_body`).
-        return KINDS[names[0]] if len(names) == 1 else union(*(KINDS[n] for n in names))
+        return KINDS[named] if isinstance(named, str) else _any_of_kinds(tuple(named))
     except KeyError as exc:
         msg = f"unknown type {exc.args[0]!r}"
         raise Unsupported(msg) from exc
+
+
+@functools.lru_cache(maxsize=4096)
+def _any_of_kinds(names: tuple[str, ...]) -> Validator[Any]:
+    """Return the set of the kinds ``names``, kept as `KINDS` keeps each.
+
+    The names are seven, so a document's lists of them are few, and each is read at every use.
+    """
+    return KINDS[names[0]] if len(names) == 1 else union(*(KINDS[name] for name in names))
 
 
 def _enum(_c: Compiler, s: dict[str, Any]) -> Validator[Any]:
@@ -2649,6 +3225,10 @@ def _counted(parts: _Sets, count: int) -> Callable[[list[Any]], bool]:
     return counted
 
 
+#: The keys an object group with no ``required`` requires.
+_NO_KEYS: AbstractSet[str] = frozenset()
+
+
 def _object(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
     """Compile ``properties``, ``required`` and ``additionalProperties`` as one record.
 
@@ -2660,16 +3240,18 @@ def _object(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
     if "patternProperties" in s:
         return _object_by_pattern(c, s)
     props: dict[str, Any] = s.get("properties", {})
-    required = set(s.get("required", []))
-    extra = c.compile(s.get("additionalProperties", True))
-    record: dict[object, object] = {}
-    for key, sub in props.items():
-        record[_record_key(key, required=key in required)] = c.compile(sub)
-    for key in sorted(required - set(props)):
-        record[_record_key(key, required=True)] = extra
-    if not extra.is_empty():
-        record[str] = extra
-    return c.guard("object", intersection(record, *_carried(required)))
+    required = set(s["required"]) if "required" in s else _NO_KEYS
+    before = c.compiled
+    others = s.get("additionalProperties", True)
+    extra = c.compile(others)
+    size = c.compiled - before
+    record, largest = c.named(props, required)
+    if not required <= props.keys():
+        for key in sorted(required - props.keys()):
+            record[_record_key(key, required=True)] = extra
+    if extra is JSON or (others is not False and not c.holds_none([others])):
+        record = {str: extra, **record} if size > largest else {**record, str: extra}
+    return c.guard("object", _of_record(record, required))
 
 
 #: ECMA-262's ``\d``, ``\w`` and ``\s`` as code point ranges: ASCII digits, ASCII word
@@ -3138,27 +3720,50 @@ def _tempered(pattern: str) -> list[str] | None:
     return bodies
 
 
-#: How many patterns one object group splits its keys by: the cells number two to this.
+#: How many patterns one object group splits its keys by where two may match one key: the cells
+#: number two to this. Where no two may, they number one more than the patterns.
 _CELLS_FROM = 4
 
 
-#: The keys ``patternProperties`` names, one set for the patterns of one value schema.
-_Patterns = list[tuple[Validator[Any], Validator[Any]]]
+class _Keyed(NamedTuple):
+    """The keys the patterns of one value schema match, and what the values there are."""
+
+    keys: Validator[Any]
+    values: Validator[Any]
+    schema: object
 
 
-def _patterns(c: Compiler, s: dict[str, Any]) -> _Patterns:
+def _patterns(c: Compiler, s: dict[str, Any]) -> list[_Keyed]:
     """Return each value schema of ``patternProperties`` with the keys its patterns match.
 
     A key two patterns match takes both schemas, which are one where they are equal, so the
-    patterns of equal schemas are one set of keys.
+    patterns of equal schemas are one set of keys. The sets are told apart by their size, and by
+    their hash where several are of one size: a hash reads the whole of a set once, and a
+    comparison with each of the others the whole of it each time. The largest comes first
+    (`Compiler.all_of`).
     """
-    alike: dict[Validator[Any], list[Validator[Any]]] = {}
+    of_a_size: dict[int, list[tuple[str, Validator[Any], object]]] = {}
     for pattern, value in s["patternProperties"].items():
-        alike.setdefault(c.compile(value), []).append(_search(pattern, c.patterns))
-    return [(Validator(union(*regexes)), value) for value, regexes in alike.items()]
+        before = c.compiled
+        built = c.compile(value)
+        of_a_size.setdefault(c.compiled - before, []).append((pattern, built, value))
+    read: list[_Keyed] = []
+    for size in sorted(of_a_size, reverse=True):
+        if len(of_a_size[size]) == 1:
+            alike = [([pattern], built, value) for pattern, built, value in of_a_size[size]]
+        else:
+            equal: dict[Validator[Any], tuple[list[str], Validator[Any], object]] = {}
+            for pattern, built, value in of_a_size[size]:
+                equal.setdefault(built, ([], built, value))[0].append(pattern)
+            alike = list(equal.values())
+        for named, built, value in alike:
+            regexes = [_search(pattern, c.patterns) for pattern in named]
+            keys = regexes[0] if len(regexes) == 1 else union(*regexes)
+            read.append(_Keyed(keys, built, value))
+    return read
 
 
-def _object_by_cells(c: Compiler, s: dict[str, Any], patterns: _Patterns) -> Validator[Any]:
+def _object_by_cells(c: Compiler, s: dict[str, Any], patterns: list[_Keyed]) -> Validator[Any]:
     """Compile an object group with ``patternProperties`` to one clause per cell of keys.
 
     A key takes the schema of every pattern it matches, a conjunction, and valgebra reads
@@ -3168,33 +3773,32 @@ def _object_by_cells(c: Compiler, s: dict[str, Any], patterns: _Patterns) -> Val
     """
     props: dict[str, Any] = s.get("properties", {})
     required = set(s.get("required", []))
-    extra = c.compile(s.get("additionalProperties", True))
+    others = s.get("additionalProperties", True)
+    extra = c.compile(others)
     record: dict[object, object] = {}
 
-    def reading(key: str, named: list[Validator[Any]]) -> Validator[Any]:
-        matched = [sub for regex, sub in patterns if regex.is_valid(key)]
-        return intersection(*named, *matched) if named or matched else extra
+    def reading(key: str, named: list[object]) -> Validator[Any]:
+        matched = [part.values for part in patterns if part.keys.is_valid(key)]
+        return _body([*named, *matched]) if named or matched else extra
 
     for key, sub in props.items():
         record[_record_key(key, required=key in required)] = reading(key, [c.compile(sub)])
-    for key in sorted(required - set(props)):
+    for key in sorted(required - props.keys()):
         record[_record_key(key, required=True)] = reading(key, [])
+    no_other = c.holds_none([others])
+    unmatched = [complement(part.keys) for part in patterns]
     for chosen in itertools.product((True, False), repeat=len(patterns)):
-        keys = intersection(
-            str,
-            *(
-                regex if taken else complement(regex)
-                for taken, (regex, _) in zip(chosen, patterns, strict=True)
-            ),
-        )
-        taken = [sub for take, (_, sub) in zip(chosen, patterns, strict=True) if take]
-        value = intersection(*taken) if taken else extra
-        if not value.is_empty():
-            record[keys] = value
-    return c.guard("object", intersection(record, *_carried(required)))
+        taken = [part for take, part in zip(chosen, patterns, strict=True) if take]
+        if c.holds_none([part.schema for part in taken]) if taken else no_other:
+            continue
+        # A pattern matches strings alone, and a complement holds every other kind's values too.
+        keys: list[object] = [part.keys for part in taken] or [str]
+        keys += [rest for take, rest in zip(chosen, unmatched, strict=True) if not take]
+        record[_body(keys)] = _body([part.values for part in taken]) if taken else extra
+    return c.guard("object", _of_record(record, required))
 
 
-def _object_by_each(c: Compiler, s: dict[str, Any], patterns: _Patterns) -> Validator[Any]:
+def _object_by_each(c: Compiler, s: dict[str, Any], patterns: list[_Keyed]) -> Validator[Any]:
     """Compile an object group with ``patternProperties`` to one record a value schema, met.
 
     The meet of two records is a conjunction at each key, as the keyword is at a key two
@@ -3208,23 +3812,25 @@ def _object_by_each(c: Compiler, s: dict[str, Any], patterns: _Patterns) -> Vali
     props: dict[str, Any] = s.get("properties", {})
     required = set(s.get("required", []))
     extra = c.compile(s.get("additionalProperties", True))
-    record: dict[object, object] = {}
-    for key, sub in props.items():
-        record[_record_key(key, required=key in required)] = c.compile(sub)
-    for key in sorted(required - set(props)):
-        matched = any(regex.is_valid(key) for regex, _ in patterns)
+    record, _ = c.named(props, required)
+    for key in sorted(required - props.keys()):
+        matched = any(part.keys.is_valid(key) for part in patterns)
         record[_record_key(key, required=True)] = JSON if matched else extra
+    unmatched = [complement(part.keys) for part in patterns]
     if extra == JSON:
         record[str] = JSON
     else:
-        outside = intersection(*(complement(regex) for regex, _ in patterns))
+        outside = intersection(*unmatched)
         record[complement(outside)] = JSON
         record[outside] = extra
-    each_one: list[object] = []
-    for regex, sub in patterns:
-        if sub != JSON:
-            each_one.append({regex: sub, complement(regex): JSON})
-    return c.guard("object", intersection(record, *each_one, *_carried(required)))
+    each_one: list[object] = [
+        {part.keys: part.values, rest: JSON}
+        for part, rest in zip(patterns, unmatched, strict=True)
+        if part.values != JSON
+    ]
+    # The largest first (`Compiler._keywords`): the patterns come by size, and the record of the
+    # named keys is most often the smallest.
+    return c.guard("object", intersection(*each_one, record, *_carried(required)))
 
 
 def _object_by_pattern(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
@@ -3237,8 +3843,7 @@ def _object_by_pattern(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
     """
     if c.by_clauses:
         split = _patterns(c, s)
-        by_cells = len(split) <= _CELLS_FROM
-        return (_object_by_cells if by_cells else _object_by_each)(c, s, split)
+        return (_object_by_cells if len(split) <= _CELLS_FROM else _object_by_each)(c, s, split)
     c.opaque.add("patternProperties")
     props, patterns = s.get("properties", {}), s["patternProperties"]
     admits = c.shared(
@@ -3460,14 +4065,21 @@ def _unique_items(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
     if not s["uniqueItems"]:
         return JSON
     c.opaque.add("uniqueItems")
-    distinct = c.guard("array", _distinct())
-    return intersection(distinct, complement(_repeating(c, s)))
+    return c.guard("array", *_distinct_but(_repeating(c, s)))
 
 
-@functools.cache
-def _distinct() -> Validator[Any]:
-    """Return the lists repeating no item, those of one item or none read with no callback."""
-    return union(Annotated[list[Any], MaxLen(1)], opaque(list[Any], _unique))
+@functools.lru_cache(maxsize=4096)
+def _distinct_but(repeating: Validator[Any]) -> tuple[Validator[Any], Validator[Any]]:
+    """Return the lists repeating no item, less ``repeating``, and with any value but a list.
+
+    The two are kept by ``repeating``, which is one set for each combination of types and one
+    for each first value of an ``enum``, so a compile after the first builds no set for the
+    keyword. A list of one item or none is read with no callback.
+    """
+    distinct = union(Annotated[list[Any], MaxLen(1)], opaque(list[Any], _unique))
+    outside = complement(repeating)
+    guarded = intersection(guard(FAMILIES["array"][1], distinct), outside)
+    return intersection(distinct, outside), guarded
 
 
 def _repeating(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
@@ -3483,7 +4095,7 @@ def _repeating(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
     items = None if "prefixItems" in s else c.past_references(s.get("items"))
     if isinstance(items, dict):
         # Read here before `compile` reaches it.
-        _check_shapes(items)
+        _checked(items)
         if items.get("enum"):
             return _twice(items["enum"][0])
         if (named := items.get("type")) is not None:
@@ -3540,7 +4152,7 @@ def _dependent(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
 
 
 def _all_of(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
-    built = intersection(*(c.compile(sub) for sub in s["allOf"]))
+    built = intersection(*c.all_of(s["allOf"]))
     return nothing if _complementary(c, s["allOf"]) else built
 
 
@@ -3575,13 +4187,45 @@ def _one_of(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
     """Return the values in exactly one branch."""
     if c.by_predicate:
         return _one_of_by_count(c, s["oneOf"])
-    compiled = [c.compile_with_body(sub) for sub in s["oneOf"]]
+    branches = s["oneOf"]
+    compiled = [c.compile_with_body(sub) for sub in branches]
+    wholes = [whole for whole, _ in compiled]
+    if len(branches) == 1:
+        return wholes[0]
+    if _plainly_apart(branches):
+        return union(*wholes)
+    told = [c.outline(sub, c.base) for sub in branches]
+    if len(branches) > _FEW and c.apart(told):
+        return union(*wholes)
     return exactly_one(
-        *(whole for whole, _ in compiled),
+        *wholes,
         complemented=[body for _, body in compiled],
         asked=c.asked,
-        sampled=[c.may_hold_a_sample(sub) for sub in s["oneOf"]],
+        known=lambda i, j: c.meeting(told[i], told[j]),
     )
+
+
+#: At most this many branches are told apart a pair at a time: `Compiler.apart` reads a key of
+#: every branch before it compares one.
+_FEW = 3
+
+
+def _plainly_apart(branches: list[object]) -> bool:
+    """Return whether each branch names one kind of its own, or lists values no other does."""
+    named: list[str] = []
+    listed: list[frozenset[object]] = []
+    for branch in branches:
+        if not isinstance(branch, dict):
+            return False
+        name, values = branch.get("type"), _spelled_out(branch)
+        if isinstance(name, str):
+            named.append("number" if name == "integer" else name)
+        elif values is None:
+            return False
+        if values is not None:
+            listed.append(frozenset(map(json_key, values)))
+    count = len(branches)
+    return len(set(named)) == count or (len(listed) == count and _disjoint(listed))
 
 
 def _one_of_by_count(c: Compiler, branches: list[object]) -> Validator[Any]:
@@ -3694,7 +4338,16 @@ def _is_schema(value: object) -> bool:
 
 
 def _are_schemas(value: object) -> bool:
-    return isinstance(value, list) and len(value) > 0 and all(_is_schema(v) for v in value)
+    return isinstance(value, list) and len(value) > 0 and _each_is_schema(value)
+
+
+def _each_is_schema(values: Collection[object]) -> bool:
+    """Return whether each of ``values`` is a schema, their types read as one set where they can."""
+    return set(map(type, values)) <= _SCHEMA_TYPES or all(map(_is_schema, values))
+
+
+#: The types a document decodes a schema to.
+_SCHEMA_TYPES = frozenset({dict, bool})
 
 
 def _are_names(value: object) -> bool:
@@ -3756,9 +4409,9 @@ _SHAPES: Mapping[str, Callable[[object], bool]] = {
     "allOf": _are_schemas,
     "anyOf": _are_schemas,
     "oneOf": _are_schemas,
-    "properties": lambda v: isinstance(v, dict) and all(_is_schema(s) for s in v.values()),
-    "patternProperties": lambda v: isinstance(v, dict) and all(_is_schema(s) for s in v.values()),
-    "dependentSchemas": lambda v: isinstance(v, dict) and all(_is_schema(s) for s in v.values()),
+    "properties": lambda v: isinstance(v, dict) and _each_is_schema(v.values()),
+    "patternProperties": lambda v: isinstance(v, dict) and _each_is_schema(v.values()),
+    "dependentSchemas": lambda v: isinstance(v, dict) and _each_is_schema(v.values()),
     "dependentRequired": lambda v: isinstance(v, dict) and all(_are_names(s) for s in v.values()),
     "dependencies": lambda v: (
         isinstance(v, dict) and all(_is_schema(s) or _are_names(s) for s in v.values())
@@ -3771,19 +4424,27 @@ _INDEX = re.compile(r"0|[1-9][0-9]*", re.ASCII)
 _ANCHOR = re.compile(r"[A-Za-z_][-A-Za-z0-9._]*", re.ASCII)
 
 
-def _check_shapes(schema: dict[str, Any]) -> None:
-    """Refuse a schema object one of whose keywords holds what the meta-schema refuses.
+def _checked(schema: dict[str, Any]) -> list[str]:
+    """Return what reads each keyword of ``schema``, or refuse one holding what no schema may.
 
-    Every keyword is checked before any is compiled: a group's handler reads its siblings,
-    and `{"additionalProperties": {}, "properties": true}` would reach `properties` first
-    through it. Any reading of a refused value would be invented: `{"required": "ab"}`
-    read as the keys `a` and `b`.
+    A keyword is read by its group, named once, and one outside the vocabularies by itself; an
+    annotation is read by nothing. Every keyword is checked before any is compiled: a group's
+    handler reads its siblings, and `{"additionalProperties": {}, "properties": true}` would
+    reach `properties` first through it. Any reading of a refused value would be invented:
+    `{"required": "ab"}` read as the keys `a` and `b`.
     """
+    read: list[str] = []
     for keyword, value in schema.items():
-        shape = _SHAPES.get(keyword)
+        if (known := _KEYWORDS.get(keyword)) is None:
+            read.append(keyword)
+            continue
+        shape, group = known
         if shape is not None and not shape(value):
             msg = f"keyword {keyword!r} holds {value!r:.60}, as no schema may"
             raise Unsupported(msg)
+        if group is not None and group not in read:
+            read.append(group)
+    return read
 
 
 #: The keywords a failure is read through and not named by: an applicator whose subschemas
@@ -3886,6 +4547,10 @@ _READS: Mapping[str, str | None] = {
     **{keyword: keyword for keyword in _HANDLERS},
     **_GROUPS,
     **dict.fromkeys(("$anchor", "$dynamicAnchor", *ANNOTATIONS)),
+}
+#: The shape each keyword's value has, or None for any, and its group, one lookup for the two.
+_KEYWORDS: Mapping[str, tuple[Callable[[object], bool] | None, str | None]] = {
+    keyword: (_SHAPES.get(keyword), _READS.get(keyword, keyword)) for keyword in (*_SHAPES, *_READS)
 }
 
 
@@ -4267,6 +4932,16 @@ _RECURSION = frozenset({"$recursiveAnchor", "$recursiveRef"})
 #: meaning changed, the recursion keywords and every keyword holding subschemas. Any other is
 #: copied as it stands.
 _REWRITTEN = _ONE | _MANY | _MAP | {"$schema", "$id", "items"} | _RECURSION
+#: The keywords `_upgrade_draft4` reads.
+_DRAFT4 = frozenset({"id", "exclusiveMinimum", "exclusiveMaximum"})
+#: The keywords of each older draft that `_upgrade` rewrites or drops.
+_CHANGED: Mapping[int, frozenset[str]] = {
+    draft: _REWRITTEN
+    | unknown
+    | {"$ref", "additionalItems", "dependencies"}
+    | (_DRAFT4 if draft == 4 else frozenset())  # noqa: PLR2004
+    for draft, unknown in _UNKNOWN.items()
+}
 
 
 def upgrade(schema: object, draft: int = 7) -> object:
@@ -4299,16 +4974,19 @@ def upgrade(schema: object, draft: int = 7) -> object:
 
 
 def _upgrade(schema: object, draft: int, *, resource: bool = False) -> object:
-    if not isinstance(schema, dict):
+    # Most schema objects hold no keyword a draft changed, and are the same read as 2020-12.
+    if not isinstance(schema, dict) or schema.keys().isdisjoint(_CHANGED[draft]):
         return schema
     if "$ref" in schema and draft != DRAFT2019:
         return _upgrade_ref(schema, draft)
-    schema = _upgrade_draft4(schema) if draft == 4 else schema  # noqa: PLR2004
+    if draft == 4 and not schema.keys().isdisjoint(_DRAFT4):  # noqa: PLR2004
+        schema = _upgrade_draft4(schema)
     out: dict[str, Any] = {}
+    unknown = _UNKNOWN[draft]
     for key, value in schema.items():
         # `_upgrade_items` reads `additionalItems` beside the `items` it qualifies; alone, it
         # says nothing.
-        if key in _UNKNOWN[draft] or key == "additionalItems":
+        if key in unknown or key == "additionalItems":
             continue
         if key in _REWRITTEN:
             _rewrite(out, schema, key, draft, resource=resource)
@@ -4446,7 +5124,7 @@ def _check_nesting(document: object) -> None:
             child
             for node in level
             for child in (node.values() if isinstance(node, dict) else node)
-            if isinstance(child, (dict, list))
+            if type(child) not in _LEAVES and isinstance(child, (dict, list))
         ]
         depth += 1
 
@@ -4539,7 +5217,12 @@ def compile_schema(
     if (draft := older(schema)) is not None:
         schema = upgrade(schema, draft)
     return compile_with_fallbacks(
-        schema, schema, assert_format=assert_format, documents=documents, keywords=keywords
+        schema,
+        schema,
+        assert_format=assert_format,
+        documents=documents,
+        keywords=keywords,
+        nesting_read=draft is not None,
     )[1]
 
 
@@ -4562,6 +5245,7 @@ def compile_with_fallbacks(
     assert_format: bool | Collection[str] = False,
     documents: Mapping[str, object] | None = None,
     keywords: Mapping[str, Keyword] | None = None,
+    nesting_read: bool = False,
 ) -> tuple[Compiler, Validator[Any]]:
     """Return a compiler of ``root`` and the set ``schema`` compiles to.
 
@@ -4569,11 +5253,13 @@ def compile_with_fallbacks(
     after the first by `Compiler.replace` of the one refused before it, which keeps what that
     one read of the document. A way turning off only ``by_clauses``, which the refused compile
     never read (`Compiler.by_clauses_read`), compiles as that one did and is refused as it was,
-    so it is passed over.
+    so it is passed over. ``nesting_read`` says the root is one `upgrade` returned, which reads
+    the nesting of what it is given and adds none.
     """
     compiler = Compiler(
         root, assert_format=assert_format, documents=documents, keywords=keywords, **_FALLBACKS[0]
     )
+    compiler.nesting_read = nesting_read
     refused: Compiler | None = None
     for options in _FALLBACKS[1:]:
         if (

@@ -4,13 +4,14 @@ import itertools
 import json
 import random
 from pathlib import Path
+from typing import Any
 
 import jsonschema
 import pytest
 from valgebra import ValidationError, intersection
 
 from valgebra_jsonschema import closed
-from valgebra_jsonschema.schema import ITEM, Compiler, Unsupported, compile_schema
+from valgebra_jsonschema.schema import ITEM, Compiler, Unsupported, compile_schema, json_key
 from valgebra_jsonschema.suite import remotes
 
 SUITE = Path(__file__).parent / "data" / "json-schema-test-suite"
@@ -449,3 +450,36 @@ def test_a_list_of_any_items_may_repeat_one(items, repeated):
 def test_items_no_schema_may_hold_are_refused_beside_unique_items(items):
     with pytest.raises(Unsupported, match="as no schema may"):
         compile_schema({"uniqueItems": True, "items": items})
+
+
+#: Values of each kind, in pairs JSON Schema takes for one value and Python for two, or the
+#: other way round.
+_VALUES: list[Any] = [
+    *(None, False, True, 0, 0.0, -0.0, 1, 1.0, 2**53, 2.0**53, 2**53 + 1, "", "a", "1"),
+    *([], [1], [True], [1.0], [None], [[1]], [1, 2], [2, 1], ["a", "b"]),
+    *({}, {"a": 1}, {"a": 1.0}, {"a": True}, {"a": None}, {"b": 1}, {"a": [1]}, {"a": [True]}),
+    *({"a": 1, "b": 2}, {"b": 2, "a": 1}, {"a": {"b": 1}}, {"a": {"b": True}}, {"a": 1, "b": [2]}),
+]
+
+
+@pytest.mark.parametrize("value", _VALUES, ids=repr)
+def test_a_value_s_key_is_equal_to_its_equals_alone(value):
+    """`json_key` and ``uniqueItems`` agree with the ``jsonschema`` package's equality."""
+    equals = jsonschema.Draft202012Validator({"const": value})
+    unique = compile_schema({"uniqueItems": True})
+    for other in _VALUES:
+        same = equals.is_valid(other)
+        assert (json_key(value) == json_key(other)) == same, other
+        assert unique.is_valid([value, other]) != same, other
+        assert unique.is_valid(["z", value, 9, other]) != same, other
+
+
+def test_a_text_of_a_subclass_is_the_text_it_holds():
+    """A value outside the exact types is compared as the JSON value it stands for."""
+
+    class Word(str):
+        __slots__ = ()
+
+    assert json_key(Word("a")) == json_key("a")
+    assert json_key({"k": Word("a")}) == json_key({"k": "a"})
+    assert not compile_schema({"uniqueItems": True}).is_valid([Word("a"), "a"])

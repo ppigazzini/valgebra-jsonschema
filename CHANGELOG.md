@@ -52,12 +52,28 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   failure is at the key and no longer at the object. Patterns of equal value schemas are one set of
   keys, so fewer schemas pass valgebra's limit.
 
-### Fixed
+- A list under `uniqueItems` is checked up to three times faster: twelve integers in 0.44 µs, where
+  they took 1.34, and twelve objects in 4.7 where they took 5.7. `json_key` returns a text, a number
+  and a null as their own keys and builds any other in up to half the time. Lists whose items repeat
+  a value are sets beside the predicate, which reads one item or none with no callback; two objects
+  under a `uniqueItems` with no `type` take 1.21 µs where they took 1.13.
+- A list whose every item is in `contains` meets a `minContains` in 0.19 µs where it took 0.45, with
+  no callback. Where a predicate counts still, the sets read beside it, which decide the relations
+  above, cost up to 60 ns a check.
+- `travis.json` of JSONSchemaBench compiles in 14 ms where it took 5, and `sarif-2.1.0.json` in 27
+  where it took 23: each `oneOf` in them meets lists of unique items, and reads the repeats the
+  relations above are decided by. Over a fourth of the corpus a schema takes 1.7% longer.
 
-- A `propertyNames` listing its names beside a `format` that asserts refuses a name of another
-  form: with `assert_format=True`, `{"propertyNames": {"enum": ["a@b.c", "x"], "format": "email"}}`
-  admitted the key `x`. A list read through `anyOf` or `oneOf` is held to its branches' formats too.
-  A relation through one is undecided, where it was answered for the names listed.
+### Security
+
+- A `propertyNames` listing its names beside a `format` that asserts admitted a name of another
+  form, in 0.0.4 to 0.0.14: with `assert_format=True`,
+  `{"propertyNames": {"enum": ["a@b.c", "x"], "format": "email"}}` admitted the key `x`, and
+  `{"type": "object", "properties": {"x": true}, "additionalProperties": false, "maxProperties": 1}`
+  was proved inside it. So did one of a `const`, and a list read through `anyOf` or `oneOf` whose
+  branches hold a `format`. Such a list is held to each `format` beside it, and a relation through
+  one is undecided. With `assert_format` off, its default, a `format` annotates and every answer was
+  right, and a `format` beside an `enum` anywhere else was read in every release.
 
 ## [0.0.14] - 2026-12-13
 

@@ -2473,8 +2473,9 @@ def _asserting(formats: bool | Collection[str]) -> bool | frozenset[str]:  # noq
     if isinstance(formats, bool):
         return formats
     named = frozenset(formats)
-    if unread := sorted(map(repr, named - READ)):
-        msg = f"{', '.join(unread)}: no format read here, which are {', '.join(sorted(READ))}"
+    if not named <= READ:
+        unread = ", ".join(sorted(map(repr, named - READ)))
+        msg = f"{unread}: no format read here, which are {', '.join(sorted(READ))}"
         raise ValueError(msg)
     return named
 
@@ -2619,7 +2620,7 @@ def _counted(parts: _Sets, count: int) -> Callable[[list[Any]], bool]:
 
     def counted(items: list[Any]) -> bool:
         (inner,) = parts()
-        return sum(inner.is_valid(x) for x in items) >= count
+        return sum(map(inner.is_valid, items)) >= count
 
     return counted
 
@@ -3387,21 +3388,32 @@ def _in_branches(branches: list[list[Any] | None], *, exactly_one: bool) -> list
     return [v for values in distinct for k, v in values.items() if held[k] == 1]
 
 
+#: The types whose values Python compares as JSON Schema does, one beside another: a boolean
+#: equals a number in Python, and a list and a dict have no hash.
+_PLAIN = frozenset({str, int, float, type(None)})
+
+
 def json_key(value: Any) -> object:
     """Return a hashable key under which two JSON values are equal iff JSON Schema says so.
 
     Numbers compare by exact value (``1`` equals ``1.0``) and never equal a boolean; arrays
-    compare in order and objects as sets of key-value pairs.
+    compare in order and objects as sets of key-value pairs. A text, a number and a null are
+    their own keys: Python compares an int and a float by their exact values, and hashes equal
+    ones alike.
     """
-    if isinstance(value, bool) or value is None or isinstance(value, str):
-        return (type(value).__name__, value)
-    if isinstance(value, (int, float)):
-        # Python compares an int and a float by their exact values, and hashes equal ones alike.
-        return ("number", value)
+    if type(value) in _PLAIN:
+        return value
+    if isinstance(value, bool):
+        return ("boolean", value)
+    if isinstance(value, (str, int, float)):
+        return value
     if isinstance(value, list):
-        return ("array", tuple(json_key(v) for v in value))
+        return ("array", tuple(map(json_key, value)))
     if isinstance(value, dict):
-        return ("object", frozenset((k, json_key(v)) for k, v in value.items()))
+        # Each value is its own key where all are plain.
+        plain = _PLAIN.issuperset(map(type, value.values()))
+        pairs = value.items() if plain else [(k, json_key(v)) for k, v in value.items()]
+        return ("object", frozenset(pairs))
     return ("other", id(value))
 
 
@@ -3467,8 +3479,9 @@ def _unique(items: list[Any]) -> bool:
 
     One callable serves every schema, so valgebra relates the keyword to itself.
     """
-    keys = [json_key(v) for v in items]
-    return len(set(keys)) == len(keys)
+    if _PLAIN.issuperset(map(type, items)):
+        return len(set(items)) == len(items)
+    return len(set(map(json_key, items))) == len(items)
 
 
 def _min_properties(c: Compiler, s: dict[str, Any]) -> Validator[Any]:

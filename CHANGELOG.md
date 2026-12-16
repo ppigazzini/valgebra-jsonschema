@@ -6,28 +6,59 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.0.15] - 2026-12-16
+
+A release of relations decided, of a faster compile and of two security fixes: of 6312 questions
+between a real schema and the same schema edited once, 28 are left undecided where 180 were, and
+none of the 10890 of the containment suite. The 9485 schemas of JSONSchemaBench that 0.0.14 compiles
+compile in 2.7 s where they took 5.1. `dependencies` compiles in every draft, `assert_format` reads
+an integer's width and takes the names to assert, and a list under `uniqueItems` is checked up to
+3.5 times faster. It needs valgebra 0.0.41. Each time below is the median of five rounds on one core
+of CPython 3.15, beside two environments of 0.0.14 on one valgebra, and the corpus's the least of
+four rounds for each schema.
+
+### Security
+
+- A `propertyNames` listing its names beside a `format` that asserts admitted a name of another
+  form, in 0.0.4 to 0.0.14: with `assert_format=True`, `{"propertyNames": {"enum": ["a@b.c", "x"],
+  "format": "email"}}` admitted the key `x`, and `{"type": "object", "properties": {"x": true},
+  "additionalProperties": false, "maxProperties": 1}` was proved inside it. So did one of a `const`,
+  and a list read through `anyOf` or `oneOf` whose branches hold a `format`. Such a list is held to
+  each `format` beside it, and a relation through one is undecided. With `assert_format` off, its
+  default, a `format` annotates and every answer was right, and a `format` beside an `enum` anywhere
+  else was read in every release.
+- A keyword registered through `keywords` was ignored, in 0.0.6 to 0.0.14, in a definition that
+  reaches itself through a keyword checked by a predicate: a `minContains` past one, a `maxContains`
+  past zero, or a `patternProperties` of more than four patterns. The predicate compiles the
+  definition again, and compiled it with no registered keyword, so a value the keyword refuses was
+  admitted: with `x-positive` registered to hold a number above zero, `[1, -1]` was held by
+  `{"$ref": "#/$defs/n"}` where `n` is `{"anyOf": [{"type": "number", "x-positive": true}, {"type":
+  "array", "contains": {"$ref": "#/$defs/n"}, "minContains": 2}]}`. The second compile reads the
+  registered keywords. A schema compiled with none registered is not affected.
+
 ### Added
 
 - `dependencies` is read in a schema of draft 2020-12 or 2019-09, or one declaring no draft, as the
   `dependentRequired` and `dependentSchemas` it was split into, where a schema holding it was
   refused: the draft's meta-schema still defines it, and the official suite's 36 cases of
   `optional/dependencies-compatibility` pass. `additionalItems` beside an `items` of one schema, or
-  none, is the annotation every draft reads there, and beside `prefixItems` it is refused as
-  before. Of JSONSchemaBench's 9558 schemas 9544 compile, where 9486 did.
-- A relation through a keyword checked by a predicate is decided where a set settles it, and answered
-  `"undecided"` before: `{"type": "array"}` is not inside `{"uniqueItems": true}`, an array of two
-  integers or more is inside `{"contains": {"type": "integer"}, "minContains": 2}`, and
+  none, is the annotation every draft reads there, and beside `prefixItems` it is refused as before.
+  Of JSONSchemaBench's 9558 schemas 9544 compile, where 9486 did.
+- A relation through a keyword checked by a predicate is decided where a set settles it, and
+  answered `"undecided"` before: `{"type": "array"}` is not inside `{"uniqueItems": true}`, an array
+  of two integers or more is inside `{"contains": {"type": "integer"}, "minContains": 2}`, and
   `{"type": "integer"}` is inside `{"multipleOf": 0.1}`. Two schemas asking one count of equal
-  subschemas, or one `propertyNames` or `patternProperties` read by a predicate, are proved equal. Of
-  the containment suite's 10890 questions none is undecided, where 181 were.
-- A relation through a `patternProperties` of any number of patterns is read key by key, where one of
-  more than four was a predicate: an object of 1,500 patterns is proved inside one whose value
+  subschemas, or one `propertyNames` or `patternProperties` read by a predicate, are proved equal.
+  Of the containment suite's 10890 questions none is undecided, where 181 were.
+- A relation through a `patternProperties` of any number of patterns is read key by key, where one
+  of more than four was a predicate: an object of 1,500 patterns is proved inside one whose value
   schemas are wider. So is one through a `propertyNames` that is a `$ref` to words or to a list of
   names, or holds any annotation beside them, as `examples`. `patternProperties` is a predicate only
   in a schema past valgebra's limit.
 - An `anyOf` of a schema and its `not` is every JSON value and an `allOf` of the two none, whatever
-  predicate the schema reads: `{"anyOf": [{"uniqueItems": true}, {"not": {"uniqueItems": true}}]}` is
-  proved to hold `{}`, which was undecided. A schema read with registered `keywords` is not folded.
+  predicate the schema reads: `{"anyOf": [{"uniqueItems": true}, {"not": {"uniqueItems": true}}]}`
+  is proved to hold `{}`, which was undecided. A schema read with registered `keywords` is not
+  folded.
 - `assert_format` reads the eight integer formats of the OpenAPI Format Registry, `int8` to `int64`
   and `uint8` to `uint64`, as the integers of each width, where a schema naming one was refused:
   `{"type": "integer", "format": "uint32", "minimum": 0}`, what schemars writes for a Rust `u32`,
@@ -46,38 +77,37 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   `patternProperties` each inclusion is proved, and some that fail are undecided still.
 - A `multipleOf` in halves, as `0.5` or `2.5`, and a `minContains` of one or a `maxContains` of zero
   are sets and not predicates: a relation through one is decided, and `Compiler.opaque` does not
-  list it. A value is checked against `{"multipleOf": 0.5}` in 0.16 µs, where it took 1.7.
-- A `patternProperties` of more than four patterns checks an object two to five times faster, ten keys
-  against five patterns in 1.1 µs where they took 6.2, and against 400 in 63 where they took 216. A
-  failure is at the key and no longer at the object. Patterns of equal value schemas are one set of
-  keys, so fewer schemas pass valgebra's limit.
+  list it. A value is checked against `{"multipleOf": 0.5}` in 0.16 µs, where it took 1.8.
+- A `patternProperties` of more than four patterns checks an object faster, the more so where the
+  patterns have one value schema between them, or where no two open alike, as `^a_` and `^b_`. Ten
+  keys against five patterns take 1.2 µs with one value schema and 2.0 with four, where they took
+  6.1; against 400 patterns they take 84 and 99, where they took 391 and 401. A failure is at the
+  key and no longer at the object. Patterns of equal value schemas are one set of keys, so fewer
+  schemas pass valgebra's limit.
+- A list under `uniqueItems` is checked up to 3.5 times faster: twelve integers in 0.54 µs, where
+  they took 1.42, and twelve objects in 2.2 where they took 7.7. Few items are compared with each
+  other, which ends at the first difference, and more are keyed. `json_key` returns a text, a number
+  and a null as their own keys and builds an array's or an object's in 0.6 of the time. Lists whose
+  items repeat a value are sets beside the predicate, which reads one item or none with no callback.
+- A list whose every item is in `contains` meets a `minContains` in 0.15 µs where it took 0.46, with
+  no callback. An integer is checked against a `multipleOf` of 0.1 in a sixth of the instructions,
+  with no callback too, and a number with a fraction, which the predicate still reads, in a third.
+- A schema compiles in about half the time: the median of those 9485 takes two thirds of the time it
+  took, and `cloudformation.schema.json` half the instructions. A set is built once however often a
+  document writes it. Whether two branches of a `oneOf` meet is read off the schemas, and valgebra
+  is asked where they do not say. Closed objects of keys of their own share `{}` alone, and a schema
+  past valgebra's limit hands the sets of one reading to the next. `travis.json` compiles in 3.9 ms
+  where it took 5.2, `sarif-2.1.0.json` in 10.6 where it took 24.7, and `pyrseas-0.8.json` in 1.1
+  where it took 1.9. A `oneOf` of three kinds compiles in 5.3 µs where it took 14.1, and a
+  `uniqueItems` alone in 4.7 where it took 7.8. Two schemas of the corpus take longer: `o51177.json`
+  by 2 µs in 76, whose patterns are sets and not a predicate, and `o75109.json` by 1 µs in 16.
+- `Compiler` holds its attributes in slots, so a caller can set no other on one.
+  `Compiler.by_clauses_read` is the number of reads, where it was whether there was one.
 
-- A list under `uniqueItems` is checked up to three times faster: twelve integers in 0.44 µs, where
-  they took 1.34, and twelve objects in 4.7 where they took 5.7. `json_key` returns a text, a number
-  and a null as their own keys and builds any other in up to half the time. Lists whose items repeat
-  a value are sets beside the predicate, which reads one item or none with no callback; two objects
-  under a `uniqueItems` with no `type` take 1.21 µs where they took 1.13.
-- A list whose every item is in `contains` meets a `minContains` in 0.19 µs where it took 0.45, with
-  no callback. Where a predicate counts still, the sets read beside it, which decide the relations
-  above, cost up to 60 ns a check.
-- A `oneOf` whose branches overlap compiles faster where two of them both hold `{}` or `[{}]`, which
-  shows that they meet with no question asked of valgebra: `o46658.json` of JSONSchemaBench takes
-  0.42 of the instructions it took.
-- `travis.json` of JSONSchemaBench compiles in 1.1 times the instructions it took, and
-  `sarif-2.1.0.json` in 1.2: the lists that repeat an item are sets there, for the relations above.
-  `pyrseas-0.8.json` takes 3.3 times, its objects of six and nine patterns being sets and not
-  predicates. Over a fourth of the corpus a compile takes 0.4% more.
+### Removed
 
-### Security
-
-- A `propertyNames` listing its names beside a `format` that asserts admitted a name of another
-  form, in 0.0.4 to 0.0.14: with `assert_format=True`,
-  `{"propertyNames": {"enum": ["a@b.c", "x"], "format": "email"}}` admitted the key `x`, and
-  `{"type": "object", "properties": {"x": true}, "additionalProperties": false, "maxProperties": 1}`
-  was proved inside it. So did one of a `const`, and a list read through `anyOf` or `oneOf` whose
-  branches hold a `format`. Such a list is held to each `format` beside it, and a relation through
-  one is undecided. With `assert_format` off, its default, a `format` annotates and every answer was
-  right, and a `format` beside an `enum` anywhere else was read in every release.
+- `Compiler.closed`, which returned the getter of a set a callback checks against:
+  `Compiler.compile_closed` returns the set and that getter.
 
 ## [0.0.14] - 2026-12-13
 
@@ -744,7 +774,8 @@ A release of the user guide, with no change to the compiler: every schema compil
   records. Of the containment test suite's 10890 questions, 7048 are proven, 3560 refuted,
   246 undecided and 36 refused.
 
-[Unreleased]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.14...HEAD
+[Unreleased]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.15...HEAD
+[0.0.15]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.14...v0.0.15
 [0.0.14]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.13...v0.0.14
 [0.0.13]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.12...v0.0.13
 [0.0.12]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.11...v0.0.12

@@ -351,3 +351,67 @@ def test_every_keyword_named_is_one_the_jsonschema_package_reports(seed):
                         ), (schema, value, path, location, where)
     assert failures > 200
     assert unnamed == 0
+
+
+#: What a property may hold, how many properties an object may have, and what both schemas of a
+#: pair declare beside the two.
+_HELD = [None, {"type": "integer"}, {"type": ["string", "integer"]}, {"type": "string"}, False]
+_COUNTS = [
+    {},
+    {"minProperties": 1},
+    {"minProperties": 2},
+    {"maxProperties": 3},
+    {"minProperties": 1, "maxProperties": 3},
+]
+_TEXT, _WHOLE = {"type": "string"}, {"type": "integer"}
+_DECLARED = {
+    "nothing": {},
+    "optional": {"properties": {"a": _TEXT}},
+    "required": {"properties": {"a": _TEXT}, "required": ["a"]},
+    "both": {"properties": {"a": _TEXT, "b": _WHOLE}, "required": ["b"]},
+    "pattern": {"patternProperties": {"^x": _WHOLE}},
+}
+
+
+def _counted(declared):
+    """Return each count beside each schema of a property, in one object and in an `allOf`."""
+    schemas = []
+    for held, count in itertools.product(_HELD, _COUNTS):
+        rest = {} if held is None else {"additionalProperties": held}
+        schemas.append({"type": "object", **declared, **count, **rest})
+        if rest and count:
+            parts = [{**declared, **count}, {**declared, **rest}]
+            schemas.append({"allOf": [{"type": "object", **part} for part in parts]})
+    return schemas
+
+
+@pytest.mark.parametrize(
+    ("declared", "undecided"),
+    [("nothing", 0), ("optional", 0), ("required", 0), ("both", 0), ("pattern", 152)],
+)
+def test_schemas_counting_properties_relate_as_the_objects_they_hold(declared, undecided):
+    # python-jsonschema is the oracle: an object of the pool in the one and outside the other
+    # shows each `not_subset`, and none stands against a `subset`. A count can leave out the
+    # object that refutes the same schemas without it, so each refutation needs one of its own.
+    # The pool holds four keys `^x` matches and two it does not, one key past the greatest
+    # count, so a closed object runs past it too. No inclusion is left undecided.
+    schemas = _counted(_DECLARED[declared])
+    pool = [
+        dict(zip(keys, values, strict=True))
+        for size in range(5)
+        for keys in itertools.combinations(("a", "b", "x1", "x2", "x3", "x4"), size)
+        for values in itertools.product((1, "s", None), repeat=size)
+    ]
+    held = []
+    for schema in schemas:
+        oracle = jsonschema.Draft202012Validator(schema)
+        held.append({at for at, value in enumerate(pool) if oracle.is_valid(value)})
+    read = [compile_schema(schema) for schema in schemas]
+    left = 0
+    for one, other in itertools.permutations(range(len(schemas)), 2):
+        relation = read[one].relation_to(read[other])
+        shown = "subset" if held[one] <= held[other] else "not_subset"
+        left += relation == "undecided"
+        admitted = {shown, "undecided"} if shown == "not_subset" else {shown}
+        assert relation in admitted, (schemas[one], schemas[other])
+    assert left <= undecided

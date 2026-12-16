@@ -706,6 +706,11 @@ class TestDynamicReferences:
             s = Compiler(r, by_predicate=by_predicate, documents=documents).compile(r)
             assert s.is_valid({"next": {"next": {}}})
             assert not s.is_valid({"next": {"next": "a"}})
+            # Entered by the `$dynamicRef`, the set is the fixpoint, and holds JSON values alone.
+            n = {"$dynamicAnchor": "x", "$ref": "b"}
+            root = {"$id": "http://example.com/r", "$defs": {"n": n}, "$dynamicRef": "#x"}
+            s = Compiler(root, by_predicate=by_predicate, documents=documents).compile(root)
+            assert s.relation_to(JSON) == "subset"
 
     def test_a_dynamic_reference_whose_anchor_no_entered_resource_binds_is_a_reference(self):
         # Two resources set `x`, so the reference reads the dynamic scope; the root sets no
@@ -2115,9 +2120,184 @@ def test_the_largest_operand_is_handed_to_valgebra_first():
     assert size == 3
     assert list(compiler.named({"a": big, "b": small}, [])[0]) == ["a?", "b?"]
     assert compiler.named({}, []) == ({}, 0)
-    parts, _ = compiler._parts({"minimum": 1, "properties": {"b": big}, "maxLength": 2})
-    alone = [{"properties": {"b": big}}, {"minimum": 1}, {"maxLength": 2}]
-    assert parts == [compiler._parts(schema)[0][0] for schema in alone]
+    for schema, order in (
+        ({"minimum": 1, "properties": {"b": big}, "maxLength": 2}, ("properties", "minimum")),
+        # A part of one schema object is larger than one of none, and the first of two of a size.
+        ({"minimum": 1, "items": small, "contains": other}, ("items", "minimum", "contains")),
+    ):
+        parts, _ = compiler._parts(schema)
+        alone = [compiler._parts({keyword: schema[keyword]})[0][0] for keyword in order]
+        assert parts[: len(alone)] == alone
+    assert compiler.all_of([True, small, other]) == [
+        compiler.compile(small),
+        JSON,
+        compiler.compile(other),
+    ]
+
+
+def test_the_largest_field_of_a_record_leads_it(monkeypatch):
+    orders = []
+    of_record = schema_module._of_record
+    monkeypatch.setattr(
+        schema_module, "_of_record", lambda *of: orders.append([*of[0]]) or of_record(*of)
+    )
+    small, big = {"minimum": 1}, {"type": "object", "required": ["k"]}
+    two = {"allOf": [small, small]}
+    compiler = Compiler({})
+    # A size is read off a count that others have raised.
+    compiler.compile(two)
+    for named, others in ((two, small), (small, two), (small, small), (big, True)):
+        compiler.compile(
+            {"type": "object", "properties": {"a": named}, "required": ["a"]}
+            | {"additionalProperties": others}
+        )
+    assert [order[-1] for order in orders if "a" in order] == [str, "a", str, str]
+
+
+def test_a_record_closed_by_a_schema_of_no_value_has_no_clause_for_it():
+    none = {"allOf": [{"type": "string"}, {"type": "null"}]}
+    closed = {"type": "object", "properties": {"a": True}, "additionalProperties": none}
+    with pytest.raises(ValidationError) as refused:
+        compile_schema(closed).validate({"b": 1})
+    with pytest.raises(ValidationError) as expected:
+        compile_schema({**closed, "additionalProperties": False}).validate({"b": 1})
+    assert refused.value.errors == expected.value.errors
+
+
+def test_a_new_compiler_has_read_nothing():
+    compiler = Compiler({})
+    assert (compiler.compiled, compiler.by_clauses_read, compiler.by_predicate_read) == (0, 0, 0)
+    assert compiler.nesting_read is False
+
+
+def test_a_set_compiled_for_a_callback_is_the_one_built_now():
+    compiler = Compiler({})
+    built, get = compiler.compile_closed({"type": "string", "minLength": 1})
+    assert get() is built
+
+
+def test_a_schema_read_whole_and_to_complement_is_one_of_each():
+    compiler = Compiler({})
+    for schema in (True, False, {"type": "string", "minLength": 1}, {"minLength": 1}, {"x": 1}):
+        whole, body = compiler.compile_with_body(schema)
+        assert whole == compiler.compile(schema)
+        assert body == compiler.compile_body(schema)
+
+
+def test_a_root_a_reference_names_is_refused_as_one_compiled():
+    older = {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "properties": {"a": {"$ref": "#"}},
+    }
+    with pytest.raises(Unsupported, match="a draft-07 document compiles through `upgrade`"):
+        Compiler(older).compile(older["properties"]["a"])
+
+
+def test_a_refinement_of_the_kind_its_type_names_is_a_validator():
+    compiler = Compiler({})
+    compiler._typed.append(frozenset({"string"}))
+    guarded = compiler.guard("string", Annotated[str, MinLen(2)])
+    assert isinstance(guarded, Validator)
+    assert guarded == Validator(Annotated[str, MinLen(2)])
+
+
+def test_each_schema_object_compiled_is_held_by_its_identity():
+    sub = {"minimum": 1}
+    root = {"properties": {"a": sub}}
+    compiler = Compiler(root)
+    compiler.compile(root)
+    assert compiler._shaped[id(sub)] is sub
+    assert compiler._shaped[id(root)] is root
+
+
+def test_a_reference_alone_is_read_without_the_keywords_around_it(monkeypatch):
+    read = []
+    compile_object = Compiler._compile_object
+    monkeypatch.setattr(
+        Compiler,
+        "_compile_object",
+        lambda self, schema: read.append(schema) or compile_object(self, schema),
+    )
+    beside = dict.fromkeys(schema_module._REFERENCE_ALONE, "s")
+    texts = dict.fromkeys(schema_module._KIND_AND_FORMAT, "s") | {"type": "string"}
+    alone = {"$ref": "#/$defs/t"}
+    target = {"minimum": 1}
+    root = {"$defs": {"t": target}, "allOf": [alone, {**beside, **alone}, texts]}
+    compile_schema(root)
+    assert read == [root, target]
+
+
+def test_a_branch_is_read_under_the_base_it_is_met_at():
+    # One object under two resources, whose `$ref` names a schema of each.
+    shared = {"oneOf": [{"$ref": "#/$defs/x", "maximum": 9}, {"type": "null"}]}
+    defs = {"a": {"type": "integer"}, "b": {"type": "string"}}
+    inside = {
+        name: {"$id": name, "$defs": {"x": x}, "properties": {"v": shared}}
+        for name, x in defs.items()
+    }
+    s = compile_schema({"$id": "http://e/r", "properties": inside})
+    assert s.is_valid({"a": {"v": 1}, "b": {"v": "s"}})
+    assert not s.is_valid({"a": {"v": "s"}})
+    assert not s.is_valid({"b": {"v": 1}})
+
+
+def test_a_schema_that_is_a_dict_s_subclass_is_one_among_others():
+    class Mine(dict[str, object]):
+        pass
+
+    s = compile_schema({"allOf": [Mine(type="integer"), {"minimum": 1}, True]})
+    assert [s.is_valid(v) for v in (1, 0, "a")] == [True, False, False]
+
+
+def test_a_value_no_document_holds_is_left_by_the_nesting_check():
+    schema = {"type": "integer", "default": object(), "examples": [(1,), Fraction(1, 2)]}
+    assert compile_schema(schema).is_valid(1)
+
+
+def test_an_older_document_s_nesting_is_read_once(monkeypatch):
+    read = []
+    check = schema_module._check_nesting
+    monkeypatch.setattr(
+        schema_module, "_check_nesting", lambda document: read.append(document) or check(document)
+    )
+    older = {"$schema": "http://json-schema.org/draft-07/schema#", "items": [{"type": "string"}]}
+    compile_schema(older)
+    assert read == [older]
+    read.clear()
+    compile_schema({"type": "string", "minLength": 1})
+    assert len(read) == 1
+
+
+def test_a_number_s_exclusive_bound_is_a_number_past_draft_4():
+    schema = {"exclusiveMinimum": 1, "not": {"items": [{"type": "null"}]}}
+    for draft in (6, 7, schema_module.DRAFT2019):
+        assert upgrade(schema, draft) == {
+            "exclusiveMinimum": 1,
+            "not": {"prefixItems": [{"type": "null"}]},
+        }
+
+
+def test_a_reference_inside_a_fixpoint_counts_as_the_set_it_names():
+    # `leaf` names `tree`, so its set holds the placeholder of the fixpoint being built, and is
+    # kept for the two uses inside it.
+    defs = {
+        "tree": {"type": "object", "properties": {k: {"$ref": "#/$defs/leaf"} for k in "lr"}},
+        "leaf": {"patternProperties": {"^a": {"$ref": "#/$defs/tree"}}, "minProperties": 1},
+    }
+    root = {"$defs": defs, "$ref": "#/$defs/tree"}
+    compiler = Compiler(root)
+    compiler.compile(root)
+    # The root, the tree, and for each use the reference, the leaf and the reference in it.
+    assert compiler.compiled == 2 + 2 * 3
+    # Once for the leaf's patterns, and once for its second use.
+    assert compiler.by_clauses_read == 2
+    again = {
+        "$defs": {"k": {"patternProperties": {"a": True}}},
+        "allOf": [{"$ref": "#/$defs/k"}] * 3,
+    }
+    compiler = Compiler(again)
+    compiler.compile(again)
+    assert compiler.by_clauses_read == 3
 
 
 def test_a_reference_counts_as_the_set_it_names():
@@ -3215,7 +3395,7 @@ def test_properties_reads_an_older_draft_through_upgrade_and_refuses_what_compil
         Compiler(older).properties()
     assert list(Compiler(upgrade(older, 7)).properties()) == ["a"]
     looping = {"$defs": {"x": {"$ref": "#/$defs/x"}}, "$ref": "#/$defs/x"}
-    with pytest.raises(Unsupported, match="not contractive"):
+    with pytest.raises(Unsupported, match=r"schema: \$ref '#/\$defs/x': .*not contractive"):
         Compiler(looping).properties()
 
 
@@ -4766,6 +4946,21 @@ class TestPastTheLimit:
                 for value in values:
                     assert s.is_valid({name: value}) is fresh.is_valid({name: value})
 
+    def test_a_reference_read_as_a_predicate_holds_json_values_alone(self):
+        # The predicate is met with the JSON values, which is what a relation reads of it.
+        root = {"$defs": {"t": {"type": "string", "minLength": 1}}, "$ref": "#/$defs/t"}
+        first = Compiler(root)
+        first.compile(root)
+        for compiler in (
+            first.replace(by_clauses=False, by_predicate=True),
+            Compiler(root, by_clauses=False, by_predicate=True),
+        ):
+            s = compiler.compile(root)
+            assert s.relation_to(JSON) == "subset"
+            assert [s.is_valid(v) for v in ("a", "", 1)] == [True, False, False]
+            with pytest.raises(ValidationError, match="is_valid"):
+                s.validate(1)
+
     @pytest.mark.parametrize(("by_clauses", "by_predicate"), [(True, True), (False, False)])
     def test_a_reading_with_more_sets_takes_over_none(self, by_clauses, by_predicate):
         # Read by predicate, a set records what reading it as a set does not.
@@ -5019,6 +5214,11 @@ class TestKeys:
             }
         )
         assert s == Validator({schema_module._search("^b"): None})
+
+    def test_two_patterns_of_equal_schemas_are_one_set_of_keys(self):
+        keyed = {"patternProperties": {"a": _INT, "b": dict(_INT)}}
+        [read] = schema_module._patterns(Compiler(keyed), keyed)
+        assert [read.keys.is_valid(key) for key in "abc"] == [True, True, False]
 
     def test_equal_schemas_of_several_patterns_are_one_set_of_keys(self):
         # The largest schema comes first, and the rest in the order written.

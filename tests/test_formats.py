@@ -109,6 +109,14 @@ def test_a_format_named_asserts_and_any_other_annotates():
     assert compile_schema(schema, assert_format=()).is_valid({"size": 256})
 
 
+def test_every_format_read_is_named_at_once():
+    both = compile_schema({"type": ["string", "integer"], "format": "email"}, assert_format=READ)
+    assert both == compile_schema(
+        {"type": ["string", "integer"], "format": "email"}, assert_format=True
+    )
+    assert not both.is_valid("x")
+
+
 def test_a_format_named_that_is_not_read_is_the_caller_s_mistake():
     with pytest.raises(ValueError, match="'uint128', 'uri': no format read here, which are date,"):
         compile_schema({}, assert_format=["uri", "uint8", "uint128"])

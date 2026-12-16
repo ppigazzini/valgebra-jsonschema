@@ -43,6 +43,7 @@ from valgebra_jsonschema.schema import (
     Compiler,
     Keyword,
     Unsupported,
+    _repeating,
     compile_schema,
     compile_with_fallbacks,
     constants,
@@ -1760,6 +1761,69 @@ def test_a_pointer_index_is_written_as_rfc_6901_writes_it():
             compile_schema({**listed, "$ref": f"#/$defs/l/{index}"})
 
 
+def test_the_key_of_an_object_of_plain_values_asks_no_key_of_one(monkeypatch):
+    asked = []
+    monkeypatch.setattr(schema_module, "json_key", lambda v: asked.append(v) or json_key(v))
+    assert json_key({"a": 1, "b": "x", "c": None}) == json_key({"c": None, "b": "x", "a": 1.0})
+    assert asked == []
+    json_key({"a": 1, "b": [2]})
+    assert asked == [1, [2], 2]
+
+
+@pytest.mark.parametrize(
+    ("schema", "repeated"),
+    [
+        ({"items": {"type": "string"}}, [""]),
+        ({"items": {"type": ["string", "null"]}}, ["", None]),
+        ({"items": {"enum": ["x", "y"]}}, ["x"]),
+        ({"prefixItems": [{"type": "null"}], "items": {"type": "string"}}, None),
+        ({"items": {"minimum": 1}}, None),
+        ({}, None),
+    ],
+)
+def test_unique_items_leaves_out_one_repeated_pair_of_each_kind_its_items_name(schema, repeated):
+    """Past a ``prefixItems``, or where ``items`` names no kind, the pair of every kind."""
+    values = ["", None, False, 0, [], {}, "x", "y"]
+    left_out = _repeating(Compiler(schema), schema)
+    pairs = [v for v in values if left_out.is_valid([v, v])]
+    assert pairs == (values[:6] if repeated is None else repeated)
+    assert not any(left_out.is_valid([v] * n) for v in values for n in (0, 1, 3))
+
+
+def test_a_condition_is_complemented_without_the_universe():
+    # Every number under 2 passes the `else`, and every other value the `then`. With the universe
+    # in the condition's complement, valgebra leaves the question undecided.
+    schema = {"if": {"minimum": 2}, "then": True, "else": {"minProperties": 2}}
+    assert compile_schema(True).relation_to(compile_schema(schema)) == "subset"
+
+
+class TestACountOverItsOwnDefinition:
+    """A count of a definition that reaches itself compiles it again, as it was read."""
+
+    def test_it_asserts_the_formats_the_schema_asserts(self):
+        itself = {"$ref": "#/$defs/node"}
+        address = {"type": "string", "format": "email"}
+        node = {"anyOf": [address, {"type": "array", "contains": itself, "minContains": 2}]}
+        schema = {**itself, "$defs": {"node": node}}
+        assert compile_schema(schema).is_valid(["a@b.test", "x"])
+        asserting = compile_schema(schema, assert_format=True)
+        assert asserting.is_valid(["a@b.test", "c@d.test", "x"])
+        assert not asserting.is_valid(["a@b.test", "x"])
+
+    def test_it_resolves_its_references_under_the_base_around_it(self):
+        # `#/$defs/word` is the word of the resource the count stands in, not the root's.
+        counted = {"anyOf": [{"$ref": "#/$defs/word"}, {"$ref": "root#/$defs/node"}]}
+        leaf = {"$id": "leaf", "type": "array", "contains": counted, "minContains": 2}
+        leaf["$defs"] = {"word": {"const": "leaf"}}
+        node = {"anyOf": [{"type": "null"}, leaf]}
+        root = {"$id": "https://example.test/root", "$ref": "#/$defs/node"}
+        root["$defs"] = {"word": {"const": "root"}, "node": node}
+        read = compile_schema(root)
+        assert read.is_valid(["leaf", "leaf", "root"])
+        assert read.is_valid(["leaf", ["leaf", None], "root"])
+        assert not read.is_valid(["leaf", "root"])
+
+
 def test_json_key_equates_one_and_one_point_zero_but_not_true():
     assert json_key([1, {"a": 2.0}]) == json_key([1.0, {"a": 2}])
     assert json_key(1) != json_key(True)
@@ -3025,6 +3089,20 @@ def test_a_branch_of_objects_naming_a_required_key_is_tried_on_no_sample(branch,
     assert Compiler(root).may_hold_a_sample(branch) is may
     if not may:
         assert not any(compile_schema({**branch, "$defs": defs}).is_valid(v) for v in SAMPLES)
+
+
+def test_a_branch_s_reference_is_read_under_the_base_the_branch_sets():
+    # The branch's `$id` starts a resource, whose own `$defs` its reference names.
+    needs = {"o": {"type": "object", "required": ["a"]}}
+    branch = {"$id": "https://example.test/in", "$ref": "#/$defs/o", "$defs": needs}
+    root = {"$defs": {"o": {"type": "object"}}, "oneOf": [branch, {"type": "null"}]}
+    assert not Compiler(root).may_hold_a_sample(branch)
+
+
+def test_a_predicate_over_a_schema_that_reaches_no_fixpoint_stops_no_sample():
+    compiler = Compiler({})
+    compiler.compile_closed({"type": "integer"})
+    assert compiler.may_hold_a_sample({})
 
 
 def test_a_pair_is_tried_on_the_samples_only_where_both_branches_may_hold_one(monkeypatch):

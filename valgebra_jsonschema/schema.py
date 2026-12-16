@@ -973,6 +973,24 @@ class Compiler:
                 return True
         return False
 
+    def share_no_key(self, told: Sequence[_Outline]) -> bool:
+        """Return whether two schemas or more hold ``{}`` and no two share any other value.
+
+        Closed objects, each of keys of its own, share the object of no key alone, whatever their
+        values are. The openings of a schema's keys (`_opening`) are read off the first of its
+        objects that is closed, since a value satisfies each, and no schema of another kind may
+        share its kind.
+        """
+        objects = [one for one in told if "object" in one.kinds]
+        openings: list[str] = []
+        for one in objects:
+            keys = next(filter(None, map(_closed_keys, one.met)), None)
+            if keys is None or not one.samples & _NO_KEY:
+                return False
+            openings += keys
+        others = [one.kinds - _OBJECT_ALONE for one in told]
+        return len(objects) > 1 and _none_opens_another(openings) and _disjoint(others)
+
     def meeting(self, a: _Outline, b: _Outline) -> bool | None:
         """Return whether two schemas share a value, as their text tells, or None where it does not.
 
@@ -3831,14 +3849,26 @@ class _Keyed(NamedTuple):
         return f"{key}\n".startswith(self.openings) and self.keys.is_valid(key)
 
 
-def _share_no_key(patterns: list[_Keyed]) -> bool:
-    """Return whether the openings show that no key matches the patterns of two schemas.
+def _none_opens_another(openings: Iterable[str]) -> bool:
+    """Return whether no key opens with two of ``openings``, none of them empty.
 
     Two strings that open with two texts differ where neither text opens the other, and among
     sorted texts one that opens another opens the next.
     """
-    openings = sorted(opening for part in patterns for opening in part.openings)
-    return all(openings) and not any(b.startswith(a) for a, b in itertools.pairwise(openings))
+    texts = sorted(openings)
+    return all(texts) and not any(b.startswith(a) for a, b in itertools.pairwise(texts))
+
+
+def _closed_keys(part: tuple[dict[str, Any], str]) -> list[str] | None:
+    """Return what opens each key a closed object may hold, or None for an open one.
+
+    A name opens itself alone, as a pattern of one string does (`_opening`).
+    """
+    schema, _ = part
+    if schema.get("additionalProperties") is not False:
+        return None
+    named = [f"{name}\n" for name in schema.get("properties", ())]
+    return named + [_opening(pattern) for pattern in schema.get("patternProperties", ())]
 
 
 def _patterns(c: Compiler, s: dict[str, Any]) -> list[_Keyed]:
@@ -3957,7 +3987,8 @@ def _object_by_pattern(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
     """
     if c.by_clauses:
         split = _patterns(c, s)
-        if (apart := _share_no_key(split)) or len(split) <= _CELLS_FROM:
+        apart = _none_opens_another(text for part in split for text in part.openings)
+        if apart or len(split) <= _CELLS_FROM:
             return _object_by_cells(c, s, split, apart=apart)
         return _object_by_each(c, s, split)
     c.opaque.add("patternProperties")
@@ -4336,6 +4367,9 @@ def _one_of(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
     told = [c.outline(sub, c.base) for sub in branches]
     if len(branches) > _FEW and c.apart(told):
         return union(*wholes)
+    if c.share_no_key(told):
+        # Each branch less every other is each less `{}`, and the branches are written once.
+        return intersection(union(*wholes), _SOME_KEY)
     return exactly_one(
         *wholes,
         complemented=[body for _, body in compiled],
@@ -4343,6 +4377,9 @@ def _one_of(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
         known=lambda i, j: c.meeting(told[i], told[j]),
     )
 
+
+#: Every value but the object of no key.
+_SOME_KEY = complement(_constant({}))
 
 #: At most this many branches are told apart a pair at a time: `Compiler.apart` reads a key of
 #: every branch before it compares one.

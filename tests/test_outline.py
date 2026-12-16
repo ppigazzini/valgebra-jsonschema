@@ -11,7 +11,7 @@ import random
 from typing import Any
 
 import pytest
-from valgebra import intersection, nothing
+from valgebra import complement, intersection, nothing, union
 
 from valgebra_jsonschema import schema as schema_module
 from valgebra_jsonschema.schema import (
@@ -314,6 +314,67 @@ def test_schemas_no_two_of_which_meet_are_told_by_one_count(schemas, apart):
         assert all(_is_empty(a, b) for i, a in enumerate(schemas) for b in schemas[:i])
 
 
+def _closed(*names: str, patterns: tuple[str, ...] = (), **beside: Any) -> dict[str, Any]:
+    """Return a closed object of the optional keys ``names`` and the ones ``patterns`` match."""
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {name: {"type": "integer"} for name in names},
+        "patternProperties": {pattern: {"type": "string"} for pattern in patterns},
+        **beside,
+    }
+
+
+@pytest.mark.parametrize(
+    ("branches", "alone"),
+    [
+        ([_closed("a"), _closed("b")], True),
+        ([_closed("a"), _closed("b"), _closed("c", "ab")], True),
+        ([_closed(patterns=("^a",)), _closed("b", patterns=("^c$",))], True),
+        # One kind beside the objects is each one schema's.
+        ([_closed("a"), _closed("b"), {"type": ["string", "null"]}, {"type": "array"}], True),
+        ([_closed("a", type=["object", "null"]), _closed("b")], True),
+        ([_closed("a"), _closed("b"), {"type": "null"}, {"type": ["null", "string"]}], False),
+        ([_closed("a", type=["object", "null"]), _closed("b", type=["object", "null"])], False),
+        # Closed by one of the objects a value satisfies, whatever the others say.
+        ([{"allOf": [{"properties": {"b": True}}, _closed("a")]}, _closed("b")], True),
+        # A key of both, by name, by pattern or by either.
+        ([_closed("a", "b"), _closed("b")], False),
+        ([_closed("ab"), _closed(patterns=("^a",))], False),
+        ([_closed(patterns=("^ab",)), _closed(patterns=("^a",))], False),
+        ([_closed(patterns=("a",)), _closed("b")], False),
+        # An open object holds any key, and one requiring a key is not `{}`.
+        ([{"type": "object"}, _closed("b")], False),
+        ([_closed("a", required=["a"]), _closed("b"), _closed("c")], False),
+        ([_closed("a"), {"type": "string"}], False),
+        ([_closed(), _closed("a")], False),
+    ],
+)
+def test_closed_objects_of_keys_of_their_own_share_the_empty_object_alone(branches, alone):
+    compiler, told = _reading(*branches)
+    assert compiler.share_no_key(told) is alone
+    s = _compiled({"oneOf": branches})
+    sets = [_compiled(branch) for branch in branches]
+    values = [{}, {"a": 1}, {"b": 1}, {"ab": 1}, {"c": "x"}, {"ab": "x"}, None, "a", [], 1]
+    assert [s.is_valid(v) for v in values] == [
+        sum(one.is_valid(v) for one in sets) == 1 for v in values
+    ]
+    if alone:
+        empty = compile_schema({"const": {}})
+        for i, a in enumerate(sets):
+            assert all(intersection(a, b).relation_to(empty) == "subset" for b in sets[:i])
+
+
+def test_a_one_of_of_closed_objects_writes_each_branch_once():
+    branches = [_closed(f"k{i}", patterns=(f"^p{i}-",)) for i in range(6)]
+    written = intersection(
+        union(*map(compile_schema, branches)), complement(compile_schema({"const": {}}))
+    )
+    compiler = Compiler({"oneOf": branches})
+    assert compiler.compile(compiler.root) == written
+    assert compiler.asked == {}
+
+
 @pytest.mark.parametrize(
     ("branches", "apart"),
     [
@@ -381,6 +442,8 @@ _ANY_LEAF: list[Any] = [
     {"minimum": 1},
     {"$ref": "#/$defs/cat"},
     {"$ref": "#/$defs/tree"},
+    {"type": "object", "additionalProperties": False, "properties": {"a": True}},
+    {"type": "object", "additionalProperties": False, "patternProperties": {"^k": True}},
 ]
 
 
@@ -462,6 +525,7 @@ def test_a_one_of_is_one_set_whether_or_not_its_text_is_read(monkeypatch, seed):
     read = [compile_schema(root) for root in roots]
     monkeypatch.setattr(Compiler, "meeting", lambda *_: None)
     monkeypatch.setattr(Compiler, "apart", lambda *_: False)
+    monkeypatch.setattr(Compiler, "share_no_key", lambda *_: False)
     monkeypatch.setattr(schema_module, "_plainly_apart", lambda _: False)
     for root, one in zip(roots, read, strict=True):
         asked = compile_schema(root)

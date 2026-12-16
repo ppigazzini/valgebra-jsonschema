@@ -4971,7 +4971,8 @@ class TestKeys:
         keyed = {"patternProperties": {p: {"maxLength": i} for i, p in enumerate(patterns)}}
         read = schema_module._patterns(Compiler(keyed), keyed)
         assert [part.openings for part in read] == [(schema_module._opening(p),) for p in patterns]
-        assert schema_module._share_no_key(read) is apart
+        texts = [text for part in read for text in part.openings]
+        assert schema_module._none_opens_another(texts) is apart
         if apart:
             for a, b in itertools.combinations(read, 2):
                 assert intersection(a.keys, b.keys).is_empty()

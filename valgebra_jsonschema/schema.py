@@ -358,11 +358,11 @@ def _whole(parts: list[object], *, met: bool) -> Validator[Any]:
 
 #: The keywords whose set lies inside `ARRAY`, or `OBJECT`, where ``type`` names that kind alone.
 _INSIDE_ARRAY = frozenset({"items", "prefixItems"})
-_INSIDE_OBJECT = frozenset({"properties", "required", "additionalProperties"})
+_INSIDE_OBJECT = frozenset({"properties", "required", "additionalProperties", "patternProperties"})
 
 
 def _implied(
-    parts: list[object], schema: dict[str, Any], typed: frozenset[str] | None
+    c: Compiler, parts: list[object], schema: dict[str, Any], typed: frozenset[str] | None
 ) -> list[object]:
     """Return ``parts`` without the universe's kind ``type`` adds where another part implies it.
 
@@ -371,14 +371,14 @@ def _implied(
     compiles to a record whose every value is one: each compiled subschema lies inside the
     universe, so that set lies inside `ARRAY` or `OBJECT`, and the meet with the kind is the
     same set, with a walk reading every value it holds a second time. ``patternProperties``
-    past `_CELLS_FROM` patterns is a predicate over every ``dict``, which implies no kind.
+    read by a predicate is one over every ``dict``, which implies no kind.
     """
     if typed == {"array"} and not _INSIDE_ARRAY.isdisjoint(schema):
         return [part for part in parts if part is not ARRAY]
     if (
         typed == {"object"}
-        and "patternProperties" not in schema
         and not _INSIDE_OBJECT.isdisjoint(schema)
+        and ("patternProperties" not in schema or c.by_clauses)
     ):
         return [part for part in parts if part is not OBJECT]
     return parts
@@ -798,7 +798,7 @@ class Compiler:
         # there alone, and only where no `type`, `enum` or `const` pins the kind: anywhere
         # else the meet is the same set, with a recursive term every question about it
         # would carry.
-        return _implied(parts, schema, typed), escaped and not (
+        return _implied(self, parts, schema, typed), escaped and not (
             typed or "enum" in schema or "const" in schema
         )
 
@@ -1061,6 +1061,19 @@ class Compiler:
         if len(self._used) == mark:
             return _shared(test, tuple(built for built, _ in read), beside)
         return test(lambda: [get() for _, get in read], *beside)
+
+    def past_references(self, schema: object) -> object:
+        """Return the schema a chain of ``$ref`` with nothing but annotations beside them names.
+
+        A definition that reaches itself is left as the reference, for `compile` to read.
+        """
+        base = self._bases[-1]
+        while isinstance(schema, dict) and "$ref" in schema and set(schema) <= _REFERENCE:
+            node, around = self._locate(schema["$ref"], base)
+            if self._reaches_itself(node, around):
+                return schema
+            schema, base = node, around
+        return schema
 
     def _inert(self, resource: dict[str, Any]) -> bool:
         """Return whether a schema's ``$id`` starts a resource in the document's dialect.
@@ -3103,7 +3116,23 @@ def _tempered(pattern: str) -> list[str] | None:
 _CELLS_FROM = 4
 
 
-def _object_by_cells(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
+#: The keys ``patternProperties`` names, one set for the patterns of one value schema.
+_Patterns = list[tuple[Validator[Any], Validator[Any]]]
+
+
+def _patterns(c: Compiler, s: dict[str, Any]) -> _Patterns:
+    """Return each value schema of ``patternProperties`` with the keys its patterns match.
+
+    A key two patterns match takes both schemas, which are one where they are equal, so the
+    patterns of equal schemas are one set of keys.
+    """
+    alike: dict[Validator[Any], list[Validator[Any]]] = {}
+    for pattern, value in s["patternProperties"].items():
+        alike.setdefault(c.compile(value), []).append(_search(pattern, c.patterns))
+    return [(Validator(union(*regexes)), value) for value, regexes in alike.items()]
+
+
+def _object_by_cells(c: Compiler, s: dict[str, Any], patterns: _Patterns) -> Validator[Any]:
     """Compile an object group with ``patternProperties`` to one clause per cell of keys.
 
     A key takes the schema of every pattern it matches, a conjunction, and valgebra reads
@@ -3111,7 +3140,6 @@ def _object_by_cells(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
     part: one clause over the keys exactly these patterns match, keyed by their meet with
     the others' complements, and no two clauses share a key.
     """
-    patterns = [(_search(p, c.patterns), c.compile(v)) for p, v in s["patternProperties"].items()]
     props: dict[str, Any] = s.get("properties", {})
     required = set(s.get("required", []))
     extra = c.compile(s.get("additionalProperties", True))
@@ -3140,15 +3168,50 @@ def _object_by_cells(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
     return c.guard("object", intersection(record, *_carried(required)))
 
 
+def _object_by_each(c: Compiler, s: dict[str, Any], patterns: _Patterns) -> Validator[Any]:
+    """Compile an object group with ``patternProperties`` to one record a value schema, met.
+
+    The meet of two records is a conjunction at each key, as the keyword is at a key two
+    patterns match, so a record splits the keys by one pattern alone, or by the patterns of
+    one value schema together: the records are no more than the patterns, where the cells
+    number two to that. One record more holds ``properties`` and gives
+    ``additionalProperties`` to the keys no pattern matches. A walk reads a key once a record
+    and once a cell, so `_object_by_cells` is the faster while the cells are few.
+    """
+    props: dict[str, Any] = s.get("properties", {})
+    required = set(s.get("required", []))
+    extra = c.compile(s.get("additionalProperties", True))
+    record: dict[object, object] = {}
+    for key, sub in props.items():
+        record[_record_key(key, required=key in required)] = c.compile(sub)
+    for key in sorted(required - set(props)):
+        matched = any(regex.is_valid(key) for regex, _ in patterns)
+        record[_record_key(key, required=True)] = JSON if matched else extra
+    if extra == JSON:
+        record[str] = JSON
+    else:
+        outside = intersection(*(complement(regex) for regex, _ in patterns))
+        record[complement(outside)] = JSON
+        record[outside] = extra
+    each_one: list[object] = []
+    for regex, sub in patterns:
+        if sub != JSON:
+            each_one.append({regex: sub, complement(regex): JSON})
+    return c.guard("object", intersection(record, *each_one, *_carried(required)))
+
+
 def _object_by_pattern(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
     """Compile an object group with ``patternProperties``.
 
     A key takes the schema of every pattern it matches, and of ``properties`` if named
-    there; ``additionalProperties`` governs only a key matched by neither. Up to
-    `_CELLS_FROM` patterns are clauses over cells of keys, and past it a predicate.
+    there; ``additionalProperties`` governs only a key matched by neither. The patterns are
+    clauses over the keys, in cells up to `_CELLS_FROM` of them, and a predicate in a schema
+    past valgebra's limit.
     """
-    if len(s["patternProperties"]) <= _CELLS_FROM and c.by_clauses:
-        return _object_by_cells(c, s)
+    if c.by_clauses:
+        split = _patterns(c, s)
+        by_cells = len(split) <= _CELLS_FROM
+        return (_object_by_cells if by_cells else _object_by_each)(c, s, split)
     c.opaque.add("patternProperties")
     props, patterns = s.get("properties", {}), s["patternProperties"]
     admits = c.shared(
@@ -3185,7 +3248,9 @@ def _by_pattern(
 
 
 #: What a property name's schema may hold and keep a clause: words, read over strings.
-_NAMES = frozenset({"pattern", "minLength", "maxLength", "type", "title", "description"})
+_NAMES = ANNOTATIONS | {"pattern", "minLength", "maxLength", "type"}
+#: What a schema object that is one reference and no more holds.
+_REFERENCE = ANNOTATIONS - {"format"} | {"$ref"}
 
 
 def _property_names(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
@@ -3196,41 +3261,51 @@ def _property_names(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
     keys, each optional: keys as `properties` and `required` write them, which a relation
     reads key by key. A map keyed by the names' strings instead would hold a key that is a
     subclass of `str`, which no JSON text decodes to, and lose the relation to a record over
-    it. Words are a clause over the strings they admit; any other schema is a predicate.
+    it. Words are a clause over the strings they admit; any other schema is a predicate. A
+    reference with annotations alone beside it is read as the schema it names.
     """
-    schema = s["propertyNames"]
+    schema = c.past_references(s["propertyNames"])
     if schema is False:
         # No string is a name, so the one object every name passes is the empty one.
         return c.guard("object", Validator({}))
     if schema is True:
         schema = {}
-    names = constants(schema)
-    if names is not None and c.by_clauses and not _asserts_a_format(c, schema):
-        keys = sorted({name for name in names if isinstance(name, str)})
-        return c.guard(
-            "object", Validator({_record_key(key, required=False): JSON for key in keys})
-        )
-    words = isinstance(schema, dict) and set(schema) <= _NAMES
-    if words and schema.get("type") in (None, "string") and c.by_clauses:
-        parts: list[object] = [str]
-        if "pattern" in schema:
-            parts.append(_search(schema["pattern"], c.patterns))
-        low, high = schema.get("minLength"), schema.get("maxLength")
-        if low is not None:
-            parts.append(Annotated[str, MinLen(_count(schema, "minLength"))])
-        if high is not None:
-            parts.append(Annotated[str, MaxLen(_count(schema, "maxLength"))])
-        return c.guard("object", Validator({intersection(*parts): JSON}))
+    keyed: dict[object, object] | None = None
+    if (names := constants(schema)) is not None:
+        keyed = _listed(names)
+    elif isinstance(schema, dict) and set(schema) <= _NAMES:
+        keyed = _words(c, schema) if schema.get("type") in (None, "string") else None
+    if keyed is not None and not _asserts_a_format(c, schema) and c.by_clauses:
+        return c.guard("object", Validator(keyed))
     c.opaque.add("propertyNames")
     admits = c.shared(_named, [s["propertyNames"]])
     unkeyed = Annotated[dict[str, Any], MaxLen(0)]
     return c.guard("object", union(unkeyed, opaque(dict[str, Any], admits)))
 
 
+def _listed(names: list[Any]) -> dict[object, object]:
+    """Return the closed record of the strings among ``names``, each key optional."""
+    keys = sorted({name for name in names if isinstance(name, str)})
+    return {f"{_field(key)}?": JSON for key in keys}
+
+
+def _words(c: Compiler, schema: dict[str, Any]) -> dict[object, object]:
+    """Return the map keyed by the strings a ``pattern`` and the two lengths admit."""
+    parts: list[object] = [str]
+    if "pattern" in schema:
+        parts.append(_search(schema["pattern"], c.patterns))
+    if schema.get("minLength") is not None:
+        parts.append(Annotated[str, MinLen(_count(schema, "minLength"))])
+    if schema.get("maxLength") is not None:
+        parts.append(Annotated[str, MaxLen(_count(schema, "maxLength"))])
+    return {intersection(*parts): JSON}
+
+
 def _asserts_a_format(c: Compiler, schema: object) -> bool:
     """Return whether a ``format`` asserts in a schema `constants` reads, or in a branch of it.
 
     Such a ``format`` refuses some of the values listed, and is an annotation to `constants`.
+    A schema of words has no branch, so it is the schema's own.
     """
     if not isinstance(schema, dict):
         return False

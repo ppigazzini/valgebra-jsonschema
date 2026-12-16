@@ -7,7 +7,13 @@ from pathlib import Path
 
 import pytest
 
-from valgebra_jsonschema.schema import ANNOTATIONS, REFUSED, SUPPORTED, Compiler
+from valgebra_jsonschema.schema import (
+    ANNOTATIONS,
+    REFUSED,
+    SUPPORTED,
+    Compiler,
+    compile_with_fallbacks,
+)
 
 PACKAGE = Path(__file__).parent.parent / "valgebra_jsonschema"
 
@@ -133,8 +139,8 @@ def test_the_page_lists_each_class_as_the_code_does():
     rows = _inventory()
     exact, opaque = rows["translated exactly"], rows["translated as an opaque predicate"]
     assert exact | opaque == set(SUPPORTED)
-    # A step is exact where it is whole or in halves, a key where it is words in few enough cells,
-    # and a oneOf and a reference where the schema is inside valgebra's limit.
+    # A step is exact where it is whole or in halves, a name where it is words or listed, and a
+    # pattern's key, a oneOf and a reference where the schema is inside valgebra's limit.
     assert exact & opaque == {"multipleOf", "patternProperties", "propertyNames", "oneOf", "$ref"}
     assert rows["annotations"] == set(ANNOTATIONS)
     assert rows["refused"] == set(REFUSED)
@@ -143,7 +149,6 @@ def test_the_page_lists_each_class_as_the_code_does():
 @pytest.mark.parametrize(
     "schema",
     [
-        {"patternProperties": {letter: {"type": "integer"} for letter in "abcde"}},
         {"propertyNames": {"not": {"const": "a"}}},
         {"uniqueItems": True},
         {"contains": {"type": "integer"}, "minContains": 2},
@@ -158,6 +163,17 @@ def test_what_the_page_calls_opaque_is_opaque(schema):
     assert compiler.opaque, schema
 
 
+def test_the_patterns_of_a_schema_past_the_limit_are_opaque():
+    def level(depth: int, leaf: int = 0) -> dict[str, object]:
+        if depth == 0:
+            return {"maxLength": leaf}
+        patterns = {f"^{c}": level(depth - 1, 4 * leaf + i) for i, c in enumerate("abcd")}
+        return {"patternProperties": patterns, "additionalProperties": False}
+
+    assert compile_with_fallbacks(level(1), level(1))[0].opaque == set()
+    assert compile_with_fallbacks(level(3), level(3))[0].opaque == {"patternProperties"}
+
+
 @pytest.mark.parametrize(
     "schema",
     [
@@ -167,7 +183,7 @@ def test_what_the_page_calls_opaque_is_opaque(schema):
         {"contains": {"type": "integer"}, "minContains": 0},
         {"contains": {"type": "integer"}, "minContains": 0, "maxContains": 0},
         {"contains": {"type": "integer"}, "minContains": 3, "maxContains": 2},
-        {"patternProperties": {letter: {"type": "integer"} for letter in "abcd"}},
+        {"patternProperties": {letter: {"maxLength": ord(letter)} for letter in "abcdefgh"}},
         {"propertyNames": {"maxLength": 1}},
         {"propertyNames": {"enum": ["a", "b"]}},
         {"propertyNames": {"const": "a"}},

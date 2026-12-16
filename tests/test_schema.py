@@ -1298,12 +1298,12 @@ class TestUniverse:
             ({"type": "object", "additionalProperties": False}, OBJECT),
             ({"type": "object", "required": ["a?"]}, OBJECT),
             ({"type": "object", "patternProperties": {"^a": {"type": "integer"}}}, OBJECT),
-            # Past four patterns the object group is a predicate over every `dict`.
+            # Past four sets of keys the object group is a record a value schema, met.
             (
                 {
                     "type": "object",
                     "properties": {"a": {"type": "integer"}},
-                    "patternProperties": {f"^p{i}": {"type": "integer"} for i in range(5)},
+                    "patternProperties": {f"^p{i}": {"maxLength": i} for i in range(5)},
                 },
                 OBJECT,
             ),
@@ -1320,6 +1320,17 @@ class TestUniverse:
         assert compile_schema({"type": "array", "items": {"type": "string"}}) == Validator([str])
         record = {"type": "object", "properties": {"a": {"type": "string"}}, "required": ["a"]}
         assert compile_schema(record) == Validator({"a": str, str: JSON})
+        keyed = {"type": "object", "patternProperties": {"^a": {"type": "string"}}}
+        starts = schema_module._search("^a")
+        others = intersection(str, complement(starts))
+        split = Validator({intersection(str, starts): str, others: JSON})
+        assert compile_schema(keyed) == split
+        # A predicate is asked of every `dict`, so the kind is met beside it.
+        predicate = Compiler(keyed, by_clauses=False).compile(keyed)
+        assert predicate.relation_to(OBJECT) == "subset"
+        for s in (split, predicate):
+            assert s.is_valid({"q": [1]})
+            assert not s.is_valid({"q": (1,)})
         assert compile_schema({"type": "array", "minItems": 1}) == intersection(
             ARRAY, Annotated[list[Any], MinLen(1)]
         )
@@ -2255,6 +2266,32 @@ def test_property_names_spelled_out_are_the_keys_of_a_closed_record():
     assert not compiler.opaque
 
 
+def test_property_names_beside_every_annotation_are_a_clause():
+    # A schema of words, and a reference to one, holding each keyword it may hold.
+    words = {"pattern": "^a", "minLength": 1, "maxLength": 3, "type": "string"}
+    written = {**dict.fromkeys(ANNOTATIONS, "x"), **words}
+    named = {**dict.fromkeys(ANNOTATIONS - {"format"}, "x"), "$ref": "#/$defs/t"}
+    for names in (written, named):
+        schema = {"propertyNames": names, "$defs": {"t": words}}
+        compiler = Compiler(schema)
+        compiled = compiler.compile(schema)
+        assert compiler.opaque == set()
+        assert [compiled.is_valid({key: 1}) for key in ("a", "b", "abcd")] == [True, False, False]
+
+
+def test_property_names_naming_a_definition_that_reaches_itself_are_left_as_the_reference():
+    # A name listed beside what reads as the reference back makes the definition a fixpoint.
+    back = {"$ref": "#/$defs/t"}
+    schema = {"propertyNames": back, "$defs": {"t": {"enum": ["a", back]}}}
+    compiler = Compiler(schema)
+    compiled = compiler.compile(schema)
+    assert compiler.opaque == {"propertyNames"}
+    assert compiled.is_valid({"a": 1})
+    assert not compiled.is_valid({"b": 1})
+    with pytest.raises(Unsupported, match="contractive"):
+        compile_schema({"propertyNames": back, "$defs": {"t": back}})
+
+
 def test_property_names_bounded_in_length_are_a_clause_over_the_keys():
     schema = {"propertyNames": {"minLength": 2, "maxLength": 3}}
     compiler = Compiler(schema)
@@ -2262,6 +2299,80 @@ def test_property_names_bounded_in_length_are_a_clause_over_the_keys():
     values = ({"ab": 1}, {"abc": 1}, {"a": 1}, {"abcd": 1}, 1)
     assert [s.is_valid(v) for v in values] == [True, True, False, False, True]
     assert not compiler.opaque
+
+
+@pytest.mark.parametrize(
+    ("names", "defs", "opaque"),
+    [
+        ({"$ref": "#/$defs/k"}, {"k": {"type": "string", "pattern": "^a"}}, False),
+        ({"$ref": "#/$defs/k", "description": "d"}, {"k": {"pattern": "^a"}}, False),
+        ({"$ref": "#/$defs/j"}, {"j": {"$ref": "#/$defs/k"}, "k": {"enum": ["a", "ab"]}}, False),
+        ({"pattern": "^a", "examples": ["a"], "default": "a", "$comment": "c"}, {}, False),
+        ({"pattern": "^a", "format": "email"}, {}, False),
+        # Read as it stands: a keyword beside the reference, a resource of its own, whose
+        # references resolve inside it, and a definition reaching itself.
+        ({"$ref": "#/$defs/k", "maxLength": 9}, {"k": {"pattern": "^a"}}, True),
+        (
+            {"$ref": "#/$defs/k"},
+            {
+                "k": {
+                    "$id": "https://example.com/k",
+                    "$ref": "#/$defs/z",
+                    "$defs": {"z": {"pattern": "^a"}},
+                },
+                "z": {"pattern": "^b"},
+            },
+            True,
+        ),
+        (
+            {"$ref": "#/$defs/k"},
+            {"k": {"pattern": "^a", "items": {"$ref": "#/$defs/k"}}},
+            True,
+        ),
+    ],
+)
+def test_a_name_is_read_through_a_reference_and_past_annotations(names, defs, opaque):
+    compiler = Compiler({"type": "object", "propertyNames": names, "$defs": defs})
+    s = compiler.compile(compiler.root)
+    assert compiler.opaque == ({"propertyNames"} if opaque else set())
+    assert s.is_valid({"a": 1, "ab": 2})
+    assert s.is_valid({})
+    assert not s.is_valid({"a": 1, "b": 2})
+
+
+def test_a_name_resolves_its_reference_in_the_resource_around_it():
+    inner = {
+        "$id": "https://example.com/in",
+        "propertyNames": {"$ref": "#/$defs/j"},
+        "$defs": {"j": {"$ref": "#/$defs/k"}, "k": {"pattern": "^a"}},
+    }
+    outer = {"j": {"pattern": "^b"}, "k": {"pattern": "^b"}}
+    for schema in (
+        {"allOf": [inner], "$defs": outer},
+        {
+            "propertyNames": {"$ref": "https://example.com/in#/$defs/j"},
+            "$defs": {**outer, "in": inner},
+        },
+    ):
+        compiler = Compiler(schema)
+        s = compiler.compile(schema)
+        assert compiler.opaque == set()
+        assert s.is_valid({"a": 1})
+        assert not s.is_valid({"b": 1})
+
+
+@pytest.mark.parametrize(
+    "names",
+    [{"maxLength": 9, "format": "email"}, {"$ref": "#/$defs/k", "format": "email"}],
+)
+def test_words_beside_a_format_that_asserts_are_a_predicate(names):
+    schema = {"propertyNames": names, "$defs": {"k": {"maxLength": 9}}}
+    compiler = Compiler(schema, assert_format=True)
+    s = compiler.compile(schema)
+    assert compiler.opaque == {"propertyNames", "format email"}
+    assert s.is_valid({"a@b.c": 1})
+    assert not s.is_valid({"a": 1})
+    assert not s.is_valid({"longer@b.c": 1})
 
 
 def test_a_format_asserted_beside_the_names_listed_refuses_a_key():
@@ -3957,9 +4068,11 @@ _DEFINED = {
 }
 
 
-def _patterned(depth):
-    value = {"type": "string"} if depth == 0 else _patterned(depth - 1)
-    patterns = {f"^{c}": value for c in "abcd"}
+def _patterned(depth: int, leaf: int = 0) -> dict[str, Any]:
+    """Return objects ``depth`` deep whose four patterns have each a value schema of its own."""
+    if depth == 0:
+        return {"type": "string", "maxLength": leaf}
+    patterns = {f"^{c}": _patterned(depth - 1, 4 * leaf + i) for i, c in enumerate("abcd")}
     return {"type": "object", "patternProperties": patterns, "additionalProperties": False}
 
 
@@ -3974,7 +4087,7 @@ class TestPastTheLimit:
                     "$defs": {
                         "t": {
                             "type": "object",
-                            "patternProperties": {"^a": _patterned(4), "^b": {"$ref": "#/$defs/t"}},
+                            "patternProperties": {"^a": _patterned(3), "^b": {"$ref": "#/$defs/t"}},
                         }
                     },
                     "$ref": "#/$defs/t",
@@ -4036,16 +4149,11 @@ class TestPastTheLimit:
         assert counted.opaque == opaque
 
     def test_each_fallback_is_read_in_turn_with_every_option_the_caller_gives(self):
-        def level(depth):
-            value = {"type": "string"} if depth == 0 else level(depth - 1)
-            patterns = {f"^{c}": value for c in "abcd"}
-            return {"type": "object", "patternProperties": patterns, "additionalProperties": False}
-
         # Inside the limit, a schema is read the first way.
-        compiler, _ = compile_with_fallbacks(level(1), level(1))
+        compiler, _ = compile_with_fallbacks(_patterned(1), _patterned(1))
         assert (compiler.by_clauses, compiler.by_predicate) == (True, False)
         # Past the limit by clauses alone, a schema is read with its keys by predicate.
-        deep = level(4)
+        deep = _patterned(3)
         compiler, _ = compile_with_fallbacks(deep, deep)
         assert (compiler.by_clauses, compiler.by_predicate) == (False, False)
         # Past it by both, the last reading keeps the caller's documents, keywords and formats.
@@ -4132,13 +4240,14 @@ class TestPastTheLimit:
             assert (compiler._by_clauses, compiler.by_predicate) == (False, True)
 
     def test_a_compile_reads_by_clauses_only_where_it_chooses_the_reading(self):
-        five = {"patternProperties": {f"^{c}": {"type": "string"} for c in "abcde"}}
+        five = {"patternProperties": {f"^{c}": {"maxLength": n} for n, c in enumerate("abcde")}}
         for schema, read in [
             ({"patternProperties": {"^a": {"type": "string"}}}, True),
-            (five, False),
+            (five, True),
             ({"propertyNames": {"enum": ["a", "b"]}}, True),
             ({"propertyNames": {"maxLength": 3}}, True),
-            ({"propertyNames": {"format": "email"}}, False),
+            ({"propertyNames": {"format": "email"}}, True),
+            ({"propertyNames": {"not": {"maxLength": 3}}}, False),
             ({"type": "string", "minLength": 2}, False),
         ]:
             compiler = Compiler(schema)
@@ -4232,51 +4341,128 @@ class TestKeys:
         assert both.is_valid({"a": 2})
 
     def test_a_schema_past_valgebras_limit_reads_by_predicate(self):
-        def level(depth):
-            value = {"type": "string"} if depth == 0 else level(depth - 1)
-            return {
-                "type": "object",
-                "patternProperties": {f"^{c}": value for c in "abcd"},
-                "additionalProperties": False,
-            }
-
-        deep = level(4)
+        deep = _patterned(3)
         with pytest.raises(Unsupported, match="valgebra refuses"):
             Compiler(deep).compile(deep)
         compiled = compile_schema(deep)
-        leaf = {"a": {"b": {"c": {"d": {"a": "s"}}}}}
-        assert compiled.is_valid(leaf)
+        assert compiled.is_valid({"a": {"b": {"c": "six..."}}})
+        assert not compiled.is_valid({"a": {"b": {"c": "seven.."}}})
         assert not compiled.is_valid({"e": 1})
 
-    def test_a_key_no_pattern_of_a_predicate_matches_takes_the_additional_schema(self):
-        patterns = {f"^p{i}": {"type": "integer"} for i in range(5)}
-        typed = compile_schema({"patternProperties": patterns, "additionalProperties": _STR})
-        assert typed.is_valid({"z": "s"})
-        assert not typed.is_valid({"z": 1})
-        assert compile_schema({"patternProperties": patterns}).is_valid({"z": 1})
+    def test_patterns_of_one_value_schema_split_the_keys_once(self):
+        # Four levels of four patterns, each of one value schema, are past the limit in cells
+        # of each pattern's keys and inside it in those of the keys the four match.
+        def level(depth):
+            value = {"type": "string"} if depth == 0 else level(depth - 1)
+            patterns = {f"^{c}": value for c in "abcd"}
+            return {"type": "object", "patternProperties": patterns, "additionalProperties": False}
+
+        compiler = Compiler(level(4))
+        compiled = compiler.compile(compiler.root)
+        assert compiler.opaque == set()
+        assert compiled.is_valid({"a": {"b": {"c": {"d": {"a": "s"}}}}})
+        assert not compiled.is_valid({"a": {"b": {"c": {"d": {"a": 1}}}}})
+        assert not compiled.is_valid({"e": 1})
+        merged = compile_schema(
+            {"type": "object", "patternProperties": {"^[a-d]": _STR}, "additionalProperties": False}
+        )
+        assert merged.relation_to(compile_schema(level(0))) == "subset"
+        assert compile_schema(level(0)).relation_to(merged) == "subset"
+
+    @pytest.mark.parametrize("cells", [0, 4])
+    def test_a_key_takes_each_schema_the_keywords_give_it_by_records_and_by_cells(
+        self, cells, monkeypatch
+    ):
+        # 60 schemas of three to six patterns, beside `properties`, `required` and, in four of
+        # five, `additionalProperties`, on 40 objects each against the second implementation;
+        # seed 5. A key ending in `?` is one the record literal does not write as required.
+        monkeypatch.setattr(schema_module, "_CELLS_FROM", cells)
+        rng = random.Random(5)
+        patterns = ["^a", "b$", "c", "^.$", "d|e", "^[a-c]+$"]
+        subs = [True, False, _INT, _STR, {"minimum": 3}, {"type": ["integer", "string"]}]
+        keys = ["a", "b", "c", "ab", "abc", "z", "q", "cc", "d", "dd", "a?", "q?"]
+        for _ in range(60):
+            chosen = rng.sample(patterns, rng.randint(3, 6))
+            schema = {
+                "type": "object",
+                "patternProperties": {p: rng.choice(subs) for p in chosen},
+                "properties": {k: rng.choice(subs) for k in rng.sample(keys, rng.randint(0, 2))},
+                "required": rng.sample(keys, rng.randint(0, 2)),
+            }
+            if rng.random() < 0.8:
+                schema["additionalProperties"] = rng.choice(subs)
+            compiler = Compiler(schema)
+            s, reference = compiler.compile(schema), jsonschema.Draft202012Validator(schema)
+            assert compiler.opaque == set()
+            for _ in range(40):
+                value = {k: rng.choice([1, 5, "s", None]) for k in rng.sample(keys, 3)}
+                value |= {k: 5 for k in schema["required"] if rng.random() < 0.8}
+                assert s.is_valid(value) == reference.is_valid(value), (schema, value)
+
+    @pytest.mark.parametrize("count", [5, 12])
+    def test_a_relation_between_many_patterns_is_decided(self, count):
+        def record(kind, *, names=count, closed=True):
+            # `k0_` to `k11_`, each of a length of its own: a value schema a pattern.
+            patterns = {f"^k{i}_": {"type": kind, "minLength": i} for i in range(names)}
+            return compile_schema(
+                {
+                    "type": "object",
+                    "patternProperties": patterns,
+                    "additionalProperties": not closed,
+                }
+            )
+
+        strings, wider = record("string"), record(["string", "null"])
+        assert strings.relation_to(wider) == "subset"
+        assert wider.relation_to(strings) == "not_subset"
+        assert strings.relation_to(record("string", names=count - 1)) == "not_subset"
+        assert record("string", names=count - 1).relation_to(strings) == "subset"
+        assert strings.relation_to(record("string", closed=False)) == "subset"
+        assert record("string", closed=False).relation_to(strings) == "not_subset"
+
+    def test_a_failure_past_the_cells_is_named_at_its_key(self):
+        schema = {
+            "patternProperties": {f"^p{i}": {"minLength": i} for i in range(1, 7)},
+            "properties": {"p1": {"maxLength": 3}},
+            "additionalProperties": False,
+        }
+        for value, path, keyword, at in [
+            ({"p3": "ab"}, "p3", "minLength", "/patternProperties/^p3/minLength"),
+            ({"p1": "abcd"}, "p1", "maxLength", "/properties/p1/maxLength"),
+            ({"q": 1}, "q", "additionalProperties", "/additionalProperties"),
+        ]:
+            compiler = Compiler(schema)
+            with pytest.raises(ValidationError) as refused:
+                compiler.compile(schema).validate(value)
+            assert [e["path"] for e in refused.value.errors] == [(path,)]
+            assert compiler.keywords_failed(value, (path,)) == [(keyword, at)]
+
+    @pytest.mark.parametrize("additional", [True, False, _STR])
+    def test_a_predicate_reads_properties_patterns_and_the_rest(self, additional):
+        # `p0` takes its property's schema and its pattern's both, and a key neither names the
+        # additional one.
+        schema = {
+            "patternProperties": {f"^p{i}": {"type": "integer"} for i in range(2)},
+            "properties": {"a": {"type": "string"}, "p0": {"minimum": 3}},
+            "required": ["a"],
+            "additionalProperties": additional,
+        }
+        compiler = Compiler(schema, by_clauses=False)
+        s = compiler.compile(schema)
+        assert compiler.opaque == {"patternProperties"}
+        assert s.is_valid({"a": "x", "p1": 1, "p0": 3})
+        assert not s.is_valid({"p1": 1})
+        assert not s.is_valid({"a": 1})
+        assert not s.is_valid({"a": "x", "p0": 2})
+        assert not s.is_valid({"a": "x", "p0": "y"})
+        assert s.is_valid({"a": "x", "z": "s"}) == (additional is not False)
+        assert s.is_valid({"a": "x", "z": 1}) == (additional is True)
 
     def test_a_pattern_read_by_predicate_is_recorded_by_the_text_valgebra_reads(self):
         # A failure is named by the schema's own text of a pattern, read back from here.
         compiler = Compiler({"patternProperties": {"^x": _INT}}, by_clauses=False)
         compiler.compile(compiler.root)
         assert compiler.patterns == {"(?s:.*)(?:^x)(?s:.*)": {"^x"}}
-
-    def test_a_predicate_past_the_cells_reads_properties_and_required(self):
-        # Five patterns are past what the cells hold, so the object is checked by a callback:
-        # `p0` takes its property's schema and its pattern's both.
-        schema = {
-            "patternProperties": {f"^p{i}": {"type": "integer"} for i in range(5)},
-            "properties": {"a": {"type": "string"}, "p0": {"minimum": 3}},
-            "required": ["a"],
-        }
-        compiler = Compiler(schema)
-        s = compiler.compile(schema)
-        assert "patternProperties" in compiler.opaque
-        assert s.is_valid({"a": "x", "p1": 1, "p0": 3})
-        assert not s.is_valid({"p1": 1})
-        assert not s.is_valid({"a": 1})
-        assert not s.is_valid({"a": "x", "p0": 2})
-        assert not s.is_valid({"a": "x", "p0": "y"})
 
 
 def _either(words: list[str]) -> str:

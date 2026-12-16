@@ -22,11 +22,11 @@ admits `"a"`. Each such keyword compiles to `complement(kind) | refined`, and a 
 object to the meet of its keywords. Where `type` already confines the instance to the
 keyword's kind, the guard's other half is empty after the meet and is left out. Where `type`
 names arrays alone, `items` and `prefixItems` compile to lists whose every item is a compiled
-subschema, and where it names objects alone, `properties`, `required` and
+subschema, and where it names objects alone, `properties`, `patternProperties`, `required` and
 `additionalProperties` to a record whose every value is one: each lies inside the JSON arrays
 or objects, so the kind's own set is left out of the meet too, and a walk reads each value
 once. `{"type": "array", "items": {"type": "string"}}` is `list[str]`; `patternProperties`
-past four patterns is a predicate over every `dict`, and keeps the kind. An array's
+read by a predicate is one over every `dict`, and keeps the kind. An array's
 kind in a guard is the bare `list`, and an object's the bare `dict`: every compiled set is
 met with the JSON values, inside which the bare kind and the JSON one agree, and valgebra
 decides the complement of the bare kind where it declines that of the recursive one. The
@@ -133,13 +133,17 @@ release notes hold it to a root; so is a `$recursiveRef` of any other value.
 relation reads them: `{"patternProperties": {"^x-": {"type": "string"}}, "additionalProperties": false}`
 is `subset` of an object of strings and the converse is `not_subset`. A key takes the schema of every
 pattern it matches, a conjunction, and valgebra reads two clauses over one key as a disjunction, so the
-keys are split where the patterns part, into up to sixteen cells, and no two clauses share a key.
+keys are split where the patterns part, and no two clauses share a key. Patterns of one value schema are
+one set of keys. Up to four such sets split the keys into cells, sixteen at most, one clause to a cell;
+past four, each set splits the keys by itself into a record of two clauses, and the object is the meet
+of the records, a conjunction at each key.
 `propertyNames: true` names every key, as `{}` does, and `propertyNames: false` names none, so the one
 object it admits is the empty one. A `propertyNames` spelling its names out, an `enum`, a `const`, or an
 `anyOf` or `oneOf` of them, is the closed record of those keys, each optional: keys as `properties` writes
 them, so `{"propertyNames": {"enum": ["k", "j"]}}` over objects is `subset` of
 `{"properties": {"k": {}, "j": {}}, "additionalProperties": false}` and the converse too. A name is a
-string (draft 2020-12, section 10.3.2.4), so a value that is not one names no key.
+string (draft 2020-12, section 10.3.2.4), so a value that is not one names no key. A `propertyNames`
+that is a `$ref` with annotations alone beside it reads as the schema the reference names.
 
 `minProperties` and `maxProperties` count a record's keys. A `minProperties` counting every key the
 record can hold requires each, so `{"propertyNames": {"enum": ["k", "j"]}, "minProperties": 2}` over
@@ -283,8 +287,8 @@ settles is decided:
 
 | keyword | why |
 |---|---|
-| `patternProperties`, past four patterns or in a schema past valgebra's limit | a clause per cell of keys, and the cells number two to the patterns |
-| `propertyNames`, but `true`, `false`, one spelling its names out, and one reading only `pattern`, `minLength`, `maxLength`, `type` | a key is narrowed by words or listed, and no other schema names them |
+| `patternProperties`, in a schema past valgebra's limit | the clauses its patterns split the keys into are what passes it |
+| `propertyNames`, but `true`, `false`, one spelling its names out, one reading only `pattern`, `minLength`, `maxLength`, `type`, and a reference to any of these | a key is narrowed by words or listed, and no other schema names them |
 | `uniqueItems` | needs equality across elements |
 | `minContains` past one, `maxContains` past zero | need counting |
 | `multipleOf` with a fractional step not in halves | `0.0075 % 0.0001` is not zero in binary floating point |

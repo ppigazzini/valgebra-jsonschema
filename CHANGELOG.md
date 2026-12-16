@@ -20,6 +20,11 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   `{"type": "integer"}` is inside `{"multipleOf": 0.1}`. Two schemas asking one count of equal
   subschemas, or one `propertyNames` or `patternProperties` read by a predicate, are proved equal. Of
   the containment suite's 10890 questions 94 are undecided, where 181 were.
+- A relation through a `patternProperties` of any number of patterns is read key by key, where one of
+  more than four was a predicate: an object of 1,500 patterns is proved inside one whose value
+  schemas are wider. So is one through a `propertyNames` that is a `$ref` to words or to a list of
+  names, or holds any annotation beside them, as `examples`. `patternProperties` is a predicate only
+  in a schema past valgebra's limit.
 - `assert_format` reads the eight integer formats of the OpenAPI Format Registry, `int8` to `int64`
   and `uint8` to `uint64`, as the integers of each width, where a schema naming one was refused:
   `{"type": "integer", "format": "uint32", "minimum": 0}`, what schemars writes for a Rust `u32`,
@@ -33,6 +38,10 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 - A `multipleOf` in halves, as `0.5` or `2.5`, and a `minContains` of one or a `maxContains` of zero
   are sets and not predicates: a relation through one is decided, and `Compiler.opaque` does not
   list it. A value is checked against `{"multipleOf": 0.5}` in 0.16 µs, where it took 1.7.
+- A `patternProperties` of more than four patterns checks an object two to five times faster, ten keys
+  against five patterns in 1.1 µs where they took 6.2, and against 400 in 63 where they took 216. A
+  failure is at the key and no longer at the object. Patterns of equal value schemas are one set of
+  keys, so fewer schemas pass valgebra's limit.
 
 ### Fixed
 

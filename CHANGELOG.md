@@ -38,6 +38,12 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 ### Changed
 
+- The least valgebra is 0.0.41, whose relations decide more of what a schema compiles to here. Of
+  6312 questions between a real schema and the same schema edited once, 31 are undecided where 180
+  were: a `maxLength` beside a `pattern`, an object of `oneOf` and an edit some levels down are
+  answered. Two object schemas of one `properties` and `required`, each with its own
+  `minProperties`, `maxProperties` and `additionalProperties`, are told apart. Beside a
+  `patternProperties` each inclusion is proved, and some that fail are undecided still.
 - A `multipleOf` in halves, as `0.5` or `2.5`, and a `minContains` of one or a `maxContains` of zero
   are sets and not predicates: a relation through one is decided, and `Compiler.opaque` does not
   list it. A value is checked against `{"multipleOf": 0.5}` in 0.16 µs, where it took 1.7.

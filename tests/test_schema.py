@@ -1170,6 +1170,81 @@ class TestUniverse:
         assert compiled.is_valid(3)
         assert not compiled.is_valid(2)
 
+    #: Forms of each keyword, those asserting nothing among them, where no guard stands.
+    EACH_KEYWORD: ClassVar[dict[str, list[dict[str, Any]]]] = {
+        "$id": [{"$id": "https://example.com/a"}],
+        "$schema": [{"$schema": "https://json-schema.org/draft/2020-12/schema"}],
+        "$ref": [{"$ref": "#/$defs/a", "$defs": {"a": True}}],
+        "$anchor": [{"$anchor": "a"}],
+        "$dynamicRef": [{"$dynamicRef": "#a", "$defs": {"a": {"$dynamicAnchor": "a"}}}],
+        "$dynamicAnchor": [{"$dynamicAnchor": "a"}],
+        "$defs": [{"$defs": {"a": False}}],
+        "$comment": [{"$comment": "c"}],
+        "definitions": [{"definitions": {"a": False}}],
+        "allOf": [{"allOf": [True]}, {"allOf": [{}, {"not": False}]}],
+        "anyOf": [{"anyOf": [True]}, {"anyOf": [_UNIQUE, {"not": _UNIQUE}]}],
+        "oneOf": [{"oneOf": [True]}, {"oneOf": [False, {}]}],
+        "not": [{"not": False}, {"not": {"not": True}}, {"not": _UNIQUE}],
+        "if": [{"if": True}, {"if": {"type": "null"}, "then": True, "else": {}}],
+        "then": [{"then": False}],
+        "else": [{"else": False}],
+        "prefixItems": [{"prefixItems": [True]}],
+        "items": [{"items": True}, {"items": False}],
+        "contains": [{"contains": True}, {"contains": _INT}],
+        "minContains": [_ANY_INT, {"minContains": 2}, {"contains": _INT, "minContains": 2}],
+        "maxContains": [{"maxContains": 0}, {**_ANY_INT, "maxContains": 0}],
+        "properties": [{"properties": {}}, {"properties": {"a": True}}],
+        "patternProperties": [
+            {"patternProperties": {}},
+            {"patternProperties": {c: {"const": c} for c in "abcde"}},
+        ],
+        "additionalProperties": [{"additionalProperties": True}, {"additionalProperties": False}],
+        "propertyNames": [{"propertyNames": n} for n in (True, False, {}, {"not": {"const": "a"}})],
+        "unevaluatedItems": [{"unevaluatedItems": True}, {"unevaluatedItems": False}],
+        "unevaluatedProperties": [
+            {"unevaluatedProperties": True},
+            {"unevaluatedProperties": False},
+        ],
+        "type": [{"type": ["null", "boolean", "number", "string", "array", "object"]}],
+        "enum": [{"enum": [None, 1, "a", [], {}]}],
+        "const": [{"const": {"a": [1]}}],
+        "multipleOf": [{"multipleOf": m} for m in (1, 0.5, 0.1, 2**54)],
+        "minimum": [{"minimum": 0}],
+        "maximum": [{"maximum": 0}],
+        "exclusiveMinimum": [{"exclusiveMinimum": 0}],
+        "exclusiveMaximum": [{"exclusiveMaximum": 0}],
+        "minLength": [{"minLength": 0}],
+        "maxLength": [{"maxLength": 0}],
+        "pattern": [{"pattern": ""}],
+        "minItems": [{"minItems": 0}],
+        "maxItems": [{"maxItems": 2}],
+        "uniqueItems": [{"uniqueItems": False}, _UNIQUE],
+        "minProperties": [{"minProperties": 0}],
+        "maxProperties": [{"maxProperties": 2}],
+        "required": [{"required": []}, {"required": ["a"]}],
+        "dependentRequired": [{"dependentRequired": {}}, {"dependentRequired": {"a": []}}],
+        "dependentSchemas": [{"dependentSchemas": {}}, {"dependentSchemas": {"a": True}}],
+        "dependencies": [{"dependencies": {}}, {"dependencies": {"a": [], "b": True}}],
+    }
+
+    def test_no_keyword_admits_a_value_json_has_not(self):
+        outside = [math.nan, (), (1,), b"a", {1}, 1j, object(), {1: 2}, [()], {"a": b""}]
+        assert set(self.EACH_KEYWORD) >= SUPPORTED
+        for keyword, schemas in self.EACH_KEYWORD.items():
+            for schema in schemas:
+                assert keyword in schema
+                s = compile_schema(schema)
+                assert [v for v in outside if s.is_valid(v)] == [], schema
+
+    def test_a_count_no_list_fails_asserts_nothing(self):
+        assert compile_schema(_ANY_INT) == JSON
+        assert compile_schema({"not": _ANY_INT}) == compile_schema(False)
+
+    def test_a_subschema_no_count_reaches_is_read(self):
+        # No list holds two and no more than one, and the keyword below is refused all the same.
+        with pytest.raises(Unsupported, match="recursiveRef"):
+            compile_schema({"contains": {"$recursiveRef": "#"}, "minContains": 2, "maxContains": 1})
+
     @pytest.mark.parametrize(
         "schema", [True, {"type": "number"}, {"not": {"type": "string"}}, {"minimum": 0}]
     )
@@ -2963,6 +3038,30 @@ def test_a_pair_is_tried_on_the_samples_only_where_both_branches_may_hold_one(mo
     needs = {"type": "object", "required": ["a"]}
     compile_schema({"oneOf": [{"type": "object"}, {"minProperties": 1}, needs]})
     assert given == [SAMPLES, (), ()]
+
+
+@pytest.mark.parametrize("by_clauses", [True, False])
+@pytest.mark.parametrize(
+    "branch",
+    [
+        {"type": "array", "contains": {"$ref": "#/$defs/t"}, "maxContains": 1},
+        {"type": "object", "patternProperties": {"^a": {"$ref": "#/$defs/t"}}},
+        {"type": "array", "items": {"patternProperties": {"^a": {"$ref": "#/$defs/t"}}}},
+    ],
+    ids=["contains", "patternProperties", "below items"],
+)
+def test_a_predicate_compiling_its_subschema_when_asked_is_tried_on_no_sample(
+    monkeypatch, branch, by_clauses
+):
+    # The predicate reads the definition the `oneOf` stands in. Tried, it compiles that
+    # definition again, whose `oneOf` tries it again.
+    defs = {"t": {"oneOf": [branch, {"type": ["array", "object"]}]}}
+    root = {"$defs": defs, "$ref": "#/$defs/t"}
+    tried = Compiler(root, by_clauses=by_clauses).compile(root)
+    monkeypatch.setattr(valgebra_module, "SAMPLES", ())
+    untried = Compiler(root, by_clauses=by_clauses).compile(root)
+    values = [{}, [], [{}], [[], []], {"a": {}}, {"a": 1}, [{"a": {}}], [{"a": 1}], None]
+    assert [tried.is_valid(v) for v in values] == [untried.is_valid(v) for v in values]
 
 
 def test_a_registered_keyword_is_tested_on_no_sample():

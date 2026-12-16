@@ -569,6 +569,9 @@ class Compiler:
         self._walks: dict[str, tuple[object, str | None]] = {}
         #: Each pair of ``oneOf`` branches asked whether it meets (`exactly_one`).
         self.asked: Asked = {}
+        #: Whether a predicate built here compiles its subschema when first asked
+        #: (`compile_closed`): no value is tried in this compile after it (`may_hold_a_sample`).
+        self._defers = False
         #: Each resource by its URI and each anchor by its resource's URI and its name, with
         #: the base URI around the schema object it names: `_index` fills both at the first
         #: reference past the root's own resource, which most documents never make.
@@ -609,9 +612,11 @@ class Compiler:
         A schema of objects naming a required key holds none, and most branches of a ``oneOf``
         are such: they are not tried, since the first value a set is asked of has valgebra
         build what its walk reads, each pattern among it. A registered keyword's test is the
-        caller's, and runs on no value the caller did not give.
+        caller's, and runs on no value the caller did not give. A predicate that compiles its
+        subschema when first asked would compile it inside this compile, and one under a
+        ``oneOf`` that reaches itself without end.
         """
-        if self.keywords:
+        if self.keywords or self._defers:
             return False
         if isinstance(schema, dict) and "$ref" in schema:
             schema, _ = self._locate(schema["$ref"], _within(self._bases[-1], schema))
@@ -1040,6 +1045,7 @@ class Compiler:
         built = self.compile(schema)
         if len(self._used) == mark:
             return built, lambda: built
+        self._defers = True
         root, base = self.root, self._bases[-1]
         dynamic, scope = self._dynamic_scope, self._scope[-1]
         cache: list[Validator[Any]] = []
@@ -2599,13 +2605,13 @@ def _contains(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
         return JSON
     low = _count(s, "minContains") if "minContains" in s else 1
     high = _count(s, "maxContains") if "maxContains" in s else math.inf
-    if low > high:
-        return c.guard("array", nothing)
     # No meet with `ARRAY`: what it would remove, a value that is no list or a list holding
     # one that is no JSON value, the guard's other half or `type` decides, and the
     # universe the set is met with; a meet with the recursive universe leaves a relation
     # to a list of subschemas undecided.
     body = c.compile_body(s["contains"])
+    if low > high:
+        return c.guard("array", nothing)
     some, every = complement(each(complement(body))), each(body)
 
     def counted(count: int) -> Validator[Any]:
@@ -2628,7 +2634,8 @@ def _contains(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
             longer = intersection(Annotated[list[Any], MinLen(high + 1)], every)
             most = Annotated[list[Any], MaxLen(high)]
             parts += [complement(longer), union(none, most, complement(counted(high + 1)))]
-    return intersection(*(c.guard("array", part) for part in parts))
+    # A least count of zero and no greatest one refuse no list.
+    return intersection(*(c.guard("array", part) for part in parts)) if parts else JSON
 
 
 def _counted(parts: _Sets, count: int) -> Callable[[list[Any]], bool]:

@@ -1661,6 +1661,7 @@ class Compiler:
                     by_clauses=self._by_clauses,
                     by_predicate=self._by_predicate,
                     documents=self.documents,
+                    keywords=self.keywords,
                 )
                 if dynamic:
                     again._keep_the_dynamic_scope()

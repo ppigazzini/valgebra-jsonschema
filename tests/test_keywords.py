@@ -2,10 +2,12 @@
 
 import math
 import re
+from typing import Any
 
 import pytest
 
 from valgebra_jsonschema import (
+    Compiler,
     Keyword,
     UnsupportedDialect,
     compile_schema,
@@ -65,6 +67,49 @@ def test_a_registered_keyword_holds_inside_a_predicate_read_later() -> None:
     reading = compile_schema({"patternProperties": patterns}, keywords=positive)
     assert reading.is_valid({"p0": 1})
     assert not reading.is_valid({"p0": -1})
+
+
+_AGAIN = {"$ref": "#/$defs/n"}
+_POSITIVE = {"type": "number", "x-positive": True}
+
+
+@pytest.mark.parametrize(
+    ("node", "good", "bad"),
+    [
+        (
+            {"anyOf": [_POSITIVE, {"type": "array", "contains": _AGAIN, "minContains": 2}]},
+            [1, 1],
+            [1, -1],
+        ),
+        (
+            {"anyOf": [_POSITIVE, {"type": "array", "contains": _AGAIN, "maxContains": 1}]},
+            [1, -1],
+            [1, 1],
+        ),
+        # Counted: a negative number is in the first branch alone, for the keyword in the second.
+        (
+            {
+                "oneOf": [
+                    {"type": "number", "maximum": 0},
+                    {"type": ["number", "array"], "x-positive": True, "items": _AGAIN},
+                ]
+            },
+            [1, -1],
+            ["x"],
+        ),
+    ],
+)
+def test_a_registered_keyword_holds_in_a_definition_a_predicate_reads_again(
+    node: dict[str, Any], good: list[int], bad: list[object]
+) -> None:
+    # The set a predicate asks holds the fixpoint's placeholder, so it is compiled at the first
+    # value, by another compiler, which reads the caller's keywords too.
+    positive = {"x-positive": Keyword("number", lambda number, _: number > 0)}
+    root = {**_AGAIN, "$defs": {"n": node}}
+    reading = Compiler(root, by_predicate="oneOf" in node, keywords=positive).compile(root)
+    assert reading.is_valid(1)
+    assert reading.is_valid(good)
+    assert not reading.is_valid(bad)
 
 
 def test_a_number_keyword_reads_no_boolean_as_a_number() -> None:

@@ -1,0 +1,58 @@
+{
+ "format": 1,
+ "corpus": "guidance-ai/jsonschemabench",
+ "commit": "9a94995b9279ae3af3aed4b2629172790b968d14",
+ "second": "jsonschema-rs 0.66.1",
+ "rows": [
+  {
+   "edit": "property added",
+   "questions": 2870,
+   "proven": 1425,
+   "refuted": 1370,
+   "undecided": 75,
+   "second_decided": 2802,
+   "second_alone": 62,
+   "contradicted": 0
+  },
+  {
+   "edit": "requirement dropped",
+   "questions": 2130,
+   "proven": 1064,
+   "refuted": 1016,
+   "undecided": 50,
+   "second_decided": 2106,
+   "second_alone": 37,
+   "contradicted": 0
+  },
+  {
+   "edit": "enum widened",
+   "questions": 896,
+   "proven": 452,
+   "refuted": 413,
+   "undecided": 31,
+   "second_decided": 888,
+   "second_alone": 27,
+   "contradicted": 0
+  },
+  {
+   "edit": "maxLength raised",
+   "questions": 256,
+   "proven": 131,
+   "refuted": 108,
+   "undecided": 17,
+   "second_decided": 189,
+   "second_alone": 0,
+   "contradicted": 0
+  },
+  {
+   "edit": "maximum raised",
+   "questions": 160,
+   "proven": 83,
+   "refuted": 70,
+   "undecided": 7,
+   "second_decided": 160,
+   "second_alone": 7,
+   "contradicted": 0
+  }
+ ]
+}

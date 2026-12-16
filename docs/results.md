@@ -139,3 +139,30 @@ the four the suite study runs.
   schema: the draft reads it as an annotation, so the first schema admits every value.
 - A question is refused where the compiler refuses a schema of its pair, as
   [the inventory](conformance.md#the-inventory) lists; an undecided one is kept and counted.
+
+## Inclusions between real schemas and their edits
+
+```bash
+uv run python tools/edits.py --check docs/studies/edits.json
+```
+
+Every sixth schema of the corpus above, edited once at one place: an optional property added, a
+requirement dropped, a string added to an `enum`, a `maxLength` or a `maximum` raised by one. Each
+edit asks whether the old schema lies inside the new and whether the new lies inside the old, what
+a release gate asks of a change. The same questions go to a second decision procedure, the
+`jsonschema-rs` package 0.66.1, as a check on each answer.
+
+| edit | questions | proven | refuted | undecided | second decided | second alone | contradicted |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| property added | 2870 | 1425 | 1370 | 75 | 2802 | 62 | 0 |
+| requirement dropped | 2130 | 1064 | 1016 | 50 | 2106 | 37 | 0 |
+| enum widened | 896 | 452 | 413 | 31 | 888 | 27 | 0 |
+| maxLength raised | 256 | 131 | 108 | 17 | 189 | 0 | 0 |
+| maximum raised | 160 | 83 | 70 | 7 | 160 | 7 | 0 |
+| all | 6312 | 3155 | 2977 | 180 | 6145 | 133 | 0 |
+
+- The two contradict each other on none of the questions both decide. A study holding a
+  contradiction is refused when it is read and when it is written.
+- `second alone` counts what the second decides and valgebra leaves undecided. It is the list of
+  what a later release should decide, and a change that raises it fails the check.
+- The second is not asked about one schema, whose edits take it over three minutes.

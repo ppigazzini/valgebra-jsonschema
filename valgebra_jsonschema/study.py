@@ -99,6 +99,35 @@ class ContainmentStudy(TypedDict, closed=True):
     rows: list[ContainmentRow]
 
 
+class EditsRow(TypedDict, closed=True):
+    """The answers on one edit of the corpus's schemas, valgebra's and a second procedure's.
+
+    An edit asks two questions: whether the old schema lies inside the new, and the new inside
+    the old.
+    """
+
+    edit: str
+    questions: Count
+    proven: Count
+    refuted: Count
+    undecided: Count
+    #: Questions the second procedure decides, and those of them valgebra leaves undecided.
+    second_decided: Count
+    second_alone: Count
+    #: Questions both decide, each another way: a study holds none.
+    contradicted: Count
+
+
+class EditsStudy(TypedDict, closed=True):
+    """Inclusions between real schemas and their edits, against a second decision procedure."""
+
+    format: Literal[1]
+    corpus: str
+    commit: str
+    second: str
+    rows: list[EditsRow]
+
+
 class StudyError(ValueError):
     """A study file that is malformed or contradicts itself."""
 
@@ -106,6 +135,7 @@ class StudyError(ValueError):
 SUITE = Validator(SuiteStudy)
 CORPUS = Validator(CorpusStudy)
 CONTAINMENT = Validator(ContainmentStudy)
+EDITS = Validator(EditsStudy)
 
 
 def _load(schema: Validator[T], text: str) -> T:
@@ -146,6 +176,22 @@ def load_containment(text: str) -> ContainmentStudy:
             raise StudyError(msg)
         if row["proven_against"] > row["proven"] or row["refuted_against"] > row["refuted"]:
             msg = f"containment row {row['draft']}/{row['category']} contradicts itself"
+            raise StudyError(msg)
+    return study
+
+
+def load_edits(text: str) -> EditsStudy:
+    """Parse and check an edits study, and the rules between fields of each row."""
+    study = _load(EDITS, text)
+    for row in study["rows"]:
+        if row["proven"] + row["refuted"] + row["undecided"] != row["questions"]:
+            msg = f"edits row {row['edit']} does not add up"
+            raise StudyError(msg)
+        if row["second_alone"] > min(row["undecided"], row["second_decided"]):
+            msg = f"edits row {row['edit']} contradicts itself"
+            raise StudyError(msg)
+        if row["contradicted"]:
+            msg = f"edits row {row['edit']} holds an answer the second procedure contradicts"
             raise StudyError(msg)
     return study
 

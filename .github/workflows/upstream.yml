@@ -52,3 +52,5 @@ jobs:
       - run: uv run --no-sync python tools/suite.py --draft format --check docs/studies/json-schema-test-suite-format.json
       - run: uv run --no-sync python tools/corpus.py --check docs/studies/jsonschemabench.json
       - run: uv run --no-sync python tools/containment.py --check docs/studies/containment.json
+      # `tools/edits.py` runs on the locked release alone: each rule valgebra's `main` gains
+      # decides more of its questions, so its counts move with the release that brings them.

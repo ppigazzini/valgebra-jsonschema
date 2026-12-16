@@ -50,6 +50,10 @@ test = [
 ]
 dev = [
     { include-group = "test" },
+    # A second decision procedure for inclusions: `tools/edits.py` asks it each question it asks
+    # valgebra, and the two may not contradict each other. Pinned to a release, as the study
+    # counts its answers. The suite imports it nowhere, so the release smoke does not install it.
+    "jsonschema-rs==0.66.1",
     "pre-commit>=4.7.0",
     "pytest-cov>=7.1.0",
     "ruff>=0.17.6",

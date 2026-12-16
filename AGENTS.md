@@ -30,6 +30,7 @@ uv run --no-sync python tools/suite.py --draft 4 --check docs/studies/json-schem
 uv run --no-sync python tools/suite.py --draft format --check docs/studies/json-schema-test-suite-format.json
 uv run --no-sync python tools/corpus.py --check docs/studies/jsonschemabench.json
 uv run --no-sync python tools/containment.py --check docs/studies/containment.json
+uv run --no-sync python tools/edits.py --check docs/studies/edits.json
 ```
 
 All of them must exit 0 before a commit. A change that moves a published count regenerates

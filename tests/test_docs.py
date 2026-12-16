@@ -82,6 +82,17 @@ def test_the_pages_quote_the_containment_totals():
     assert f"each of the {grand['refuted_against']} refutations against a label" in readme
 
 
+def test_the_page_quotes_the_edits_study():
+    study, page = _study("edits.json"), _page("docs/results.md")
+    keys = ("questions", "proven", "refuted", "undecided")
+    keys += ("second_decided", "second_alone", "contradicted")
+    for row in study["rows"]:
+        assert f"| {row['edit']} | " + " | ".join(str(row[k]) for k in keys) + " |" in page
+    total = [sum(row[k] for row in study["rows"]) for k in keys]
+    assert "| all | " + " | ".join(map(str, total)) + " |" in page
+    assert "the `{}` package {}".format(*study["second"].split()) in page
+
+
 def test_a_proof_against_a_label_is_in_a_category_the_page_names():
     rows = _study("containment.json")["rows"]
     proven = {r["category"] for r in rows if r["proven_against"]}

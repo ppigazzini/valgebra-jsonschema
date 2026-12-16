@@ -91,6 +91,7 @@ jobs:
       - run: uv run --no-sync python tools/suite.py --draft format --check docs/studies/json-schema-test-suite-format.json
       - run: uv run --no-sync python tools/corpus.py --check docs/studies/jsonschemabench.json
       - run: uv run --no-sync python tools/containment.py --check docs/studies/containment.json
+      - run: uv run --no-sync python tools/edits.py --check docs/studies/edits.json
 
   # The suite on every interpreter the classifiers name, the newest among them, and on the
   # free-threaded build of each from 3.14, the first PEP 779 supports, as valgebra's push runs its

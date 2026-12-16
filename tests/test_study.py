@@ -15,6 +15,7 @@ from valgebra_jsonschema.study import (
     dumps,
     load_containment,
     load_corpus,
+    load_edits,
     load_suite,
 )
 
@@ -107,6 +108,39 @@ def _containment() -> Any:
     }
 
 
+def _edits() -> Any:
+    # Every answer of the first row is nonzero, and the second procedure alone decides each
+    # question left undecided, the most it may; in the last row it decides one of two.
+    return {
+        "format": 1,
+        "corpus": "guidance-ai/jsonschemabench",
+        "commit": "d" * 40,
+        "second": "jsonschema-rs 0.66.1",
+        "rows": [
+            {
+                "edit": "property added",
+                "questions": 4,
+                "proven": 1,
+                "refuted": 1,
+                "undecided": 2,
+                "second_decided": 3,
+                "second_alone": 2,
+                "contradicted": 0,
+            },
+            {
+                "edit": "maximum raised",
+                "questions": 2,
+                "proven": 0,
+                "refuted": 0,
+                "undecided": 2,
+                "second_decided": 1,
+                "second_alone": 1,
+                "contradicted": 0,
+            },
+        ],
+    }
+
+
 def _text(study):
     """Return a study as JSON text with none of `dumps`' checks, as a hand edit can leave it."""
     return json.dumps(study)
@@ -116,6 +150,7 @@ KINDS = [
     pytest.param(_suite, load_suite, id="suite"),
     pytest.param(_corpus, load_corpus, id="corpus"),
     pytest.param(_containment, load_containment, id="containment"),
+    pytest.param(_edits, load_edits, id="edits"),
 ]
 
 
@@ -138,6 +173,7 @@ def test_a_study_written_by_dumps_reads_back_as_the_study_it_was(tmp_path, build
         ),
         pytest.param("jsonschemabench.json", load_corpus, id="jsonschemabench.json"),
         pytest.param("containment.json", load_containment, id="containment.json"),
+        pytest.param("edits.json", load_edits, id="edits.json"),
     ],
 )
 def test_every_committed_study_writes_back_to_its_own_bytes(name, load):
@@ -147,7 +183,7 @@ def test_every_committed_study_writes_back_to_its_own_bytes(name, load):
     assert dumps(load(text), load) == text
 
 
-@pytest.mark.parametrize("load", [load_suite, load_corpus, load_containment])
+@pytest.mark.parametrize("load", [load_suite, load_corpus, load_containment, load_edits])
 @pytest.mark.parametrize("text", ["{not json", "", '{"format": 1'])
 def test_text_that_is_not_json_is_refused_as_a_study_error(load, text):
     with pytest.raises(StudyError, match="json_invalid") as excinfo:
@@ -205,6 +241,7 @@ def test_a_count_is_a_non_negative_integer_and_never_a_boolean(count):
         (_suite, load_suite, "draft", "format", True),
         (_corpus, load_corpus, "format", 0, False),
         (_containment, load_containment, "format", "1", False),
+        (_edits, load_edits, "format", 2, False),
     ],
 )
 def test_a_study_names_its_format_and_a_draft_its_tool_measures(build, load, key, value, admitted):
@@ -272,14 +309,40 @@ def test_a_containment_row_with_more_answers_against_a_label_than_answers_is_ref
         load_containment(_text(study))
 
 
+@pytest.mark.parametrize("field", ["questions", "proven", "refuted", "undecided"])
+def test_an_edits_row_whose_answers_do_not_add_up_to_its_questions_is_refused(field):
+    study = _edits()
+    study["rows"][0][field] += 1
+    with pytest.raises(StudyError, match=r"^edits row property added does not add up$"):
+        load_edits(_text(study))
+
+
+@pytest.mark.parametrize("row", [0, 1])
+def test_an_edits_row_the_second_decides_alone_past_what_it_may_is_refused(row):
+    # No more than valgebra leaves undecided, in the first, nor than the second decides.
+    study = _edits()
+    study["rows"][row]["second_alone"] += 1
+    with pytest.raises(StudyError, match=r"^edits row .* contradicts itself$"):
+        load_edits(_text(study))
+
+
+def test_a_study_of_a_contradiction_is_refused():
+    study = _edits()
+    study["rows"][1]["contradicted"] = 1
+    match = r"^edits row maximum raised holds an answer the second procedure contradicts$"
+    with pytest.raises(StudyError, match=match):
+        load_edits(_text(study))
+
+
 @pytest.mark.parametrize(
     ("build", "load", "where", "value", "path"),
     [
         (_suite, load_suite, ("files", 0, "passed"), True, "files[0].passed"),
         (_corpus, load_corpus, ("subsets", 1, "values"), -1, "subsets[1].values"),
         (_containment, load_containment, ("rows", 0, "draft"), "2019-09", "rows[0].draft"),
+        (_edits, load_edits, ("rows", 1, "second_alone"), None, "rows[1].second_alone"),
     ],
-    ids=["suite", "corpus", "containment"],
+    ids=["suite", "corpus", "containment", "edits"],
 )
 def test_dumps_refuses_a_study_this_code_should_never_have_built(build, load, where, value, path):
     study = build()

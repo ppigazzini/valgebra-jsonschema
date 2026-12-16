@@ -50,6 +50,7 @@ from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
+from decimal import Decimal
 from fractions import Fraction
 from typing import Annotated, Any, Literal, NamedTuple, TypeAlias
 from urllib.parse import quote, unquote, urljoin
@@ -3102,16 +3103,21 @@ def _multiples(exact: Fraction) -> Callable[[float], bool]:
 
     Two schemas asking one step hold one predicate, which valgebra relates to itself.
     """
+    step, parts = exact.numerator, exact.denominator
 
     def multiple(value: float) -> bool:
-        if isinstance(value, float) and not math.isfinite(value):
-            return False
         # An integral value is the integer it is, as an integral step reads it; the shortest
         # decimal of a large float is not: 3 * 2**70 as a float prints 3.541774862152234e+21,
         # which is no multiple of 1.5, while the integer is one, as a multiple of 3 must be.
+        # An integer is a multiple of a fraction in lowest terms where it is one of its numerator.
         if isinstance(value, int) or value.is_integer():
-            return Fraction(int(value)) % exact == 0
-        return Fraction(str(value)) % exact == 0
+            return int(value) % step == 0
+        if not math.isfinite(value):
+            return False
+        # The decimal the number is written as, over the step, with no fraction reduced: `Decimal`
+        # reads the text whole, past the digits its context would round to.
+        numerator, denominator = Decimal(str(value)).as_integer_ratio()
+        return numerator * parts % (denominator * step) == 0
 
     return multiple
 
@@ -4158,13 +4164,36 @@ def _twice(value: object) -> Validator[Any]:
     return fixed([_constant(value)] * 2)
 
 
+#: The longest list whose items are compared one by one before their keys are built.
+_COMPARED = 24
+
+
 def _unique(items: list[Any]) -> bool:
     """Return whether no two items are equal as JSON values.
 
     One callable serves every schema, so valgebra relates the keyword to itself.
+
+    Two items equal as JSON values are equal in Python too, which equates a boolean and a number
+    beside them, so a list no two of whose items Python equates repeats none. Each item's key
+    (`json_key`) costs a walk of the item, where most pairs part at their first difference: the
+    pairs are compared while they are few, and the keys settle a longer list, a list Python
+    finds an equal pair in, and one holding a value that refuses to be compared.
     """
     if _PLAIN.issuperset(map(type, items)):
         return len(set(items)) == len(items)
+    if _LEAVES.issuperset(map(type, items)):
+        # A boolean equals a number in Python and none in JSON, so it alone is set apart.
+        return len({(item,) if type(item) is bool else item for item in items}) == len(items)
+    if len(items) <= _COMPARED:
+        with contextlib.suppress(Exception):
+            # Each item stands first where `index` finds it, if none before it is equal.
+            firsts = [*map(items.index, items)]
+            if firsts == [*range(len(items))]:
+                return True
+            # Two items equal in Python are one JSON value but for a boolean inside one.
+            at = next(at for at, first in enumerate(firsts) if at != first)
+            if json_key(items[at]) == json_key(items[firsts[at]]):
+                return False
     return len(set(map(json_key, items))) == len(items)
 
 

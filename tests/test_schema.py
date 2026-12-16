@@ -508,6 +508,49 @@ class TestUnevaluated:
         assert s.is_valid([1, 2])
         assert not s.is_valid([1, 1.0])
 
+    @pytest.mark.parametrize("more", [-1, 0, 1])
+    def test_items_are_one_json_value_however_many_stand_beside_them(self, more, monkeypatch):
+        # Up to a bound the items are compared as they stand, and past it, or where two are equal
+        # in Python, by their keys: `1` is `1.0` and no `true`, and a tuple is no list.
+        keyed = []
+        monkeypatch.setattr(schema_module, "json_key", lambda v: keyed.append(v) or json_key(v))
+        rest = [{"k": i} for i in range(schema_module._COMPARED + more - 2)]
+        unique = schema_module._unique
+        assert unique([*rest, [1], [2]])
+        assert bool(keyed) is (more > 0)
+        assert unique([*rest, [1], [True]])
+        assert unique([*rest, [1], (1,)])
+        assert not unique([*rest, [1], [1.0]])
+        # Two equal in Python are settled by their own two keys, and no other item's.
+        keyed.clear()
+        assert not unique([*rest, {"k": 0}, [1]])
+        assert (len(keyed) < len(rest)) is (more <= 0)
+
+    @pytest.mark.parametrize(
+        ("items", "unique"),
+        [
+            ([1, True], True),
+            ([0, False, 0.5], True),
+            ([True, False, "", None], True),
+            ([True, 1, True], False),
+            ([True, 1, 1.0], False),
+            ([False, "a", "a"], False),
+        ],
+    )
+    def test_a_boolean_beside_plain_items_is_no_number(self, items, unique, monkeypatch):
+        monkeypatch.setattr(schema_module, "json_key", None)
+        assert schema_module._unique(items) is unique
+
+    def test_an_item_that_refuses_to_be_compared_is_read_by_its_key(self):
+        class Refusing:
+            __hash__ = None
+
+            def __eq__(self, other: object) -> bool:
+                raise RuntimeError
+
+        assert schema_module._unique([Refusing(), Refusing()])
+        assert not schema_module._unique([Refusing(), [1], [1]])
+
     def test_the_set_of_unique_items_is_built_once_for_the_values_items_names(self):
         # Beside two `items` of one type the keyword is one set, and `items` narrows what the
         # predicate is known to refuse to lists those `items` admit.

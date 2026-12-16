@@ -3405,25 +3405,61 @@ def json_key(value: Any) -> object:
     return ("other", id(value))
 
 
+#: A value of each kind a ``type`` names, the one a list is known to repeat.
+_OF_A_KIND: Mapping[str, object] = {
+    "null": None,
+    "boolean": False,
+    "number": 0,
+    "integer": 0,
+    "string": "",
+    "array": [],
+    "object": {},
+}
+
+
 def _unique_items(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
     if not s["uniqueItems"]:
         return JSON
     c.opaque.add("uniqueItems")
-    short = Annotated[list[Any], MaxLen(1)]
-    distinct = c.guard("array", union(short, opaque(list[Any], _unique)))
-    return intersection(distinct, complement(_repeating()))
+    distinct = c.guard("array", _distinct())
+    return intersection(distinct, complement(_repeating(c, s)))
 
 
 @functools.cache
-def _repeating() -> Validator[Any]:
-    """Return lists known to hold one value twice, a list for each kind of value.
+def _distinct() -> Validator[Any]:
+    """Return the lists repeating no item, those of one item or none read with no callback."""
+    return union(Annotated[list[Any], MaxLen(1)], opaque(list[Any], _unique))
+
+
+def _repeating(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
+    """Return lists known to hold one value twice, of the values ``items`` beside them admits.
 
     A set of lists is refuted to lie inside ``uniqueItems`` by a list it holds that repeats an
-    item, and the predicate names none: leaving these out of the set is what names them, for
-    any kind of item, and changes no member. A list of one item or none repeats nothing, so it
-    is a member with no callback read.
+    item, and the predicate names none: leaving these out of the set is what names them, and
+    changes no member. An ``enum`` repeats a value it lists, a ``type`` one value of each kind
+    it names, and any other ``items`` one of every kind. A list of a kind ``items`` refuses is
+    outside the schema without this, and each one left out is a part of the set that every
+    relation reads, and every ``oneOf`` around it.
     """
-    return union(*(fixed([_constant(v)] * 2) for v in (None, False, 0, "", [], {})))
+    items = None if "prefixItems" in s else c.past_references(s.get("items"))
+    if isinstance(items, dict):
+        # Read here before `compile` reaches it.
+        _check_shapes(items)
+        if items.get("enum"):
+            return _twice(items["enum"][0])
+        if (named := items.get("type")) is not None:
+            return _twice_each(frozenset([named] if isinstance(named, str) else named))
+    return _twice_each(frozenset(_OF_A_KIND))
+
+
+@functools.cache
+def _twice_each(types: frozenset[str]) -> Validator[Any]:
+    """Return the list holding twice the value `_OF_A_KIND` names, for each of ``types``."""
+    return union(*(_twice(value) for name, value in _OF_A_KIND.items() if name in types))
+
+
+def _twice(value: object) -> Validator[Any]:
+    return fixed([_constant(value)] * 2)
 
 
 def _unique(items: list[Any]) -> bool:

@@ -39,7 +39,7 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 ### Changed
 
 - The least valgebra is 0.0.41, whose relations decide more of what a schema compiles to here. Of
-  6312 questions between a real schema and the same schema edited once, 31 are undecided where 180
+  6312 questions between a real schema and the same schema edited once, 28 are undecided where 180
   were: a `maxLength` beside a `pattern`, an object of `oneOf` and an edit some levels down are
   answered. Two object schemas of one `properties` and `required`, each with its own
   `minProperties`, `maxProperties` and `additionalProperties`, are told apart. Beside a

@@ -415,3 +415,37 @@ def test_schemas_counting_properties_relate_as_the_objects_they_hold(declared, u
         admitted = {shown, "undecided"} if shown == "not_subset" else {shown}
         assert relation in admitted, (schemas[one], schemas[other])
     assert left <= undecided
+
+
+@pytest.mark.parametrize(
+    ("items", "repeated"),
+    [
+        (None, [None, None]),
+        (True, [0, 0]),
+        ({"type": "boolean"}, [True, True]),
+        ({"type": "integer"}, [7, 7.0]),
+        ({"type": ["null", "string"]}, ["a", "a"]),
+        ({"type": "array"}, [[1], [1]]),
+        ({"type": "object"}, [{"a": 1}, {"a": 1}]),
+        ({"enum": ["a", 3]}, [3, 3]),
+        ({"$ref": "#/$defs/word"}, ["a", "a"]),
+    ],
+    ids=["none", "any", "boolean", "integer", "two kinds", "array", "object", "enum", "reference"],
+)
+def test_a_list_of_any_items_may_repeat_one(items, repeated):
+    """A list schema is refuted to lie inside itself with ``uniqueItems``, and holds it."""
+    listed = {"type": "array", "$defs": {"word": {"type": "string"}}}
+    if items is not None:
+        listed["items"] = items
+    unique = {**listed, "uniqueItems": True}
+    lists, distinct = compile_schema(listed), compile_schema(unique)
+    assert lists.relation_to(distinct) == "not_subset"
+    assert distinct.relation_to(lists) == "subset"
+    assert lists.is_valid(repeated)
+    assert not distinct.is_valid(repeated)
+
+
+@pytest.mark.parametrize("items", [{"enum": {"a": 1}}, {"type": 5}, {"type": [{}]}, 7])
+def test_items_no_schema_may_hold_are_refused_beside_unique_items(items):
+    with pytest.raises(Unsupported, match="as no schema may"):
+        compile_schema({"uniqueItems": True, "items": items})

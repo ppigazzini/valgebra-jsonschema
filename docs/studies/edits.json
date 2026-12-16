@@ -7,31 +7,31 @@
   {
    "edit": "property added",
    "questions": 2870,
-   "proven": 1432,
+   "proven": 1433,
    "refuted": 1429,
-   "undecided": 9,
+   "undecided": 8,
    "second_decided": 2802,
-   "second_alone": 5,
+   "second_alone": 4,
    "contradicted": 0
   },
   {
    "edit": "requirement dropped",
    "questions": 2130,
-   "proven": 1065,
+   "proven": 1066,
    "refuted": 1056,
-   "undecided": 9,
+   "undecided": 8,
    "second_decided": 2106,
-   "second_alone": 3,
+   "second_alone": 2,
    "contradicted": 0
   },
   {
    "edit": "enum widened",
    "questions": 896,
-   "proven": 453,
+   "proven": 454,
    "refuted": 438,
-   "undecided": 5,
+   "undecided": 4,
    "second_decided": 888,
-   "second_alone": 4,
+   "second_alone": 3,
    "contradicted": 0
   },
   {

@@ -43,6 +43,7 @@ nav:
       - The compiler: compiler.md
       - Conformance: conformance.md
       - Results: results.md
+      - Performance: performance.md
   - Reference:
       - API reference: api.md
 
@@ -147,5 +148,6 @@ plugins:
           - compiler.md: How each JSON Schema keyword becomes a set, what is opaque, and what is refused.
           - conformance.md: What the compiler promises against JSON Schema, how it is checked, and where a difference may live.
           - results.md: Every measured count, with the command that prints it.
+          - performance.md: What compiling, checking and relating a schema cost, how to count it, how to write a schema that is cheap to check, how the speed is made, and what is measured and not taken.
         Reference:
           - api.md: The public names, read from the package's docstrings.

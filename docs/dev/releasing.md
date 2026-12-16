@@ -149,6 +149,9 @@ it.
 
 **Documentation.** Each page that states what the diff changes states the tree as it stands: the
 guide, the README, `SECURITY.md`, `llms.txt`'s sections, the docstrings.
+A commit that changes what a compile, a check
+or a relation costs states its technique, with its reading, on
+[the performance page](../performance.md), and what it measured and did not take.
 `tools/check_markdown.py` passes, and so does the site's strict build, `uv run --no-sync
 zensical build --strict` after `uv sync --locked --group docs`.
 

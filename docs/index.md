@@ -36,7 +36,8 @@ is never read as either. [How it works](how-it-works.md) follows a schema from i
 both answers, with a diagram for each step.
 
 Start with [reading an MCP tool](mcp.md) or [the recipes](recipes.md);
-[how each keyword compiles](compiler.md) is what a schema means here.
+[how each keyword compiles](compiler.md) is what a schema means here, and
+[performance](performance.md) what it costs and how to write one that is cheap to check.
 
 The site serves [`llms.txt`](https://ppigazzini.github.io/valgebra-jsonschema/llms.txt), a
 manifest of its pages, and

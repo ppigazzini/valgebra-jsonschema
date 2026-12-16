@@ -53,7 +53,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@v10.4.2
-        with: { version: "0.13.15", python-version: "3.15", enable-cache: true }
+        with: { version: "0.13.16", python-version: "3.15", enable-cache: true }
       # The corpus and the containment suite are fetched at the commits the two tools pin;
       # the key follows those files, so a run downloads them only when one changes.
       - uses: actions/cache@v6.1.0
@@ -111,7 +111,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@v10.4.2
-        with: { version: "0.13.15", enable-cache: true }
+        with: { version: "0.13.16", enable-cache: true }
       - name: sync 3.11
         id: sync-311
         env: { UV_PYTHON: "3.11", UV_PROJECT_ENVIRONMENT: "${{ runner.temp }}/venv-3.11" }
@@ -192,7 +192,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@v10.4.2
-        with: { version: "0.13.15", python-version: "3.15", enable-cache: true }
+        with: { version: "0.13.16", python-version: "3.15", enable-cache: true }
       - run: uv sync --locked
       - run: uv run --no-sync python -X warn_default_encoding -m pytest
 
@@ -228,7 +228,7 @@ jobs:
           # griffe loads the last tag from git, so the history and its tags are fetched.
           fetch-depth: 0
       - uses: astral-sh/setup-uv@v10.4.2
-        with: { version: "0.13.15", python-version: "3.15", enable-cache: true }
+        with: { version: "0.13.16", python-version: "3.15", enable-cache: true }
       - name: Build the wheel
         id: wheel
         run: |
@@ -345,7 +345,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - uses: astral-sh/setup-uv@v10.4.2
-        with: { version: "0.13.15", python-version: "3.15", enable-cache: true }
+        with: { version: "0.13.16", python-version: "3.15", enable-cache: true }
       - run: uv sync --locked --group mutation
       - uses: actions/download-artifact@v8.0.2
         with:
@@ -385,7 +385,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@v10.4.2
-        with: { version: "0.13.15", python-version: "3.15", enable-cache: true }
+        with: { version: "0.13.16", python-version: "3.15", enable-cache: true }
       - run: uv sync --locked --group mutation
       - uses: actions/download-artifact@v8.0.2
         with:

@@ -3895,7 +3895,10 @@ class TestWhatAPredicateLeavesDecided:
             titled = compile_schema({**schema, "title": "t", "$defs": {"unread": {}}})
             assert kept.relation_to(titled) == titled.relation_to(kept) == "subset"
         more = compile_schema({"contains": _INT, "minContains": 3})
-        assert compile_schema({"contains": _INT, "minContains": 2}).relation_to(more) != "subset"
+        two = compile_schema({"contains": _INT, "minContains": 2})
+        assert two.relation_to(more) != "subset"
+        # Three are two and one more, which no set here says.
+        assert more.relation_to(two) == "undecided"
         other = compile_schema({"propertyNames": {"not": {"pattern": "b"}}})
         assert compile_schema(names).relation_to(other) == "undecided"
         # The tests no schema holds are let go: `typing` keeps a hundred or so of them a while.

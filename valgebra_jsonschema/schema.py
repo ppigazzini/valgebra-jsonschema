@@ -24,14 +24,14 @@ Two places where JSON Schema's model is not Python's are handled rather than inh
   ``(?s:.*)(?:p)(?s:.*)``, after `ecma` reads ``p`` by ECMA-262's grammar under the
   ``u`` flag and writes it back with nothing valgebra's engine reads otherwise.
 
-Some keywords have no counterpart in valgebra's set language -- ``uniqueItems`` and
-``minContains``/``maxContains`` need counting, ``multipleOf`` with a fractional step needs
-decimal arithmetic, and ``patternProperties`` past four patterns, or in a schema past
-valgebra's limit, is more cells of keys than it holds, as is a ``propertyNames`` reading more
-than words. They compile to *opaque* predicates: membership stays exact,
-while a relation that has to look inside one answers "undecided", never a wrong proof. What a
-set still says of such a keyword is written beside its predicate, so a relation it settles is
-decided. `Compiler.opaque` lists the ones a schema used.
+Some keywords have no counterpart in valgebra's set language: ``uniqueItems`` compares the
+items, a ``minContains`` past one or a ``maxContains`` past zero counts them, a ``multipleOf``
+whose step is a fraction not in halves needs decimal arithmetic, a ``propertyNames`` that is
+neither words nor a list of names gives its keys by no pattern, and a ``patternProperties`` in
+a schema past valgebra's limit is more clauses than it holds. They compile to *opaque*
+predicates: membership stays exact, while a relation that has to look inside one answers
+"undecided", never a wrong proof. What a set still says of such a keyword is written beside its
+predicate, so a relation it settles is decided. `Compiler.opaque` lists the ones a schema used.
 
 A keyword outside the supported set raises `Unsupported` naming it. A compiler that
 skipped an assertion it did not understand would admit values the schema refuses, and
@@ -2578,9 +2578,10 @@ def _items(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
     """Compile ``prefixItems`` and ``items`` together, as draft 2020-12 couples them.
 
     ``prefixItems`` constrains the first positions and admits shorter arrays; ``items``
-    constrains every position after the prefix. A one-element list literal is valgebra's
-    homogeneous list, so a fixed length of one is written as a length refinement. With no
-    prefix, the repeated tail is the whole set: it holds the empty array.
+    constrains every position after the prefix (Attouche et al. 2022, §3.3). A one-element
+    list literal is valgebra's homogeneous list, so a fixed length of one is written as a
+    length refinement. With no prefix, the repeated tail is the whole set: it holds the
+    empty array.
     """
     prefix = [c.compile(p) for p in s.get("prefixItems", [])]
     rest = c.compile(s["items"]) if "items" in s else JSON
@@ -2595,11 +2596,11 @@ def _contains(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
     """Return the arrays holding as many elements in the subschema as the two counts ask.
 
     ``minContains`` and ``maxContains`` without ``contains`` assert nothing. Some element is
-    in the subschema where not every one is outside it, which valgebra decides. A count past
-    one it does not, and a predicate counts (`_counted`) beside what it does: a list of the
-    length whose every element is in the subschema holds that many, and a shorter one, or one
-    with no element in it, does not. "At most" is what holds no one more, so one count two
-    schemas write under either keyword is one predicate.
+    in the subschema where not every one is outside it (Attouche et al. 2022, §3.3), which
+    valgebra decides. A count past one it does not, and a predicate counts (`_counted`)
+    beside what it does: a list of the length whose every element is in the subschema holds
+    that many, and a shorter one, or one with no element in it, does not. "At most" is what
+    holds no one more, so one count two schemas write under either keyword is one predicate.
     """
     if "contains" not in s:
         return JSON
@@ -2651,9 +2652,10 @@ def _counted(parts: _Sets, count: int) -> Callable[[list[Any]], bool]:
 def _object(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
     """Compile ``properties``, ``required`` and ``additionalProperties`` as one record.
 
-    ``additionalProperties`` governs every key ``properties`` does not name, a required one
-    included, so a required key outside ``properties`` takes the additional schema. Absent,
-    it admits any JSON value; ``false``, it refuses every undeclared key.
+    ``additionalProperties`` governs every key ``properties`` does not name (Attouche et al.
+    2022, §3.5), a required one included, so a required key outside ``properties`` takes the
+    additional schema. Absent, it admits any JSON value; ``false``, it refuses every undeclared
+    key.
     """
     if "patternProperties" in s:
         return _object_by_pattern(c, s)
@@ -3162,7 +3164,7 @@ def _object_by_cells(c: Compiler, s: dict[str, Any], patterns: _Patterns) -> Val
     A key takes the schema of every pattern it matches, a conjunction, and valgebra reads
     two clauses over one key as a disjunction. So the keys are split where the patterns
     part: one clause over the keys exactly these patterns match, keyed by their meet with
-    the others' complements, and no two clauses share a key.
+    the others' complements (Attouche et al. 2022, Def. 8), and no two clauses share a key.
     """
     props: dict[str, Any] = s.get("properties", {})
     required = set(s.get("required", []))
@@ -3199,8 +3201,9 @@ def _object_by_each(c: Compiler, s: dict[str, Any], patterns: _Patterns) -> Vali
     patterns match, so a record splits the keys by one pattern alone, or by the patterns of
     one value schema together: the records are no more than the patterns, where the cells
     number two to that. One record more holds ``properties`` and gives
-    ``additionalProperties`` to the keys no pattern matches. A walk reads a key once a record
-    and once a cell, so `_object_by_cells` is the faster while the cells are few.
+    ``additionalProperties`` to the keys no pattern matches (Attouche et al. 2022, §3.5). A
+    walk reads a key once a record and once a cell, so `_object_by_cells` is the faster
+    while the cells are few.
     """
     props: dict[str, Any] = s.get("properties", {})
     required = set(s.get("required", []))
@@ -3287,8 +3290,9 @@ def _property_names(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
     keys, each optional: keys as `properties` and `required` write them, which a relation
     reads key by key. A map keyed by the names' strings instead would hold a key that is a
     subclass of `str`, which no JSON text decodes to, and lose the relation to a record over
-    it. Words are a clause over the strings they admit; any other schema is a predicate. A
-    reference with annotations alone beside it is read as the schema it names.
+    it. Words are a clause over the strings they admit, so a key they do not admit is refused
+    (Attouche et al. 2022, §3.5); any other schema is a predicate. A reference with annotations
+    alone beside it is read as the schema it names.
     """
     schema = c.past_references(s["propertyNames"])
     if schema is False:
@@ -3519,9 +3523,10 @@ def _dependent(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
     """Compile ``dependentRequired``, ``dependentSchemas`` and ``dependencies`` together.
 
     ``dependencies`` is the keyword of drafts up to 07 that draft 2019-09 split into the two
-    others, an array of names or a subschema under each key. Draft 2020-12's meta-schema still
-    defines it, "in order to prevent incompatible extensions", and names the two it was split
-    into, so it asserts here what they do.
+    others, an array of names or a subschema under each key, asserted where the object holds
+    the key (Attouche et al. 2022, §3.5). Draft 2020-12's meta-schema still defines it, "in
+    order to prevent incompatible extensions", and names the two it was split into, so it
+    asserts here what they do.
     """
     rules = [
         *(
@@ -3601,7 +3606,10 @@ def _not(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
 
 
 def _if(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
-    """Return ``(if & then) | (~if & else)``; ``then`` and ``else`` alone assert nothing."""
+    """Return ``(if & then) | (~if & else)`` (Attouche et al. 2022, §3.5).
+
+    ``then`` and ``else`` with no ``if`` assert nothing.
+    """
     if "if" not in s:
         return JSON
     condition, body = c.compile_with_body(s["if"])

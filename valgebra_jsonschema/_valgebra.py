@@ -7,8 +7,8 @@ extension module underneath it.
 
 valgebra ships the minimal Boolean algebra and leaves the derived forms to be composed;
 the ones this package needs are written once, below, as the recipes of valgebra's own
-documentation (`docs/04-algebra.md`, "Composition recipes"). A bound reaches valgebra as
-an ``annotated_types`` marker, the one constraint vocabulary it reads.
+documentation (`docs/guides/algebra.md`, "Composition recipes"). A bound reaches valgebra
+as an ``annotated_types`` marker, the one constraint vocabulary it reads.
 """
 
 from __future__ import annotations
@@ -118,6 +118,9 @@ def exactly_one(
     sampled: Sequence[bool],
 ) -> Validator[Any]:
     """Return the values in exactly one branch: each branch minus every other it may meet.
+
+    ``oneOf`` is the union, over the branches, of each met with the complements of the others
+    (Attouche et al. 2022, §3.5).
 
     A branch valgebra proves disjoint from another holds none of its values, so ``b & ~o``
     is ``b`` and the complement is left out. Spelled whole, each of ``n`` branches appears

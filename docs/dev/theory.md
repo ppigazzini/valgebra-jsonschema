@@ -42,6 +42,49 @@ IMPLEMENTED-BY: schema.py
 
 HELD-BY: test_an_assertion_passes_every_other_kind, test_a_type_list_keeps_the_guard_of_each_other_kind, test_the_universe_is_refuted_below_a_keyword_of_one_kind, test_a_format_alone_admits_only_json_values, test_a_number_lies_within_every_bound_the_object_writes, test_an_integral_step_agrees_with_exact_arithmetic, test_membership_agrees_with_the_jsonschema_package_on_random_schemas, test_every_case_the_compiler_accepts_gets_the_specified_verdict
 
+## Keywords read together
+
+**A keyword whose meaning rests on its siblings is translated with them, and a redundant one by
+the others.** Some assertions are modified by the ones beside them and are grouped, and some are
+mapped to simpler operators (Attouche et al. 2022, §3.5). `additionalProperties` gives its schema to
+each key no `properties` names and no `patternProperties` matches, and each pattern gives its own to
+the keys it matches, so a key two patterns match takes both: a record a value schema, met. An `if`
+is `(if & then) | (~if & else)`. A `oneOf` is the union, over its branches, of each met with the
+complements of the others. A `propertyNames` refuses an object holding a key its schema refuses,
+which is a clause over the keys where the schema is words or a list of names. `dependencies`, and the
+two keywords it was split into, ask for their names or their subschema where the object holds the
+key. A `prefixItems` schema constrains its position and admits a shorter array, and `items` every
+position past the prefix (Attouche et al. 2022, §3.3). A complement is left out of a `oneOf` where
+valgebra proves the two branches disjoint, which leaves the set as it is.
+**[LOAD-BEARING: keywords-read-together]**
+
+IMPLEMENTED-BY: schema.py::_object, schema.py::_object_by_each, schema.py::_if, schema.py::_property_names, schema.py::_dependent, schema.py::_items, _valgebra.py::exactly_one
+
+HELD-BY: test_a_required_key_outside_properties_takes_the_additional_schema, test_a_key_takes_each_schema_the_keywords_give_it_by_records_and_by_cells, test_a_one_of_whose_branches_meet_holds_a_value_in_exactly_one, test_a_one_of_whose_branches_are_disjoint_is_their_union, test_property_names_spelled_out_are_the_keys_of_a_closed_record, test_property_names_of_any_other_schema_are_checked_key_by_key, test_dependencies_assert_what_the_two_keywords_it_was_split_into_do, test_membership_agrees_with_the_jsonschema_package_on_random_schemas, test_every_case_the_compiler_accepts_gets_the_specified_verdict
+
+**The keys are split by the patterns they match.** The characteristic pattern of a set of patterns is
+the strings every one of them matches and none of the others does (Attouche et al. 2022, Def. 8), so
+no two sets' patterns share a string. valgebra reads two clauses over one key as a disjunction, where
+the keyword is a conjunction, so up to four value schemas an object is one clause a characteristic
+pattern, under the meet of the schemas in the set. The sets number two to the patterns, so past four
+the object is the records above. **[LOAD-BEARING: characteristic-patterns]**
+
+IMPLEMENTED-BY: schema.py::_object_by_cells
+
+HELD-BY: test_a_key_takes_every_pattern_it_matches, test_a_key_takes_each_schema_the_keywords_give_it_by_records_and_by_cells
+
+**A count past one is checked, and what it implies is a set.** The algebra holds the arrays with from
+`i` to `j` elements in a schema, and writes "some element" as the complement of "every element
+outside it" (Attouche et al. 2022, §3.3). valgebra has no set that counts, so `contains` alone, a
+`minContains` of one and a `maxContains` of zero are decided, and any other count is a predicate
+beside the sets it implies: a least length, a list whose every element counts. The cost is a relation
+that has to count, which is undecided: a `minContains` of 3 is not proved inside one of 2 over the
+same subschema. **[DEVIATION: counts-by-predicate]**
+
+IMPLEMENTED-BY: schema.py::_contains
+
+HELD-BY: test_a_count_is_decided_as_the_lists_holding_it_say, test_a_relation_the_sets_beside_the_predicate_settle, test_two_schemas_asking_one_count_or_one_name_hold_one_predicate, test_a_count_no_list_fails_asserts_nothing
+
 ## Failures
 
 **A failure is made by the keywords that refuse the value, each read beside the ones it depends

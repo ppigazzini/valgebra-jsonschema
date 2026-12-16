@@ -19,12 +19,15 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   integers or more is inside `{"contains": {"type": "integer"}, "minContains": 2}`, and
   `{"type": "integer"}` is inside `{"multipleOf": 0.1}`. Two schemas asking one count of equal
   subschemas, or one `propertyNames` or `patternProperties` read by a predicate, are proved equal. Of
-  the containment suite's 10890 questions 94 are undecided, where 181 were.
+  the containment suite's 10890 questions none is undecided, where 181 were.
 - A relation through a `patternProperties` of any number of patterns is read key by key, where one of
   more than four was a predicate: an object of 1,500 patterns is proved inside one whose value
   schemas are wider. So is one through a `propertyNames` that is a `$ref` to words or to a list of
   names, or holds any annotation beside them, as `examples`. `patternProperties` is a predicate only
   in a schema past valgebra's limit.
+- An `anyOf` of a schema and its `not` is every JSON value and an `allOf` of the two none, whatever
+  predicate the schema reads: `{"anyOf": [{"uniqueItems": true}, {"not": {"uniqueItems": true}}]}` is
+  proved to hold `{}`, which was undecided. A schema read with registered `keywords` is not folded.
 - `assert_format` reads the eight integer formats of the OpenAPI Format Registry, `int8` to `int64`
   and `uint8` to `uint64`, as the integers of each width, where a schema naming one was refused:
   `{"type": "integer", "format": "uint32", "minimum": 0}`, what schemars writes for a Rust `u32`,

@@ -3249,6 +3249,8 @@ def _by_pattern(
 
 #: What a property name's schema may hold and keep a clause: words, read over strings.
 _NAMES = ANNOTATIONS | {"pattern", "minLength", "maxLength", "type"}
+#: What a schema object that is one ``not`` and no more holds.
+_NEGATION = ANNOTATIONS - {"format"} | {"not"}
 #: What a schema object that is one reference and no more holds.
 _REFERENCE = ANNOTATIONS - {"format"} | {"$ref"}
 
@@ -3461,11 +3463,35 @@ def _dependent(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
 
 
 def _all_of(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
-    return intersection(*(c.compile(sub) for sub in s["allOf"]))
+    built = intersection(*(c.compile(sub) for sub in s["allOf"]))
+    return nothing if _complementary(c, s["allOf"]) else built
 
 
 def _any_of(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
-    return union(*(c.compile(sub) for sub in s["anyOf"]))
+    built = union(*(c.compile(sub) for sub in s["anyOf"]))
+    return JSON if _complementary(c, s["anyOf"]) else built
+
+
+def _complementary(c: Compiler, branches: list[object]) -> bool:
+    """Return whether one branch is the ``not`` of another: their union is every value.
+
+    One schema object has one meaning wherever one base URI surrounds it, so the two are a set
+    and its complement, and their union and meet are every value and none, a fact about the two
+    subschemas and not about what they hold. valgebra folds neither past a predicate, since a
+    predicate may answer two calls apart. Each one this module writes answers from the value
+    alone. A registered keyword's is the caller's, so a schema read with one is left to valgebra.
+    """
+    if c.keywords:
+        return False
+    negated = [
+        sub["not"]
+        for sub in branches
+        if isinstance(sub, dict) and "not" in sub and set(sub) <= _NEGATION
+    ]
+    if not negated:
+        return False
+    held = {json_key(sub) for sub in branches}
+    return any(json_key(sub) in held for sub in negated)
 
 
 def _one_of(c: Compiler, s: dict[str, Any]) -> Validator[Any]:

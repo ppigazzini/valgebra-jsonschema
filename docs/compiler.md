@@ -52,7 +52,7 @@ bare meet where it declines that of a meet holding the recursive universe.
 | `contains`, `minContains`, `maxContains` | arrays not all of whose elements lie outside the subschema, and for `maxContains` of zero, all of them; a count past those is [opaque](#opaque-keywords) |
 | `properties`, `required`, `additionalProperties` | one record: optional and required fields, and a catch-all clause for every other key; a required key outside `properties` takes the additional schema |
 | `dependentRequired`, `dependentSchemas`, `dependencies` | "key absent, or the dependency holds"; `dependencies` holds an array of names or a subschema under each key, the two keywords it was split into |
-| `allOf`, `anyOf`, `not` | meet, union, complement within the JSON values |
+| `allOf`, `anyOf`, `not` | meet, union, complement within the JSON values; a branch beside its own `not` makes the meet empty and the union every value, [a predicate in it](#opaque-keywords) or none |
 | `oneOf` | each branch minus every other branch valgebra does not prove disjoint from it |
 | `if`, `then`, `else` | `(if & then) | (~if & else)` |
 | `unevaluatedProperties`, `unevaluatedItems` | on each case of which in-place subschemas hold, the keys or items no keyword beside it nor holding subschema evaluates (draft 2020-12, section 11), read as the object group or the array of a prefix that leaves them to the subschema: an `anyOf` of more than four branches beside one, more than 64 cases, or a `$ref` reaching itself at one instance is refused |
@@ -272,6 +272,12 @@ schema, and a fractional `multipleOf` one per step, so `{"uniqueItems": true}` c
 proved below itself. The predicates of `minContains`, `maxContains`, `propertyNames` and
 `patternProperties` read the sets their subschemas compile to, and two schemas asking one of them
 of equal sets hold one callable, as long as either is held.
+
+A schema and its `not` hold every value between them and none in common, whatever predicate the
+schema reads. valgebra folds neither, since a predicate of its callers' may answer one value two
+ways; each of these answers from the value alone, so an `anyOf` holding both is every JSON value
+and an `allOf` none. A document read with [registered keywords](#registered-keywords) folds
+neither: their checks are the caller's.
 
 A predicate is written beside what a set still says of its keyword, so a relation that set
 settles is decided:

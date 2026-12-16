@@ -242,6 +242,7 @@ class TestSemantics:
 _INT = {"type": "integer"}
 _STR = {"type": "string"}
 _UNIQUE = {"uniqueItems": True}
+_UNIQUE_LIST = {"type": "array", "uniqueItems": True}
 _ANY_INT = {"contains": _INT, "minContains": 0}
 _WORD = {"type": "string", "pattern": "^d_$"}
 _EVALUATES_A = {"properties": {"a": True}}
@@ -3712,6 +3713,76 @@ class TestWhatAPredicateLeavesDecided:
         # The tests no schema holds are let go: `typing` keeps a hundred or so of them a while.
         gc.collect()
         assert len(schema_module._SHARED) < 300
+
+
+class TestASchemaBesideItsNot:
+    """A set and its complement are every value together and share none, past a predicate too."""
+
+    OPAQUE: ClassVar[list[dict[str, Any]]] = [
+        _UNIQUE,
+        {"type": "object", "propertyNames": {"not": {"pattern": "a"}}},
+        {"contains": _INT, "minContains": 2},
+        {"items": {"$ref": "#/$defs/d"}},
+    ]
+    DEFS: ClassVar[dict[str, Any]] = {"d": _UNIQUE}
+
+    @pytest.mark.parametrize("schema", OPAQUE)
+    @pytest.mark.parametrize(
+        "beside",
+        [
+            {},
+            {"title": "t", "$comment": "c"},
+            dict.fromkeys(ANNOTATIONS - {"format", "$defs", "definitions"}, "x")
+            | {"$defs": {}, "definitions": {}},
+        ],
+        ids=["alone", "two annotations", "every annotation"],
+    )
+    def test_their_union_is_every_value_and_their_meet_none(self, schema, beside):
+        negated = {"not": schema, **beside}
+        for branches in ([schema, negated], [negated, schema], [_STR, negated, _INT, schema]):
+            every = compile_schema({"anyOf": branches, "$defs": self.DEFS})
+            none = compile_schema({"allOf": branches, "$defs": self.DEFS})
+            assert every == JSON
+            assert none == nothing
+            assert every.relation_to(compile_schema(True)) == "subset"
+            assert compile_schema(True).relation_to(every) == "subset"
+
+    @pytest.mark.parametrize(
+        ("schema", "other"),
+        [
+            (_UNIQUE_LIST, {"not": _UNIQUE_LIST, "type": "array"}),
+            (_UNIQUE_LIST, {"not": _UNIQUE_LIST, "format": "email"}),
+            (_UNIQUE, {"not": {**_UNIQUE, "minItems": 1}}),
+            (_UNIQUE, {"not": {"uniqueItems": False}}),
+            (_UNIQUE, _UNIQUE),
+            # Python has one equal to `True`, and JSON does not.
+            ({"const": 1}, {"not": {"const": True}}),
+        ],
+    )
+    def test_another_schema_is_no_complement(self, schema, other):
+        parts = [compile_schema(s, assert_format=True) for s in (schema, other)]
+        either = compile_schema({"anyOf": [schema, other]}, assert_format=True)
+        both = compile_schema({"allOf": [schema, other]}, assert_format=True)
+        for value in ([], [1, 1], [1, 2], "a", "a@b.c", None, 1, True):
+            held = [s.is_valid(value) for s in parts]
+            assert either.is_valid(value) == any(held), value
+            assert both.is_valid(value) == all(held), value
+
+    def test_a_registered_keyword_is_left_to_the_relation(self):
+        # Its check is the caller's, which may answer one value two ways.
+        keywords = {"x-odd": Keyword("number", lambda number, _: number % 2 == 1)}
+        branches = [{"x-odd": True}, {"not": {"x-odd": True}}]
+        every = compile_schema({"anyOf": branches}, keywords=keywords)
+        none = compile_schema({"allOf": branches}, keywords=keywords)
+        assert compile_schema(True).relation_to(every) == "undecided"
+        assert none.relation_to(compile_schema(False)) == "undecided"
+        assert all(every.is_valid(v) for v in (1, 2, "a"))
+
+    def test_a_branch_no_schema_may_hold_is_refused_beside_its_not(self):
+        missing = {"$ref": "#/$defs/none"}
+        for keyword in ("anyOf", "allOf"):
+            with pytest.raises(Unsupported, match="none"):
+                compile_schema({keyword: [missing, {"not": missing}]})
 
 
 class TestKeywordsOfAnOlderDraft:

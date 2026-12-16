@@ -8,6 +8,12 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 ### Added
 
+- `dependencies` is read in a schema of draft 2020-12 or 2019-09, or one declaring no draft, as the
+  `dependentRequired` and `dependentSchemas` it was split into, where a schema holding it was
+  refused: the draft's meta-schema still defines it, and the official suite's 36 cases of
+  `optional/dependencies-compatibility` pass. `additionalItems` beside an `items` of one schema, or
+  none, is the annotation every draft reads there, and beside `prefixItems` it is refused as
+  before. Of JSONSchemaBench's 9558 schemas 9544 compile, where 9486 did.
 - `assert_format` reads the eight integer formats of the OpenAPI Format Registry, `int8` to `int64`
   and `uint8` to `uint64`, as the integers of each width, where a schema naming one was refused:
   `{"type": "integer", "format": "uint32", "minimum": 0}`, what schemars writes for a Rust `u32`,

@@ -333,6 +333,13 @@
    "opaque": 0
   },
   {
+   "file": "optional/dependencies-compatibility",
+   "passed": 36,
+   "failed": 0,
+   "skipped": 0,
+   "opaque": 0
+  },
+  {
    "file": "optional/ecmascript-regex",
    "passed": 74,
    "failed": 0,

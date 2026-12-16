@@ -143,12 +143,12 @@ def test_an_older_draft_s_group_is_upgraded_unless_it_declares_another_dialect(t
                 _case("two", [1, 2], valid=False),
             ],
         },
-        # A group declaring draft 2020-12 is read in it, which knows no `dependencies`.
+        # A group declaring draft 2020-12 is read in it, which knows no `$recursiveRef`.
         {
             "description": "2020-12",
             "schema": {
                 "$schema": "https://json-schema.org/draft/2020-12/schema",
-                "dependencies": {"a": ["b"]},
+                "$recursiveRef": "#",
             },
             "tests": [_case("a alone", {"a": 1}, valid=True)],
         },
@@ -157,7 +157,7 @@ def test_an_older_draft_s_group_is_upgraded_unless_it_declares_another_dialect(t
     path.write_text(json.dumps(groups), encoding="utf-8")
     outcome = run_file(path, draft=7, documents=DOCUMENTS)
     assert (outcome.passed, outcome.failed, outcome.skipped) == (4, 0, 1)
-    assert outcome.reasons == {"keyword 'dependencies' is not supported": 1}
+    assert outcome.reasons == {"keyword '$recursiveRef' is not supported": 1}
 
 
 def test_a_draft_04_group_is_upgraded_as_draft_04(tmp_path: Path):

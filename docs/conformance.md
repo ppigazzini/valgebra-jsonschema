@@ -60,10 +60,10 @@ Every keyword of the draft 2020-12 vocabularies is in exactly one class, and
 
 | class | keywords |
 |---|---|
-| translated exactly | `type`, `enum`, `const`, `maximum`, `exclusiveMaximum`, `minimum`, `exclusiveMinimum`, an integral `multipleOf` up to 2^53, `minLength`, `maxLength`, `pattern`, `prefixItems`, `items`, `contains`, `minItems`, `maxItems`, `properties`, `required`, `additionalProperties`, `minProperties`, `maxProperties`, `patternProperties`, `propertyNames`, `dependentRequired`, `dependentSchemas`, `allOf`, `anyOf`, `oneOf`, `not`, `if`, `then`, `else`, `$ref`, `$id`, `$anchor`, `$dynamicAnchor`, `$dynamicRef`, `unevaluatedProperties`, `unevaluatedItems` |
+| translated exactly | `type`, `enum`, `const`, `maximum`, `exclusiveMaximum`, `minimum`, `exclusiveMinimum`, an integral `multipleOf` up to 2^53, `minLength`, `maxLength`, `pattern`, `prefixItems`, `items`, `contains`, `minItems`, `maxItems`, `properties`, `required`, `additionalProperties`, `minProperties`, `maxProperties`, `patternProperties`, `propertyNames`, `dependentRequired`, `dependentSchemas`, `dependencies`, `allOf`, `anyOf`, `oneOf`, `not`, `if`, `then`, `else`, `$ref`, `$id`, `$anchor`, `$dynamicAnchor`, `$dynamicRef`, `unevaluatedProperties`, `unevaluatedItems` |
 | translated as an opaque predicate | `uniqueItems`, `minContains`, `maxContains`, a fractional `multipleOf` or an integral one past 2^53, `patternProperties` past four patterns or in a schema past valgebra's limit, a `propertyNames` reading more than words that is neither a boolean schema nor a list of names, and `oneOf` and a `$ref` to a definition that does not reach itself in a schema past valgebra's limit with keys read by predicate too |
 | annotations | `title`, `description`, `default`, `examples`, `deprecated`, `readOnly`, `writeOnly`, `format`, `contentEncoding`, `contentMediaType`, `contentSchema`, `$schema`, `$vocabulary`, `$comment`, `$defs`, `definitions` |
-| refused | `$recursiveRef`, `$recursiveAnchor`, `additionalItems`, `dependencies` |
+| refused | `$recursiveRef`, `$recursiveAnchor` |
 
 `$ref` resolves against the base URI it sits under, as draft 2020-12's section 8.2 states: `$id`
 sets the base of its resource, and the reference names a resource of the document by its URI,
@@ -88,11 +88,16 @@ agreement section 6.5 asks before one is supported, and a document naming its ow
 supplied among `documents`, is read through that meta-schema's `$vocabulary`: a vocabulary
 outside draft 2020-12's is read through the keywords registered for it, an unregistered required
 one is refused as section 8.1.2 asks, and an optional one's keywords stay annotations
-([registered keywords](compiler.md#registered-keywords)). Two
-draft-07 keywords that 2020-12 removed, `additionalItems` and `dependencies`, are refused
-in a 2020-12 schema rather than ignored: a schema carrying them was written to a draft
-where they assert, and ignoring them would admit values its author meant to refuse. In a
-draft-07 schema `upgrade` translates them.
+([registered keywords](compiler.md#registered-keywords)).
+
+Two keywords of draft-07 are read in a 2020-12 schema, which many a schema declaring no draft
+holds. `dependencies` is no vocabulary's, and the draft's meta-schema defines it "in order to
+prevent incompatible extensions", naming the two keywords it was split into, so it asserts what
+they do, and the suite's `optional/dependencies-compatibility` file holds the reading.
+`additionalItems` constrained the items past an `items` array, which 2020-12 writes
+`prefixItems`, and beside an `items` of one schema, or none, every draft ignores it, so there it
+is an annotation. Beside `prefixItems` it is refused: its author meant the items past the prefix,
+and ignoring it would admit values they meant to refuse.
 
 A `pattern` is read by translating it into valgebra's dialect, and one the translation cannot
 write, a lookaround past the pattern's start or a backreference, refuses its schema: 5 of
@@ -118,7 +123,8 @@ specification's next release requires.
 | `format: hostname` under `assert_format`, on an `xn--` label | the label is an IDNA A-label, so its Punycode and what it decodes to are read | not read | the label as it is spelled: 23 of the suite's 66 cases, each of them invalid and admitted | reading a label takes IDNA2008's tables, a package of their own and no dependency here |
 | `format: int64`, `uint64` under `assert_format`, on a string | an integer written in a string, as the OpenAPI Format Registry lets a 64-bit one be | not read | any string | a string's integer is the caller's to parse, and no set of strings here compares two by value |
 | a value nested past valgebra's walk | a JSON value at any depth | admitted: 300 nested lists under `true` are | refused by every schema: under `true` and `{}`, 127 lists around a number are admitted and 128 refused, `is_valid` answering `False` and `validate` raising `recursion_limit`; a `not` takes a level, so under one 126 are admitted | valgebra's walk holds itself within a bound of its own so a value cannot exhaust the stack ([its limits page](https://ppigazzini.github.io/valgebra/guides/limits/)); a schema here admits no deeper value |
-| `additionalItems`, `dependencies` in a 2020-12 schema | not keywords: annotations | annotations | refused | see the inventory |
+| `dependencies` in a 2020-12 or 2019-09 schema | no vocabulary's; the meta-schema defines it as the two keywords it was split into | an annotation: 14 of the 36 cases of `optional/dependencies-compatibility` fail | as `dependentRequired` and `dependentSchemas` | see the inventory |
+| `additionalItems` beside `prefixItems` | not a keyword: an annotation | an annotation | refused | see the inventory |
 | a document supplied at the compiled document's own URI | no URI identifies two schemas, and a validator SHOULD raise an error where two claim one (section 9.1.2) | the compiled document: `referencing` registers the root at its `$id` over the registry's resource | the compiled document; the supplied one is not read | section 9.1.1 makes the root's `$id` its canonical URI, and a registry a caller passes may hold the compiled document; JSONSchemaBench's CloudFormation schema declares the draft-04 meta-schema's URI as its `$id`, the corpus study supplies that meta-schema, and the schema's 9092 references name its own definitions |
 | a URI two schema objects of one document claim, or an anchor two of one resource set | no URI identifies two schemas, and a validator SHOULD raise an error where two claim one (section 9.1.2); two anchors of one name are undefined, and an implementation MAY raise one (section 8.2.2) | one of the two: the first written of two siblings, and of two under different keywords, one that changes with Python's string hashing (`PYTHONHASHSEED`) | neither: a `$ref` or `$dynamicRef` naming it is refused | the error the specification asks for, raised where a reference meets the ambiguity: 15 JSONSchemaBench documents hold such a URI, none names it, and each compiles; the semantics of Attouche et al. (POPL 2024, section 3) reads a URI as naming one schema |
 | a draft 2019-09 `$recursiveRef` whose dynamic scope enters a resource without `$recursiveAnchor` between two with it | the outermost schema in the scope setting it (section 8.2.4.2.2) | the outermost of the resources setting it entered since the last one without it | the outermost schema in the scope setting it | the specification, and the draft 2020-12 release notes, whose `$dynamicRef` works the same way |

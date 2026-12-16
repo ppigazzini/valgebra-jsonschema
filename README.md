@@ -98,12 +98,13 @@ uv run python tools/containment.py --check docs/studies/containment.json
 ```
 
 - **Against the official JSON-Schema-Test-Suite**: draft 2020-12 with the four optional files on
-  regular expressions and large numbers, 1393 of the 1393 cases it runs; draft 2019-09, 1256 of
+  regular expressions and large numbers and the one on `dependencies`, 1429 of the 1429 cases it
+  runs; draft 2019-09, 1256 of
   1256; draft-07, 929 of 929; draft-06, 841 of 841; draft-04, 618 of 618. Skipped: the five
   cases naming a custom meta-schema as their dialect.
 - **Real-world schemas** (JSONSchemaBench, 9558 schemas from GitHub, the JSON Schema Store,
-  Kubernetes and function-calling data): 9486 compile, none crashes; membership differs from the
-  `jsonschema` package's on 13 of 418207 values, each a reading the ledger records.
+  Kubernetes and function-calling data): 9544 compile, none crashes; membership differs from the
+  `jsonschema` package's on 13 of 420604 values, each a reading the ledger records.
 - **Inclusions** (the JSON Schema containment test suite, 10890 labeled questions): 7049 proven,
   6 against a label, each a wrong label; each of the 378 refutations against a label is a wrong label, which
   [the results page](https://ppigazzini.github.io/valgebra-jsonschema/results/) names.

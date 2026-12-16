@@ -109,7 +109,8 @@ def test_the_inventory_names_no_keyword_outside_the_vocabularies():
     extra = (
         (SUPPORTED | REFUSED)
         - every
-        - {"additionalItems", "dependencies", "$recursiveRef", "$recursiveAnchor", "definitions"}
+        # Draft 2020-12's meta-schema defines `dependencies` beside its vocabularies.
+        - {"dependencies", "$recursiveRef", "$recursiveAnchor", "definitions"}
     )
     assert extra == set()
     assert json.dumps(sorted(SUPPORTED))
@@ -169,6 +170,7 @@ def test_what_the_page_calls_opaque_is_opaque(schema):
         {"type": "integer", "minimum": 1},
         {"pattern": "a"},
         {"properties": {"a": {"type": "string"}}, "required": ["a"]},
+        {"dependencies": {"a": ["b"], "c": {"minProperties": 2}}},
         {"if": {"type": "string"}, "then": {"minLength": 1}},
     ],
 )

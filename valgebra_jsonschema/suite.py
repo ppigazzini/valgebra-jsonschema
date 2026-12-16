@@ -105,8 +105,8 @@ def run(directory: Path, documents: Mapping[str, object] | None = None) -> dict[
     """Run every suite file in ``directory`` and its ``optional/``, by relative stem.
 
     Of the optional files, the vendored ones are the four on regular expressions and on
-    large numbers: draft 2020-12 says a pattern is ECMA-262 and a number a JSON number, and
-    those files test what that means.
+    large numbers, draft 2020-12 saying a pattern is ECMA-262 and a number a JSON number, and
+    the one on ``dependencies``, which its meta-schema still defines.
     """
     files = sorted(directory.glob("*.json")) + sorted(directory.glob("optional/*.json"))
     return {

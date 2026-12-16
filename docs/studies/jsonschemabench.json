@@ -6,31 +6,31 @@
   {
    "subset": "Github_easy",
    "schemas": 1943,
-   "compiled": 1934,
-   "refused": 9,
+   "compiled": 1943,
+   "refused": 0,
    "crashed": 0,
    "timed_out": 0,
-   "values": 86274,
+   "values": 86648,
    "disagreed": 2
   },
   {
    "subset": "Github_hard",
    "schemas": 1240,
-   "compiled": 1223,
-   "refused": 17,
+   "compiled": 1239,
+   "refused": 1,
    "crashed": 0,
    "timed_out": 0,
-   "values": 51523,
+   "values": 52159,
    "disagreed": 0
   },
   {
    "subset": "Github_medium",
    "schemas": 1976,
-   "compiled": 1965,
-   "refused": 11,
+   "compiled": 1975,
+   "refused": 1,
    "crashed": 0,
    "timed_out": 0,
-   "values": 87755,
+   "values": 88187,
    "disagreed": 0
   },
   {
@@ -56,21 +56,21 @@
   {
    "subset": "Glaiveai2K",
    "schemas": 1707,
-   "compiled": 1689,
-   "refused": 18,
+   "compiled": 1707,
+   "refused": 0,
    "crashed": 0,
    "timed_out": 0,
-   "values": 80303,
+   "values": 81060,
    "disagreed": 0
   },
   {
    "subset": "JsonSchemaStore",
    "schemas": 492,
-   "compiled": 478,
-   "refused": 14,
+   "compiled": 480,
+   "refused": 12,
    "crashed": 0,
    "timed_out": 0,
-   "values": 19647,
+   "values": 19717,
    "disagreed": 1
   },
   {
@@ -86,11 +86,11 @@
   {
    "subset": "Snowplow",
    "schemas": 403,
-   "compiled": 400,
-   "refused": 3,
+   "compiled": 403,
+   "refused": 0,
    "crashed": 0,
    "timed_out": 0,
-   "values": 18538,
+   "values": 18666,
    "disagreed": 0
   },
   {
@@ -120,14 +120,6 @@
   {
    "reason": "a set valgebra refuses to build",
    "schemas": 1
-  },
-  {
-   "reason": "the keyword additionalItems",
-   "schemas": 15
-  },
-  {
-   "reason": "the keyword dependencies",
-   "schemas": 43
   }
  ]
 }

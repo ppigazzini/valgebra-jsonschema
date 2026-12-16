@@ -415,17 +415,18 @@ assert profiles.is_valid({"name": "a" * 50})  # the misspelled bound bounds noth
 
 refused = False
 try:
-    compile_schema({"type": "object", "dependencies": {"card": ["billing"]}})
+    compile_schema({"prefixItems": [{"type": "string"}], "additionalItems": False})
 except Unsupported as error:
     refused = True
-    assert str(error) == "keyword 'dependencies' is not supported"
+    assert str(error) == "keyword 'additionalItems' beside 'prefixItems': draft 2020-12 has 'items'"
 assert refused
 ```
 
 A schema's author reads `ignored` for a keyword meant to assert, and `opaque` for the keywords a
-relation through the schema answers `undecided` across. `dependencies`, a draft-07 keyword draft
-2020-12 removed, is refused in a 2020-12 schema rather than read as an annotation, since its
-author wrote it to a draft where it asserts; a schema declaring draft-07 compiles it.
+relation through the schema answers `undecided` across. `additionalItems` beside `prefixItems`
+is refused rather than read as an annotation, since its author meant the items past the prefix,
+which draft 2020-12 constrains by `items`; alone it constrains nothing in any draft, and is
+recorded in `ignored`.
 
 **`compile_with_fallbacks` reads draft 2020-12.** It compiles the document as given, so an older
 one goes through `upgrade(document, older(document))` first, which `compile_schema` does itself.

@@ -51,7 +51,7 @@ bare meet where it declines that of a meet holding the recursive universe.
 | `minItems`, `maxItems`, `min/maxProperties` | length refinements |
 | `contains` | arrays not all of whose elements lie outside the subschema |
 | `properties`, `required`, `additionalProperties` | one record: optional and required fields, and a catch-all clause for every other key; a required key outside `properties` takes the additional schema |
-| `dependentRequired`, `dependentSchemas` | "key absent, or the dependency holds" |
+| `dependentRequired`, `dependentSchemas`, `dependencies` | "key absent, or the dependency holds"; `dependencies` holds an array of names or a subschema under each key, the two keywords it was split into |
 | `allOf`, `anyOf`, `not` | meet, union, complement within the JSON values |
 | `oneOf` | each branch minus every other branch valgebra does not prove disjoint from it |
 | `if`, `then`, `else` | `(if & then) | (~if & else)` |
@@ -115,8 +115,9 @@ as `id`; both are rewritten. An older `$id` whose fragment is a plain name, `#fo
 schema object as `$anchor` does, and is rewritten to one. Only keywords that hold subschemas
 are descended into, so a property named `items` stays a name.
 
-Draft 2019-09 differs less. A `$ref` keeps its siblings, `dependencies` is no keyword, so it is
-refused as in 2020-12, and an array `items` and its recursion read apart from 2020-12.
+Draft 2019-09 differs less. A `$ref` keeps its siblings, `dependencies` asserts as in 2020-12
+([the inventory](conformance.md#the-inventory) says why), and an array `items` and its recursion
+read apart from 2020-12.
 `$recursiveAnchor: true` on the root of a resource is a `$dynamicAnchor` whose name is empty,
 and `$recursiveRef: "#"` the `$dynamicRef: "#"` that reads it, as the draft 2020-12 release
 notes say the two pairs agree: the reference names the root of the resource holding it, or,
@@ -338,7 +339,7 @@ uv run python tools/suite.py --check docs/studies/json-schema-test-suite.json
 
 The official JSON-Schema-Test-Suite at commit `89e83a740146`, vendored with its MIT
 license. Draft 2020-12, with the four optional files on regular expressions and large
-numbers: 1393 cases run, 1393 passed, 0 failed; 5 skipped, each naming a custom meta-schema as
+numbers and the one on `dependencies`: 1429 cases run, 1429 passed, 0 failed; 5 skipped, each naming a custom meta-schema as
 its dialect; 96 of the run cases go through an opaque predicate. A case's remote documents are the suite's
 `remotes/`, vendored with it, and the drafts' meta-schemas from the `jsonschema-specifications`
 package, passed as `documents`. Draft-07, through `upgrade`:

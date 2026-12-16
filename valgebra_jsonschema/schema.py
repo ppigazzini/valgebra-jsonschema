@@ -157,7 +157,8 @@ def older(schema: object) -> int | None:
 
 
 #: Draft 2020-12 keywords translated to sets: exactly, or as an opaque predicate
-#: (`Compiler.opaque` records which), or read as part of a sibling's group.
+#: (`Compiler.opaque` records which), or read as part of a sibling's group; and
+#: ``dependencies``, which its meta-schema still defines.
 SUPPORTED = frozenset(
     {
         "$id",
@@ -200,21 +201,15 @@ SUPPORTED = frozenset(
         "minProperties",
         "required",
         "dependentRequired",
+        "dependencies",
         "unevaluatedProperties",
         "unevaluatedItems",
     }
 )
 
-#: Draft 2020-12 keywords that assert something this compiler does not translate. Every
-#: other keyword it has no handler for is outside the vocabularies, so an annotation.
-REFUSED = frozenset(
-    {
-        "$recursiveRef",
-        "$recursiveAnchor",
-        "additionalItems",
-        "dependencies",
-    }
-)
+#: Draft 2019-09 keywords that assert something where `upgrade` does not read them. Every
+#: other keyword with no handler is outside the vocabularies, so an annotation.
+REFUSED = frozenset({"$recursiveRef", "$recursiveAnchor"})
 
 
 class Unsupported(ValueError):  # noqa: N818 - the name is the sentence a caller reads
@@ -800,6 +795,13 @@ class Compiler:
                 if keyword in REFUSED:
                     msg = f"keyword {keyword!r} is not supported"
                     raise Unsupported(msg)
+                if keyword == "additionalItems" and "prefixItems" in schema:
+                    # Beside an `items` that is one schema, or none, every draft ignores it. The
+                    # author of one beside `prefixItems` meant the items past the prefix.
+                    msg = (
+                        "keyword 'additionalItems' beside 'prefixItems': draft 2020-12 has 'items'"
+                    )
+                    raise Unsupported(msg)
                 self.ignored.add(keyword)
                 continue
             if group not in seen:
@@ -1164,7 +1166,7 @@ class Compiler:
             self._any_of_cases(schema.get("anyOf"), here, seen),
             self._one_of_cases(schema.get("oneOf"), here, seen),
             self._if_cases(schema, here, seen),
-            self._dependent_cases(schema.get("dependentSchemas", {}), here, seen),
+            self._dependent_cases(schema, here, seen),
             self._ref_cases(schema.get("$ref"), here, seen),
             self._ref_cases(schema.get("$dynamicRef"), here, seen, dynamic=True),
         ):
@@ -1216,10 +1218,10 @@ class Compiler:
         ]
 
     def _dependent_cases(
-        self, dependents: dict[str, Any], here: str, seen: frozenset[_Target]
+        self, schema: dict[str, Any], here: str, seen: frozenset[_Target]
     ) -> list[Case]:
         cases = [_NOTHING]
-        for key, node in dependents.items():
+        for _, key, node in _dependent_schemas_of(schema):
             held = has(_field(key))
             present = [([held, *conds], done) for conds, done in self._inside(node, here, seen)]
             cases = _product(cases, [*present, _NOTHING])
@@ -1673,11 +1675,10 @@ class Compiler:
             branch = "then" if picked else "else"
             if branch in node:
                 yield _Site(node[branch], base, f"{where}/{branch}", branch, value)
-        dependent = node.get("dependentSchemas")
-        for name, member in dependent.items() if isinstance(dependent, dict) else ():
+        for keyword, name, member in _dependent_schemas_of(node):
             if isinstance(value, Mapping) and name in value:
-                at = f"dependentSchemas/{_escaped(name)}"
-                yield _Site(member, base, f"{where}/{at}", "dependentSchemas", value)
+                at = f"{keyword}/{_escaped(name)}"
+                yield _Site(member, base, f"{where}/{at}", keyword, value)
 
     def _holds(self, schema: object, base: str, value: object) -> bool | None:
         """Return whether ``schema`` at ``base`` admits ``value``: None where it is refused."""
@@ -1696,7 +1697,11 @@ class Compiler:
         if keyword in ANNOTATIONS and keyword != "format":
             return False
         beside = {name: node[name] for name in _BESIDE.get(keyword, ()) if name in node}
-        if self._holds({**beside, keyword: node[keyword]}, base, value) is not False:
+        held = node[keyword]
+        if keyword == "dependencies":
+            # Its arrays of names refuse as this keyword; its subschemas are walked into.
+            held = {key: names for by, key, names in _dependent_names_of(node) if by == keyword}
+        if self._holds({**beside, keyword: held}, base, value) is not False:
             return False
         return not beside or self._holds(beside, base, value) is True
 
@@ -1717,12 +1722,11 @@ class Compiler:
             if left in node and self._refuses(site, left):
                 found.append(left)
         elif isinstance(value, Mapping):
-            asking = node.get("dependentRequired")
-            dependent = asking.items() if isinstance(asking, dict) else ()
             if step in node.get("required", ()):
                 found.append("required")
-            if any(name in value and step in names for name, names in dependent):
-                found.append("dependentRequired")
+            for keyword, name, names in _dependent_names_of(node):
+                if name in value and step in names and keyword not in found:
+                    found.append(keyword)
         return [(keyword, f"{where}/{keyword}") for keyword in found]
 
     def _children_at(self, node: dict[str, Any], step: object) -> list[tuple[object, str]]:
@@ -2045,8 +2049,7 @@ def _names(node: dict[str, Any]) -> set[str]:
     if isinstance(required, list):
         listed.extend(required)
     # `compile`, which runs first, refuses a dependency whose value is no array of strings.
-    dependent = node.get("dependentRequired")
-    for key, keys in dependent.items() if isinstance(dependent, dict) else ():
+    for _, key, keys in _dependent_names_of(node):
         listed.extend([key, *keys])
     return {name for name in listed if isinstance(name, str)}
 
@@ -2059,9 +2062,26 @@ def _in_place(node: dict[str, Any]) -> Iterator[object]:
     for keyword in ("if", "then", "else"):
         if keyword in node:
             yield node[keyword]
-    dependent = node.get("dependentSchemas")
-    if isinstance(dependent, dict):
-        yield from dependent.values()
+    for _, _, member in _dependent_schemas_of(node):
+        yield member
+
+
+def _dependent_names_of(node: dict[str, Any]) -> Iterator[tuple[str, str, list[str]]]:
+    """Yield each array of names a key asks for: the keyword it is under, the key, the names."""
+    for keyword in ("dependentRequired", "dependencies"):
+        held = node.get(keyword)
+        for key, value in held.items() if isinstance(held, dict) else ():
+            if isinstance(value, list):
+                yield keyword, key, value
+
+
+def _dependent_schemas_of(node: dict[str, Any]) -> Iterator[tuple[str, str, object]]:
+    """Yield each subschema a key asks for: the keyword it is under, the key, the subschema."""
+    for keyword in ("dependentSchemas", "dependencies"):
+        held = node.get(keyword)
+        for key, value in held.items() if isinstance(held, dict) else ():
+            if not isinstance(value, list):
+                yield keyword, key, value
 
 
 def _children(values: Iterable[object], step: str | _Item) -> Iterator[object]:
@@ -3199,17 +3219,22 @@ def _max_properties(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
     return c.guard("object", Annotated[dict[str, Any], MaxLen(_count(s, "maxProperties"))])
 
 
-def _dependent_required(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
+def _dependent(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
+    """Compile ``dependentRequired``, ``dependentSchemas`` and ``dependencies`` together.
+
+    ``dependencies`` is the keyword of drafts up to 07 that draft 2019-09 split into the two
+    others, an array of names or a subschema under each key. Draft 2020-12's meta-schema still
+    defines it, "in order to prevent incompatible extensions", and names the two it was split
+    into, so it asserts here what they do.
+    """
     rules = [
-        implies(has(_field(key)), intersection(*(has(_field(d)) for d in deps)))
-        for key, deps in s["dependentRequired"].items()
-        if deps
+        *(
+            implies(has(_field(key)), intersection(*(has(_field(d)) for d in names)))
+            for _, key, names in _dependent_names_of(s)
+            if names
+        ),
+        *(implies(has(_field(key)), c.compile(sub)) for _, key, sub in _dependent_schemas_of(s)),
     ]
-    return c.guard("object", intersection(OBJECT, *rules))
-
-
-def _dependent_schemas(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
-    rules = [implies(has(_field(k)), c.compile(sub)) for k, sub in s["dependentSchemas"].items()]
     return c.guard("object", intersection(OBJECT, *rules))
 
 
@@ -3406,6 +3431,9 @@ _SHAPES: Mapping[str, Callable[[object], bool]] = {
     "patternProperties": lambda v: isinstance(v, dict) and all(_is_schema(s) for s in v.values()),
     "dependentSchemas": lambda v: isinstance(v, dict) and all(_is_schema(s) for s in v.values()),
     "dependentRequired": lambda v: isinstance(v, dict) and all(_are_names(s) for s in v.values()),
+    "dependencies": lambda v: (
+        isinstance(v, dict) and all(_is_schema(s) or _are_names(s) for s in v.values())
+    ),
 }
 
 #: An array index in a JSON pointer, as RFC 6901 writes one: no sign, no leading zero.
@@ -3440,7 +3468,7 @@ _ENTERED = frozenset(
 _EVALUATING = (
     *("properties", "patternProperties", "additionalProperties", "prefixItems", "items"),
     *("contains", "minContains", "maxContains", "allOf", "anyOf", "oneOf", "$ref"),
-    *("$dynamicRef", "if", "then", "else", "dependentSchemas"),
+    *("$dynamicRef", "if", "then", "else", "dependentSchemas", "dependencies"),
 )
 
 #: The keywords a keyword depends on, beside which it is compiled to be named.
@@ -3487,6 +3515,8 @@ _GROUPS: Mapping[str, str] = {
     "patternProperties": "properties",
     "then": "if",
     "else": "if",
+    "dependentSchemas": "dependentRequired",
+    "dependencies": "dependentRequired",
 }
 
 _HANDLERS: dict[str, Callable[[Compiler, dict[str, Any]], Validator[Any]]] = {
@@ -3507,8 +3537,7 @@ _HANDLERS: dict[str, Callable[[Compiler, dict[str, Any]], Validator[Any]]] = {
     "uniqueItems": _unique_items,
     "minProperties": _min_properties,
     "maxProperties": _max_properties,
-    "dependentRequired": _dependent_required,
-    "dependentSchemas": _dependent_schemas,
+    "dependentRequired": _dependent,
     "allOf": _all_of,
     "anyOf": _any_of,
     "oneOf": _one_of,
@@ -3856,7 +3885,12 @@ _FRAGMENT = "/?:@!$&'()*+,;=-._~"
 _MANY = frozenset({"allOf", "anyOf", "oneOf"})
 #: The keywords holding a list of subschemas.
 _LISTS = _MANY | {"prefixItems"}
-_MAP = frozenset({"properties", "patternProperties", "definitions", "$defs", "dependentSchemas"})
+_MAP = frozenset(
+    {
+        *("properties", "patternProperties", "definitions", "$defs", "dependentSchemas"),
+        "dependencies",
+    }
+)
 #: What each keyword holding subschemas holds, as `Compiler.at` steps into it: a map of them, a
 #: list, or one; a keyword missing holds a value, which no step enters.
 _HOLDS: Mapping[str, str] = {
@@ -3903,7 +3937,7 @@ _RECURSION = frozenset({"$recursiveAnchor", "$recursiveRef"})
 #: The keywords `_upgrade` writes anew: the dialect, an older ``$id``, the keywords whose
 #: meaning changed, the recursion keywords and every keyword holding subschemas. Any other is
 #: copied as it stands.
-_REWRITTEN = _ONE | _MANY | _MAP | {"$schema", "$id", "items", "dependencies"} | _RECURSION
+_REWRITTEN = _ONE | _MANY | _MAP | {"$schema", "$id", "items"} | _RECURSION
 
 
 def upgrade(schema: object, draft: int = 7) -> object:
@@ -3922,11 +3956,11 @@ def upgrade(schema: object, draft: int = 7) -> object:
     into: a property named ``items`` is a name, not a keyword. A keyword holding a value of
     the wrong shape is copied as it is, for the compiler's shape check to name.
 
-    Draft 2019-09 differs less: a ``$ref`` keeps its siblings, ``dependencies`` is no keyword,
-    and the array ``items`` is the one change of meaning, beside its recursion. Its
-    ``$recursiveAnchor: true`` is a ``$dynamicAnchor`` whose name is empty, on the root of a
-    resource, and its ``$recursiveRef: "#"`` the ``$dynamicRef: "#"`` that reads it, as the
-    draft 2020-12 release notes say the two pairs agree. A ``$recursiveAnchor: true``
+    Draft 2019-09 differs less: a ``$ref`` keeps its siblings, ``dependencies`` is left for the
+    compiler to read, and the array ``items`` is the one change of meaning, beside its
+    recursion. Its ``$recursiveAnchor: true`` is a ``$dynamicAnchor`` whose name is empty, on
+    the root of a resource, and its ``$recursiveRef: "#"`` the ``$dynamicRef: "#"`` that reads
+    it, as the draft 2020-12 release notes say the two pairs agree. A ``$recursiveAnchor: true``
     starting no resource, and a ``$recursiveRef`` of any other value, are refused. The empty
     name is one no draft 2020-12 anchor may spell, so no anchor of a document meets it, and it
     is written as a `str` no JSON text parses to, which the compiler admits there alone.

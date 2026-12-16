@@ -399,6 +399,11 @@ class TestUnevaluated:
                 [{"a": 1, "b": 1}],
                 [{"b": 1}],
             ),
+            (
+                {"properties": {"a": {}}, "dependencies": {"a": {"properties": {"b": {}}}}},
+                [{"a": 1, "b": 1}],
+                [{"b": 1}],
+            ),
             ({"allOf": [{"unevaluatedProperties": True}]}, [{"x": 1}], []),
         ],
     )
@@ -1545,9 +1550,7 @@ _DRAFTS = {
     "6": "http://json-schema.org/draft-06/schema#",
     "4": "http://json-schema.org/draft-04/schema#",
 }
-_KEYWORDS = sorted(
-    SUPPORTED | REFUSED | ANNOTATIONS | {"minContains", "maxContains", "dependencies", "id"}
-)
+_KEYWORDS = sorted(SUPPORTED | REFUSED | ANNOTATIONS | {"additionalItems", "id"})
 _WRONG = [5, -1, 1.5, True, None, "x", "", [], [1], [{}], [[]], {}, {"a": 5}, {"a": []}, [None]]
 
 
@@ -1576,12 +1579,22 @@ class TestMalformedSchemas:
             ({"$ref": 5}, "$ref"),
             ({"$schema": _DRAFTS["7"], "allOf": 5}, "allOf"),
             ({"$schema": _DRAFTS["7"], "dependencies": 5}, "dependencies"),
+            ({"dependencies": 5}, "dependencies"),
+            ({"dependencies": {"a": [1]}}, "dependencies"),
+            ({"prefixItems": [{}], "additionalItems": False}, "additionalItems"),
             ({"$schema": _DRAFTS["4"], "minimum": 1, "exclusiveMinimum": 5}, "exclusiveMinimum"),
         ],
     )
     def test_the_refusal_names_the_keyword(self, schema, keyword):
         with pytest.raises(Unsupported, match=keyword.replace("$", r"\$")):
             compile_schema(schema)
+
+    def test_items_past_a_prefix_under_their_older_name_are_refused_by_the_newer(self):
+        with pytest.raises(Unsupported) as refused:
+            compile_schema({"prefixItems": [{}], "additionalItems": False})
+        assert str(refused.value) == (
+            "keyword 'additionalItems' beside 'prefixItems': draft 2020-12 has 'items'"
+        )
 
 
 class TestDeepSchemas:
@@ -3400,6 +3413,71 @@ class TestPatternWording:
         assert kept is not given
 
 
+class TestKeywordsOfAnOlderDraft:
+    """``dependencies`` and ``additionalItems`` in a schema declaring no older draft."""
+
+    @pytest.mark.parametrize(
+        "draft", [{}, {"$schema": "https://json-schema.org/draft/2019-09/schema"}]
+    )
+    def test_dependencies_assert_what_the_two_keywords_it_was_split_into_do(self, draft):
+        names, schema = {"a": ["b", "b?"], "": []}, {"c": {"maxProperties": 2}, "d": False}
+        old = compile_schema({**draft, "dependencies": {**names, **schema}})
+        new = compile_schema({"dependentRequired": names, "dependentSchemas": schema})
+        assert old.relation_to(new) == new.relation_to(old) == "subset"
+        for value in ({"a": 1, "b": 1, "b?": 1}, {"": 1}, 3):
+            assert old.is_valid(value)
+        for refused in ({"a": 1, "b": 1}, {"c": 1, "x": 1, "y": 1}, {"d": 1}):
+            assert not old.is_valid(refused)
+
+    def test_dependencies_beside_the_two_keywords_are_met_with_them(self):
+        both = compile_schema(
+            {
+                "dependentRequired": {"a": ["b"]},
+                "dependentSchemas": {"a": {"maxProperties": 2}},
+                "dependencies": {"a": ["c"], "b": True},
+            }
+        )
+        assert both.is_valid({"b": 1})
+        for refused in ({"a": 1, "b": 1}, {"a": 1, "c": 1}, {"a": 1, "b": 1, "c": 1}):
+            assert not both.is_valid(refused)
+
+    def test_a_subschema_of_dependencies_is_walked_as_one(self):
+        # A pointer names it, a reference in it is read, and a property it names is one.
+        schema = {
+            "dependencies": {"a": {"properties": {"b": {"$ref": "#/$defs/i"}}}, "c": ["d"]},
+            "properties": {"x": {"$ref": "#/dependencies/a/properties/b"}},
+            "$defs": {"i": {"type": "integer"}},
+        }
+        s = compile_schema(schema)
+        assert s.is_valid({"a": 1, "b": 2, "x": 3})
+        assert not s.is_valid({"a": 1, "b": "2"})
+        assert not s.is_valid({"x": "3"})
+        assert Compiler(schema).keywords_failed({"a": 1, "b": "2"}, ("b",)) == [
+            ("type", "/dependencies/a/properties/b/$ref/type")
+        ]
+
+    def test_a_failure_of_one_keyword_is_not_named_by_the_other(self):
+        asking = Compiler({"dependentRequired": {"a": ["b"]}, "dependencies": {"c": ["d"]}})
+        assert asking.keywords_failed({"a": 1}, ()) == [("dependentRequired", "/dependentRequired")]
+        # `b` is evaluated by the subschema `a` asks for, though that one fails.
+        asked = {"required": ["x"], "properties": {"b": True}}
+        strict = {"properties": {"a": True}, "unevaluatedProperties": False}
+        compiler = Compiler({**strict, "dependencies": {"a": asked}})
+        assert compiler.keywords_failed({"a": 1, "b": 1}, ()) == [
+            ("required", "/dependencies/a/required")
+        ]
+
+    @pytest.mark.parametrize("beside", [{}, {"items": {"type": "integer"}}])
+    def test_additional_items_beside_no_prefix_is_an_annotation(self, beside):
+        # Every draft ignores it there: it constrains the items past an `items` array.
+        schema = {**beside, "additionalItems": False}
+        compiler = Compiler(schema)
+        s = compiler.compile(schema)
+        assert compiler.ignored == {"additionalItems"}
+        assert s.is_valid([1, 2])
+        assert s.relation_to(compile_schema(beside)) == "subset"
+
+
 class TestDraft7:
     def test_an_items_array_is_a_prefix_and_additional_items_its_tail(self):
         s = compile_schema(
@@ -4560,8 +4638,27 @@ class TestLocated:
                     ("required", "/dependentSchemas/c/$ref/required"),
                 ],
             ),
+            (
+                {
+                    "$defs": {"s": {"required": ["b"]}},
+                    "dependencies": {"a": False, "c": {"$ref": "#/$defs/s"}, "d": ["e"]},
+                },
+                {"a": 1, "c": 2},
+                [
+                    ("dependencies", "/dependencies/a"),
+                    ("required", "/dependencies/c/$ref/required"),
+                ],
+            ),
+            (
+                {"dependencies": {"c": {"required": ["b"]}, "d": ["e"]}},
+                {"c": 1, "d": 2},
+                [("dependencies", "/dependencies"), ("required", "/dependencies/c/required")],
+            ),
         ],
-        ids=["allOf", "$ref", "anyOf", "if", "then", "dependentSchemas"],
+        ids=[
+            *("allOf", "$ref", "anyOf", "if", "then", "dependentSchemas"),
+            *("dependencies", "dependencies of both kinds"),
+        ],
     )
     def test_a_subschema_applied_in_place_is_named_by_its_applicator_and_read_at_its_base(
         self, schema: dict[str, Any], value: object, named: list[tuple[str, str]]
@@ -4772,6 +4869,10 @@ class TestLocated:
         assert compiler.keywords_failed({"b": 1}, ("a",)) == [
             ("required", "/required"),
             ("dependentRequired", "/dependentRequired"),
+        ]
+        asked = Compiler({"dependencies": {"b": ["a"], "c": ["a"], "d": {"required": ["a"]}}})
+        assert asked.keywords_failed({"b": 1, "c": 1}, ("a",)) == [
+            ("dependencies", "/dependencies")
         ]
 
     def test_a_reference_is_resolved_against_the_base_around_it(self):
@@ -5293,8 +5394,8 @@ def test_the_set_compile_with_body_returns_holds_json_values_alone_where_its_bod
 
 @pytest.mark.parametrize("name", ["minimum", "maximum", "title", "dependencies"])
 def test_a_keyword_draft_2020_12_defines_is_not_registered_whatever_it_is_there(name):
-    # `minimum` has a handler, `maximum` is read in its group, `title` is an annotation and
-    # `dependencies` is refused.
+    # `minimum` has a handler, `maximum` and `dependencies` are read in a group, and `title` is
+    # an annotation.
     with pytest.raises(ValueError, match=f"^'{name}': a keyword draft 2020-12 defines is not"):
         Compiler({}, keywords={name: schema_module.Keyword("number", lambda *_: True)})
 

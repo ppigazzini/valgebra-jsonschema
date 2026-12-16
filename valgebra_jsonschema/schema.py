@@ -593,7 +593,7 @@ class _Outline:
     as bits (`_NO_KEY`). ``listed`` holds the keys (`json_key`) of the values a ``const`` or an
     ``enum`` confines them to, or None. ``met`` holds the schema objects each value satisfies
     whole, with the base URI inside each, ``either`` the outlines of the branches of each `anyOf`
-    and `oneOf` among them, and ``tags`` the values listed for a key, where `Compiler.tag` read it.
+    and `oneOf` among them, and ``tags`` what `Compiler.tag` read of a key.
     """
 
     __slots__ = ("either", "kinds", "listed", "met", "samples", "tags")
@@ -608,7 +608,7 @@ class _Outline:
     ) -> None:
         self.kinds, self.samples, self.listed, self.met = kinds, samples, listed, met
         self.either = either
-        self.tags: dict[str, frozenset[object] | None] = {}
+        self.tags: dict[str, tuple[frozenset[str], frozenset[object] | None]] = {}
 
     def beside(self, other: _Outline) -> _Outline:
         """Return the outline of the values both hold."""
@@ -968,7 +968,7 @@ class Compiler:
             {key for schema, _ in one.met for key in schema.get("required", ())} for one in told
         ]
         for key in keys[0].intersection(*keys[1:]):
-            tags = [tag for one in told if (tag := self.tag(one, key)) is not None]
+            tags = [tag for one in told if (tag := self.tag(one, key)[1]) is not None]
             if len(tags) == len(told) and _disjoint(tags):
                 return True
         return False
@@ -981,15 +981,18 @@ class Compiler:
         objects that is closed, since a value satisfies each, and no schema of another kind may
         share its kind.
         """
-        objects = [one for one in told if "object" in one.kinds]
-        openings: list[str] = []
-        for one in objects:
-            keys = next(filter(None, map(_closed_keys, one.met)), None)
-            if keys is None or not one.samples & _NO_KEY:
-                return False
-            openings += keys
+        objects, openings = 0, []
+        for one in told:
+            if "object" in one.kinds:
+                if not one.samples & _NO_KEY:
+                    return False
+                keys = next(filter(None, map(_closed_keys, one.met)), None)
+                if keys is None:
+                    return False
+                objects += 1
+                openings += keys
         others = [one.kinds - _OBJECT_ALONE for one in told]
-        return len(objects) > 1 and _none_opens_another(openings) and _disjoint(others)
+        return objects > 1 and _none_opens_another(openings) and _disjoint(others)
 
     def meeting(self, a: _Outline, b: _Outline) -> bool | None:
         """Return whether two schemas share a value, as their text tells, or None where it does not.
@@ -997,9 +1000,13 @@ class Compiler:
         ``False`` is proved, and ``True`` may be a guess (`hold`). The keys `apart` read for
         every schema tell two of them apart before any other is read.
         """
-        for key, tag in a.tags.items():
-            if tag is not None and (other := b.tags.get(key)) is not None and tag.isdisjoint(other):
-                return False
+        for key, (kinds, listed) in a.tags.items():
+            if key in b.tags:
+                others, also = b.tags[key]
+                if kinds.isdisjoint(others):
+                    return False
+                if listed is not None and also is not None and listed.isdisjoint(also):
+                    return False
         return self.hold((a, b))
 
     def hold(self, told: Sequence[_Outline], hops: int = _HOPS) -> bool | None:
@@ -1070,11 +1077,14 @@ class Compiler:
         for key in keys:
             values: list[tuple[object, str]] = []
             for schema, inside in met:
+                if "patternProperties" in schema:
+                    given = self._matched_at(schema, key)
+                    if any(value is False for value in given):
+                        return False
+                    values += [(value, inside) for value in given if value is not True]
+                    continue
                 if "properties" in schema and key in (props := schema["properties"]):
                     value = props[key]
-                elif "patternProperties" in schema:
-                    held = None
-                    continue
                 elif (value := schema.get("additionalProperties", True)) is True:
                     continue
                 if value is False:
@@ -1088,6 +1098,19 @@ class Compiler:
                     return False
                 held = held and one
         return held if all(self._admits_keys(schema, keys) for schema, _ in met) else None
+
+    @staticmethod
+    def _matched_at(schema: dict[str, Any], key: str) -> Sequence[object]:
+        """Return the schemas an object schema with ``patternProperties`` gives the value at a key.
+
+        They are the one ``properties`` names and the one of each pattern the key matches, and
+        ``additionalProperties`` where there is neither.
+        """
+        given = [value for name, value in schema.get("properties", {}).items() if name == key]
+        for pattern, value in schema["patternProperties"].items():
+            if _search(pattern).is_valid(key):
+                given.append(value)
+        return given or [schema.get("additionalProperties", True)]
 
     def _admits_keys(self, schema: dict[str, Any], keys: AbstractSet[str]) -> bool:
         """Return whether the keywords that read no one key's value admit an object of ``keys``."""
@@ -1105,21 +1128,21 @@ class Compiler:
         # An object without a key `refused` requires is no value of it.
         return isinstance(refused, dict) and not keys >= set(refused.get("required", ()))
 
-    def tag(self, told: _Outline, key: str) -> frozenset[object] | None:
-        """Return the values an outline's schemas list for a key they require, or None for any.
+    def tag(self, told: _Outline, key: str) -> tuple[frozenset[str], frozenset[object] | None]:
+        """Return the kinds of the value an outline's schemas give a key, and the values they list.
 
-        A schema of several shapes tells one from another by such a key.
+        They are None where no schema lists any. A schema of several shapes tells one from another
+        by such a key.
         """
         if key not in told.tags:
-            listed = None
+            kinds, listed = _EVERY_KIND, None
             for schema, inside in told.met:
                 if key in (props := schema.get("properties", {})):
-                    values = self.outline(props[key], inside).listed
-                    if listed is None or values is None:
-                        listed = values if listed is None else listed
-                    else:
-                        listed &= values
-            told.tags[key] = listed
+                    read = self.outline(props[key], inside)
+                    kinds &= read.kinds
+                    if read.listed is not None:
+                        listed = read.listed if listed is None else listed & read.listed
+            told.tags[key] = kinds, listed
         return told.tags[key]
 
     def guard(

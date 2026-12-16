@@ -17,6 +17,7 @@ from valgebra_jsonschema import schema as schema_module
 from valgebra_jsonschema.schema import (
     Compiler,
     Keyword,
+    Unsupported,
     _Outline,
     compile_schema,
     json_key,
@@ -37,12 +38,16 @@ _DEFS: dict[str, Any] = {
     "dog": {"type": "object", "required": ["kind"], "properties": {"kind": {"const": "dog"}}},
     "word": {"type": "string"},
     "tree": {"type": "object", "properties": {"kids": {"items": {"$ref": "#/$defs/tree"}}}},
+    "few": {"enum": [1, 2, 3, 5]},
     "ring": {"allOf": [{"$ref": "#/$defs/ring2"}]},
     "ring2": {"anyOf": [{"$ref": "#/$defs/word"}, {"$ref": "#/$defs/tree"}]},
 }
 #: A key required, and the same key refused.
 _NEEDS_A = {"type": "object", "required": ["a"]}
 _NO_A = {"type": "object", "additionalProperties": False, "properties": {"b": True}}
+
+#: A key listed and not required.
+_EMU = {"type": "object", "properties": {"kind": {"const": "emu"}}}
 
 
 def _reading(*schemas: object, **options: Any) -> tuple[Compiler, list[_Outline]]:
@@ -68,6 +73,7 @@ def _is_empty(*schemas: object) -> bool:
         ({"type": ["null", "boolean"]}, [None, True]),
         ({"title": "t", "type": ["string", "array"]}, [[{}], [], ""]),
         ({"pattern": "^a"}, [{}, [{}], [], 0, None, True]),
+        ({"type": "string", "pattern": "^a"}, []),
         ({"minLength": 1}, [{}, [{}], [], 0, None, True]),
         ({"minimum": 1}, [{}, [{}], [], "", None, True]),
         ({"exclusiveMaximum": 0}, [{}, [{}], [], "", None, True]),
@@ -124,13 +130,60 @@ def test_the_samples_a_text_tells_of_are_the_ones_listed_and_members(schema, hel
         ({"anyOf": [{"const": "a"}, {"const": "b"}]}, {"enum": ["c", "d"]}, False),
         ({"enum": ["a", "c"], "oneOf": [{"const": "a"}]}, {"const": "c"}, None),
         ({"type": "string", "anyOf": [{"const": "a"}], "oneOf": [{"const": "b"}]}, True, False),
+        ({"anyOf": [{"const": "a"}, {"const": "b"}]}, {"const": "a"}, None),
+        ({"allOf": [{"enum": [2, 3]}, {"type": "integer"}]}, {"const": 1}, False),
+        # The kinds of every part, and of the branches beside them.
+        ({"allOf": [{"type": ["string", "null"]}, {"type": "string"}]}, {"type": "null"}, False),
+        ({"type": "string", "anyOf": [{"type": ["string", "null"]}]}, {"type": "null"}, False),
         # A key required whose values are listed apart.
         ({"$ref": "#/$defs/cat"}, {"$ref": "#/$defs/dog"}, False),
         ({"$ref": "#/$defs/cat"}, {"$ref": "#/$defs/cat", "title": "same"}, True),
         # A key one requires and the other refuses.
         (_NEEDS_A, _NO_A, False),
         ({"required": ["a"]}, _NO_A, False),
-        (_NEEDS_A, {**_NO_A, "patternProperties": {"^a": True}}, None),
+        # A key that matches a pattern takes its schema, beside its own, and no other.
+        (_NEEDS_A, {**_NO_A, "patternProperties": {"^a": True}}, True),
+        (_NEEDS_A, {**_NO_A, "patternProperties": {"^b": True}}, False),
+        (_NEEDS_A, {"type": "object", "patternProperties": {"^a": False, "^b": True}}, False),
+        (
+            {**_NEEDS_A, "properties": {"a": {"type": "string"}}},
+            {"type": "object", "patternProperties": {"^b": True, "^a": {"type": "integer"}}},
+            False,
+        ),
+        (
+            {**_NEEDS_A, "properties": {"a": True}, "patternProperties": {"a$": {"const": 1}}},
+            {"type": "object", "patternProperties": {"^a": {"type": "null"}}},
+            False,
+        ),
+        (
+            {
+                **_NEEDS_A,
+                "properties": {"a": {"type": "string"}},
+                "patternProperties": {"^b": True},
+            },
+            {"type": "object", "properties": {"a": {"type": "integer"}}},
+            False,
+        ),
+        # A pattern whose schema is every value leaves the key to the one schema constraining it.
+        (
+            {**_NEEDS_A, "patternProperties": {"^a": True}},
+            {"type": "object", "properties": {"a": {"type": "string", "minLength": 2}}},
+            True,
+        ),
+        # Two patterns the key matches, of two kinds, refuse it in one schema.
+        (
+            {
+                **_NEEDS_A,
+                "patternProperties": {"^a": {"type": "null"}, "a$": {"type": "string"}},
+            },
+            {"type": "object", "minProperties": 1},
+            False,
+        ),
+        (
+            {**_NEEDS_A, "patternProperties": {"^a": {"type": "string"}}},
+            {"type": "object", "additionalProperties": {"type": "integer"}},
+            False,
+        ),
         (_NEEDS_A, {"type": "object", "properties": {"a": False}}, False),
         (_NEEDS_A, {**_NO_A, "type": ["object", "null"]}, False),
         ({"required": ["a"]}, {**_NO_A, "type": ["object", "null"]}, True),
@@ -149,6 +202,27 @@ def test_the_samples_a_text_tells_of_are_the_ones_listed_and_members(schema, hel
             {**_NEEDS_A, "properties": {"a": {"type": "string", "minLength": 2}}},
             {"type": "object", "properties": {"a": {"type": "string", "maxLength": 1}}},
             None,
+        ),
+        (
+            {**_NEEDS_A, "properties": {"a": {"type": "string"}}},
+            {"type": "object", "properties": {"a": {"type": "string", "title": "t"}}},
+            True,
+        ),
+        (
+            {**_NEEDS_A, "properties": {"a": {"type": "string", "minLength": 1}}},
+            {"type": "object", "properties": {"a": True}},
+            True,
+        ),
+        # One part says nothing of the key, and the two after it part on it.
+        (
+            {
+                "allOf": [
+                    {**_NEEDS_A, "patternProperties": {"^b": True}},
+                    {"properties": {"a": {"type": "string"}}},
+                ]
+            },
+            {"type": "object", "properties": {"a": {"type": "integer"}}},
+            False,
         ),
         # The object of the keys required is in both.
         (_NEEDS_A, {"type": "object"}, True),
@@ -171,6 +245,7 @@ def test_the_samples_a_text_tells_of_are_the_ones_listed_and_members(schema, hel
             {"type": "object", "oneOf": [{"$ref": "#/$defs/dog"}]},
             False,
         ),
+        (_NO_A, {"allOf": [{"type": "object", "anyOf": [_NEEDS_A]}]}, False),
         # Silent: neither samples nor kinds settle a list or a string.
         ({"type": "string", "minLength": 2}, {"type": "string", "maxLength": 1}, None),
         ({"type": "array", "minItems": 2}, {"type": "array", "maxItems": 1}, None),
@@ -190,14 +265,14 @@ def test_the_values_a_schema_lists_for_a_key_are_the_ones_each_part_of_it_lists(
         {"minProperties": 1},
         {"properties": {"a": {"enum": [2, 3, 4]}}},
         {"properties": {"a": {"type": "integer"}}},
-        {"properties": {"a": {"enum": [3, 2]}, "b": True}},
+        {"properties": {"a": {"$ref": "#/$defs/few"}, "b": True}},
     ]
     for order in (parts, parts[::-1]):
         compiler, [told] = _reading({"allOf": order})
-        assert compiler.tag(told, "a") == {json_key(2), json_key(3)}
+        assert compiler.tag(told, "a") == ({"number"}, {json_key(2), json_key(3)})
         assert compiler.tag(told, "a") is compiler.tag(told, "a")
-        assert compiler.tag(told, "b") is None
-        assert compiler.tag(told, "c") is None
+        assert compiler.tag(told, "b") == (schema_module._EVERY_KIND, None)
+        assert compiler.tag(told, "c") == (schema_module._EVERY_KIND, None)
 
 
 def test_many_branches_two_of_which_share_a_tag_are_each_told_by_it():
@@ -218,6 +293,40 @@ def test_many_branches_two_of_which_share_a_tag_are_each_told_by_it():
     s = compile_schema({"oneOf": one_of})
     values = [{"kind": "cat"}, {"kind": "cat", "a": 1}, {"kind": "dog"}, {"kind": "emu"}, {}]
     assert [s.is_valid(value) for value in values] == [False, False, False, True, False]
+
+
+def test_a_key_every_branch_requires_tells_two_apart_by_the_kinds_of_its_value(monkeypatch):
+    # One count over the branches finds no key they all list values for, and keeps the kinds of
+    # each, which tell all pairs but the two of strings without reading the two objects.
+    def holding(value: object) -> dict[str, Any]:
+        return {"type": "object", "required": ["v"], "properties": {"v": value}}
+
+    few, text = {"type": "string", "pattern": "^a"}, {"type": "string", "minLength": 1}
+    branches = [holding(v) for v in ({"type": "integer"}, few, text, {"type": ["null", "array"]})]
+    compiler, told = _reading(*branches)
+    assert not compiler.apart(told)
+    read = []
+    monkeypatch.setattr(Compiler, "hold", lambda _, pair: read.append(pair))
+    pairs = [(i, j) for i in range(4) for j in range(4) if i != j]
+    answers = {(i, j): compiler.meeting(told[i], told[j]) for i, j in pairs}
+    assert answers == {pair: None if set(pair) == {1, 2} else False for pair in pairs}
+    assert read == [(told[1], told[2]), (told[2], told[1])]
+    # One no count has read the key of is read whole.
+    unread = compiler.outline(holding({"type": "string"}), compiler.base)
+    assert compiler.meeting(told[0], unread) is None
+    assert read[2:] == [(told[0], unread)]
+
+
+def test_a_key_s_kinds_are_the_ones_each_part_of_a_schema_gives_it():
+    parts = [
+        {**_NEEDS_A, "properties": {"a": {"type": ["string", "null", "array"]}}},
+        {"properties": {"a": {"type": ["null", "array", "object"]}}},
+        {"properties": {"a": {"enum": [None, [], 1]}}},
+    ]
+    for order in (parts, parts[::-1]):
+        compiler, [told] = _reading({"allOf": order})
+        listed = {json_key(None), json_key([]), json_key(1)}
+        assert compiler.tag(told, "a") == ({"null", "array"}, listed)
 
 
 def test_a_key_one_schema_constrains_alone_is_guessed_to_have_a_value():
@@ -263,6 +372,64 @@ def test_a_schema_below_the_references_followed_tells_nothing(schema, kinds, sam
     assert (told.kinds, told.samples) == (kinds, samples)
 
 
+@pytest.mark.parametrize(
+    ("schema", "kinds", "samples"),
+    [
+        ({"allOf": [{"allOf": [{"type": "null"}]}]}, {"null"}, None),
+        ({"title": "t", "$ref": "#/$defs/hop"}, {"string"}, None),
+        (
+            {"type": "array", "minItems": 1, "items": {"allOf": [{"type": "object"}]}},
+            {"array"},
+            schema_module._ONE_ITEM,
+        ),
+    ],
+    ids=["allOf", "$ref", "items"],
+)
+def test_each_schema_entered_is_one_of_the_references_followed(schema, kinds, samples):
+    defs = {**_DEFS, "hop": {"title": "t", "$ref": "#/$defs/word"}}
+    read = [Compiler({"$defs": defs}).outline(schema, "", hops) for hops in (1, 2, 3)]
+    if samples is None:
+        assert [one.kinds for one in read] == [schema_module._EVERY_KIND, kinds, kinds]
+    else:
+        assert [one.samples for one in read] == [0, samples, samples]
+
+
+def test_two_schemas_are_read_through_so_many_keys_and_branches_and_no_more():
+    def nested(depth: int, leaf: str) -> dict[str, Any]:
+        inner = nested(depth - 1, leaf) if depth else {"type": leaf}
+        return {**_NEEDS_A, "properties": {"a": inner}}
+
+    for depth, told in ((0, False), (1, False), (2, False), (3, None)):
+        compiler, pair = _reading(nested(depth, "string"), nested(depth, "null"))
+        assert compiler.hold(pair, 3) is told, depth
+    twice = {"type": "object", "anyOf": [{"type": "object", "anyOf": [_NEEDS_A]}]}
+    compiler, pair = _reading(_NO_A, twice)
+    assert [compiler.hold(pair, hops) for hops in (0, 1, 2)] == [None, None, False]
+
+
+def test_an_object_of_no_key_is_guessed_where_a_reference_past_the_last_is_left_unread():
+    compiler = Compiler({"$defs": _DEFS})
+    told = compiler.outline({"type": "object", "$ref": "#/$defs/tree"}, "", 0)
+    assert told.samples == 0
+    assert compiler.hold([told, told]) is True
+
+
+def test_the_kinds_of_listed_values_are_every_one_past_a_document_s_types():
+    assert schema_module._kinds_of([1, "a", 1.5]) == {"number", "string"}
+    assert schema_module._kinds_of([1, (1,)]) == schema_module._EVERY_KIND
+    assert _Outline(frozenset()).samples == 0
+
+
+def test_a_schema_is_refused_before_its_text_is_read():
+    compiler = Compiler({})
+    with pytest.raises(Unsupported, match="keyword 'required' holds 5"):
+        compiler.outline({"type": "object", "required": 5}, "")
+    # A type of no name is left for `compile` to refuse.
+    assert compiler.outline({"type": "text"}, "") is schema_module._UNREAD
+    beside = dict.fromkeys(schema_module._KIND_AND_FORMAT, "s") | {"type": "string"}
+    assert compiler.outline(beside, "") is schema_module._OF_KIND["string"]
+
+
 def test_an_outline_is_kept_for_the_schema_and_its_base():
     schema = {"required": ["a"], "type": "object"}
     compiler = Compiler({"$defs": {"x": schema}})
@@ -277,6 +444,9 @@ def test_a_branch_s_reference_is_read_under_the_base_the_branch_sets():
     root = {"$defs": {"o": {"type": "object"}}, "oneOf": [branch, {"type": "null"}]}
     compiler = Compiler(root)
     assert compiler.outline(branch, compiler.base).samples == 0
+    relative = {**branch, "$id": "in"}
+    compiler = Compiler({"$id": "https://example.test/", "oneOf": [relative, {"type": "null"}]})
+    assert compiler.outline(relative, "https://example.test/").samples == 0
 
 
 def test_a_registered_keyword_tells_of_no_sample_and_admits_no_key_for_certain():
@@ -305,6 +475,10 @@ def test_an_asserted_format_tells_of_no_sample():
         ([{"$ref": "#/$defs/cat"}, {"$ref": "#/$defs/cat", "title": "t"}], False),
         ([{"$ref": "#/$defs/cat"}, {**_NEEDS_A, "properties": {"a": {"const": 1}}}], False),
         ([{"$ref": "#/$defs/cat"}, {"type": "object", "required": ["kind"]}], False),
+        # A key one of them does not require tells none apart: `{}` may be in that one.
+        ([_EMU, {"$ref": "#/$defs/cat"}, {"$ref": "#/$defs/dog"}], False),
+        ([{"$ref": "#/$defs/cat"}, _EMU, {"$ref": "#/$defs/dog"}], False),
+        ([{"$ref": "#/$defs/cat"}, {"$ref": "#/$defs/dog"}, _EMU], False),
     ],
 )
 def test_schemas_no_two_of_which_meet_are_told_by_one_count(schemas, apart):
@@ -408,6 +582,11 @@ def test_the_text_settles_a_one_of_and_valgebra_is_asked_where_it_is_silent():
     assert compiler.asked == {}
     assert s.is_valid({"t": 3, "v": "x"})
     assert not s.is_valid({"t": 6})
+    # Two branches the text alone tells apart, and two it tells meet.
+    for other in (_NO_A, {"type": "object", "required": ["b"]}):
+        compiler = Compiler({"oneOf": [_NEEDS_A, other]})
+        compiler.compile(compiler.root)
+        assert compiler.asked == {}
     short, long = {"type": "string", "maxLength": 1}, {"type": "string", "minLength": 2}
     compiler = Compiler({"oneOf": [short, long]})
     assert compiler.compile(compiler.root).is_equivalent(compile_schema({"type": "string"}))

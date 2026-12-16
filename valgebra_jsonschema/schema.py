@@ -804,7 +804,7 @@ class Compiler:
 
     def _keywords(self, schema: dict[str, Any], parts: list[object]) -> None:
         seen: set[str] = set()
-        if "format" in schema and self._asserts(schema["format"]):
+        if "format" in schema and self.asserts(schema["format"]):
             parts.append(self._format(schema["format"]))
         for keyword in schema:
             group = _READS.get(keyword, "")
@@ -844,7 +844,7 @@ class Compiler:
             holding = intersection(holding, NOT_BOOL)
         return self.guard(keyword.kind, holding)
 
-    def _asserts(self, name: object) -> bool:
+    def asserts(self, name: object) -> bool:
         """Return whether a ``format`` holding ``name`` asserts here, and annotates no more."""
         if isinstance(self.assert_format, bool):
             return self.assert_format
@@ -3205,7 +3205,7 @@ def _property_names(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
     if schema is True:
         schema = {}
     names = constants(schema)
-    if names is not None and c.by_clauses:
+    if names is not None and c.by_clauses and not _asserts_a_format(c, schema):
         keys = sorted({name for name in names if isinstance(name, str)})
         return c.guard(
             "object", Validator({_record_key(key, required=False): JSON for key in keys})
@@ -3225,6 +3225,20 @@ def _property_names(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
     admits = c.shared(_named, [s["propertyNames"]])
     unkeyed = Annotated[dict[str, Any], MaxLen(0)]
     return c.guard("object", union(unkeyed, opaque(dict[str, Any], admits)))
+
+
+def _asserts_a_format(c: Compiler, schema: object) -> bool:
+    """Return whether a ``format`` asserts in a schema `constants` reads, or in a branch of it.
+
+    Such a ``format`` refuses some of the values listed, and is an annotation to `constants`.
+    """
+    if not isinstance(schema, dict):
+        return False
+    if "format" in schema and c.asserts(schema["format"]):
+        return True
+    return any(
+        _asserts_a_format(c, b) for b in (*schema.get("anyOf", ()), *schema.get("oneOf", ()))
+    )
 
 
 def _named(parts: _Sets) -> Callable[[dict[str, Any]], bool]:

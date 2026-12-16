@@ -2264,6 +2264,31 @@ def test_property_names_bounded_in_length_are_a_clause_over_the_keys():
     assert not compiler.opaque
 
 
+def test_a_format_asserted_beside_the_names_listed_refuses_a_key():
+    # `constants` reads a `format` as the annotation it is by default, so a list of names is
+    # the names only where no `format` inside it asserts.
+    listed = {"enum": ["a@b.c", "x"], "format": "email"}
+    other = {"enum": ["x", "y"], "format": "other"}
+    for names, held, refused in (
+        (listed, ["a@b.c"], ["x"]),
+        ({"anyOf": [False, listed, {"const": "z"}]}, ["a@b.c", "z"], ["x"]),
+        # `x` is listed twice and admitted by one branch alone.
+        ({"oneOf": [other, listed]}, ["a@b.c", "x", "y"], ["z"]),
+    ):
+        asserted = compile_schema({"propertyNames": names}, assert_format=["email"])
+        assert all(asserted.is_valid({name: 1}) for name in held)
+        assert not any(asserted.is_valid({name: 1}) for name in refused)
+    # A branch that is no object asserts none.
+    plain = {"propertyNames": {"anyOf": [{"enum": ["a"]}, False]}}
+    compiler = Compiler(plain, assert_format=True)
+    compiler.compile(plain)
+    assert compiler.opaque == set()
+    for asserting in (False, ["date"]):
+        read = compile_schema({"propertyNames": listed}, assert_format=asserting)
+        assert read.is_valid({"x": 1})
+        assert read == compile_schema({"propertyNames": {"enum": ["a@b.c", "x"]}})
+
+
 def test_property_names_of_any_other_schema_are_checked_key_by_key():
     schema = {"propertyNames": {"not": {"const": "a"}}}
     compiler = Compiler(schema)

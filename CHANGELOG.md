@@ -34,6 +34,13 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   are sets and not predicates: a relation through one is decided, and `Compiler.opaque` does not
   list it. A value is checked against `{"multipleOf": 0.5}` in 0.16 µs, where it took 1.7.
 
+### Fixed
+
+- A `propertyNames` listing its names beside a `format` that asserts refuses a name of another
+  form: with `assert_format=True`, `{"propertyNames": {"enum": ["a@b.c", "x"], "format": "email"}}`
+  admitted the key `x`. A list read through `anyOf` or `oneOf` is held to its branches' formats too.
+  A relation through one is undecided, where it was answered for the names listed.
+
 ## [0.0.14] - 2026-12-13
 
 A release of one security fix, two readings added, a faster compile and one fix, tested on

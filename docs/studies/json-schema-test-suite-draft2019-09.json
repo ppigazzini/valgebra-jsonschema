@@ -148,7 +148,7 @@
    "passed": 14,
    "failed": 0,
    "skipped": 0,
-   "opaque": 12
+   "opaque": 10
   },
   {
    "file": "maxItems",
@@ -183,7 +183,7 @@
    "passed": 28,
    "failed": 0,
    "skipped": 0,
-   "opaque": 26
+   "opaque": 15
   },
   {
    "file": "minItems",
@@ -218,7 +218,7 @@
    "passed": 11,
    "failed": 0,
    "skipped": 0,
-   "opaque": 8
+   "opaque": 4
   },
   {
    "file": "not",

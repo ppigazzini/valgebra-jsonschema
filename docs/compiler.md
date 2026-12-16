@@ -44,12 +44,12 @@ bare meet where it declines that of a meet holding the recursive universe.
 | `type` | union of kinds; `integer` is an `int` that is not a `bool`, or a `float` that is a multiple of 1 |
 | `enum`, `const` | union of the constants under JSON equality: `1` and `1.0` are one number, `true` is not `1`; arrays and objects compare structurally |
 | `minimum`, `maximum`, `exclusive*` | bound refinements on `int` and `float`, the bounds of one object read as one interval a kind; an integral float bound is its integer, so `0` and `0.0` build one bound and word an error alike |
-| `multipleOf` | an integral step up to `2**53` is valgebra's `MultipleOf`; a fractional step, and an integral one past `2**53`, which no float equals, is opaque, checked in exact rational arithmetic |
+| `multipleOf` | an integral step up to `2**53`, and a step in halves, is valgebra's `MultipleOf`; the integral multiples of any other fraction `p/q` are the multiples of `p`, and the rest are opaque, checked in exact rational arithmetic, as are the multiples of a step past `2**53`, which no float equals |
 | `minLength`, `maxLength` | length refinements, in code points |
 | `pattern` | `p` becomes `(?s:.*)(?:p')(?s:.*)`, where `p'` is `p` read by ECMA-262's grammar under the `u` flag and written back with every literal a code point, every class a list of code point ranges and General_Category or Script property escapes, `\d`, `\w`, `\s` and their negations the ASCII and ECMA-262 ranges they denote, `.` every code point but the four line terminators, and `\b`, `\B` boundaries of ASCII word characters: ECMA-262 searches, valgebra's `Regex` matches the whole string, and the two dialects read those constructs differently. An escape of punctuation, a lone `]` or `}` and a `{` that opens no count are the character; any other construct invalid under `u` is refused. Lookaheads opening a pattern, `^(?!A)(?=C)B`, are the strings `^B` finds a match in where no match of `A` starts the string and one of `C` does, where `B` alternates at no top level; `^((?!A).)*$` is the strings with no line terminator where `A` occurs nowhere, where `A` matches no empty string and asserts no position. Any other lookaround is outside valgebra's dialect |
 | `prefixItems`, `items` | the union of the shorter fixed prefixes and the prefix followed by a repeated tail |
 | `minItems`, `maxItems`, `min/maxProperties` | length refinements |
-| `contains` | arrays not all of whose elements lie outside the subschema |
+| `contains`, `minContains`, `maxContains` | arrays not all of whose elements lie outside the subschema, and for `maxContains` of zero, all of them; a count past those is [opaque](#opaque-keywords) |
 | `properties`, `required`, `additionalProperties` | one record: optional and required fields, and a catch-all clause for every other key; a required key outside `properties` takes the additional schema |
 | `dependentRequired`, `dependentSchemas`, `dependencies` | "key absent, or the dependency holds"; `dependencies` holds an array of names or a subschema under each key, the two keywords it was split into |
 | `allOf`, `anyOf`, `not` | meet, union, complement within the JSON values |
@@ -262,18 +262,32 @@ and hash apart.
 These have no counterpart in valgebra's set language, so they compile to
 predicates: membership is exact, and a relation that has to look inside one answers
 "undecided", never a wrong proof. `Compiler.opaque` lists those a schema used.
-`uniqueItems` is one callable in every schema, and a fractional `multipleOf` one per step,
-so valgebra relates each to itself: `{"uniqueItems": true}` compiled twice is proved below
-itself. The predicates of `minContains`, `maxContains` and `propertyNames` hold a set
-compiled from their subschema, and each compilation holds its own.
+
+valgebra relates a predicate to itself and to no other. `uniqueItems` is one callable in every
+schema, and a fractional `multipleOf` one per step, so `{"uniqueItems": true}` compiled twice is
+proved below itself. The predicates of `minContains`, `maxContains`, `propertyNames` and
+`patternProperties` read the sets their subschemas compile to, and two schemas asking one of them
+of equal sets hold one callable, as long as either is held.
+
+A predicate is written beside what a set still says of its keyword, so a relation that set
+settles is decided:
+
+| keyword | inside, whatever the predicate says | outside |
+|---|---|---|
+| `uniqueItems` | a list of one item or none | a list holding one value twice, for a value of each kind |
+| `minContains` n | n items or more, each in the subschema | fewer than n items, or none of them in the subschema |
+| `maxContains` n | n items or fewer, or none of them in the subschema | more than n items, each in the subschema |
+| `multipleOf` a fraction `p/q` | a multiple of `p` | any other integral number, and `1/2q` |
+| `propertyNames` | the object with no key | |
+| `patternProperties` | | an object without a required key |
 
 | keyword | why |
 |---|---|
 | `patternProperties`, past four patterns or in a schema past valgebra's limit | a clause per cell of keys, and the cells number two to the patterns |
 | `propertyNames`, but `true`, `false`, one spelling its names out, and one reading only `pattern`, `minLength`, `maxLength`, `type` | a key is narrowed by words or listed, and no other schema names them |
 | `uniqueItems` | needs equality across elements |
-| `minContains`, `maxContains` | need counting |
-| `multipleOf` with a fractional step | `0.0075 % 0.0001` is not zero in binary floating point |
+| `minContains` past one, `maxContains` past zero | need counting |
+| `multipleOf` with a fractional step not in halves | `0.0075 % 0.0001` is not zero in binary floating point |
 | `oneOf`, and a `$ref` to a definition that does not reach itself, in a schema past valgebra's limit with keys read by predicate too | "exactly one" of two branches is their exclusive or, which no formula writes with each branch once, and a definition inlined at each use is written once per use: the union is met with a count of the branches that hold, and the reference checks the definition's own set |
 
 ## Refused, and ignored
@@ -340,7 +354,7 @@ uv run python tools/suite.py --check docs/studies/json-schema-test-suite.json
 The official JSON-Schema-Test-Suite at commit `89e83a740146`, vendored with its MIT
 license. Draft 2020-12, with the four optional files on regular expressions and large
 numbers and the one on `dependencies`: 1429 cases run, 1429 passed, 0 failed; 5 skipped, each naming a custom meta-schema as
-its dialect; 96 of the run cases go through an opaque predicate. A case's remote documents are the suite's
+its dialect; 74 of the run cases go through an opaque predicate. A case's remote documents are the suite's
 `remotes/`, vendored with it, and the drafts' meta-schemas from the `jsonschema-specifications`
 package, passed as `documents`. Draft-07, through `upgrade`:
 

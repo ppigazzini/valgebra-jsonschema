@@ -14,6 +14,12 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   `optional/dependencies-compatibility` pass. `additionalItems` beside an `items` of one schema, or
   none, is the annotation every draft reads there, and beside `prefixItems` it is refused as
   before. Of JSONSchemaBench's 9558 schemas 9544 compile, where 9486 did.
+- A relation through a keyword checked by a predicate is decided where a set settles it, and answered
+  `"undecided"` before: `{"type": "array"}` is not inside `{"uniqueItems": true}`, an array of two
+  integers or more is inside `{"contains": {"type": "integer"}, "minContains": 2}`, and
+  `{"type": "integer"}` is inside `{"multipleOf": 0.1}`. Two schemas asking one count of equal
+  subschemas, or one `propertyNames` or `patternProperties` read by a predicate, are proved equal. Of
+  the containment suite's 10890 questions 94 are undecided, where 181 were.
 - `assert_format` reads the eight integer formats of the OpenAPI Format Registry, `int8` to `int64`
   and `uint8` to `uint64`, as the integers of each width, where a schema naming one was refused:
   `{"type": "integer", "format": "uint32", "minimum": 0}`, what schemars writes for a Rust `u32`,
@@ -21,6 +27,12 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 - `assert_format` takes the names to assert, any other format annotating, in `compile_schema`,
   `read_tool`, `Compiler` and `compile_with_fallbacks`; `INTEGER_FORMATS` maps the eight integer
   names to their least and greatest values. A name this package does not read raises `ValueError`.
+
+### Changed
+
+- A `multipleOf` in halves, as `0.5` or `2.5`, and a `minContains` of one or a `maxContains` of zero
+  are sets and not predicates: a relation through one is decided, and `Compiler.opaque` does not
+  list it. A value is checked against `{"multipleOf": 0.5}` in 0.16 µs, where it took 1.7.
 
 ## [0.0.14] - 2026-12-13
 

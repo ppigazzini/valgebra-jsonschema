@@ -133,8 +133,8 @@ def test_the_page_lists_each_class_as_the_code_does():
     rows = _inventory()
     exact, opaque = rows["translated exactly"], rows["translated as an opaque predicate"]
     assert exact | opaque == set(SUPPORTED)
-    # A step is exact where it is whole, a key where it is words in few enough cells, and a
-    # oneOf and a reference where the schema is inside valgebra's limit.
+    # A step is exact where it is whole or in halves, a key where it is words in few enough cells,
+    # and a oneOf and a reference where the schema is inside valgebra's limit.
     assert exact & opaque == {"multipleOf", "patternProperties", "propertyNames", "oneOf", "$ref"}
     assert rows["annotations"] == set(ANNOTATIONS)
     assert rows["refused"] == set(REFUSED)
@@ -148,7 +148,8 @@ def test_the_page_lists_each_class_as_the_code_does():
         {"uniqueItems": True},
         {"contains": {"type": "integer"}, "minContains": 2},
         {"contains": {"type": "integer"}, "maxContains": 2},
-        {"multipleOf": 0.5},
+        {"multipleOf": 0.1},
+        {"multipleOf": 2**53 + 2},
     ],
 )
 def test_what_the_page_calls_opaque_is_opaque(schema):
@@ -161,6 +162,11 @@ def test_what_the_page_calls_opaque_is_opaque(schema):
     "schema",
     [
         {"multipleOf": 2},
+        {"multipleOf": 0.5},
+        {"contains": {"type": "integer"}, "minContains": 1},
+        {"contains": {"type": "integer"}, "minContains": 0},
+        {"contains": {"type": "integer"}, "minContains": 0, "maxContains": 0},
+        {"contains": {"type": "integer"}, "minContains": 3, "maxContains": 2},
         {"patternProperties": {letter: {"type": "integer"} for letter in "abcd"}},
         {"propertyNames": {"maxLength": 1}},
         {"propertyNames": {"enum": ["a", "b"]}},

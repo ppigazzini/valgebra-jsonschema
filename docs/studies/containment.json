@@ -21,9 +21,9 @@
    "questions": 600,
    "refused": 0,
    "timed_out": 0,
-   "proven": 574,
+   "proven": 600,
    "refuted": 0,
-   "undecided": 26,
+   "undecided": 0,
    "proven_against": 0,
    "refuted_against": 0
   },
@@ -45,9 +45,9 @@
    "questions": 596,
    "refused": 4,
    "timed_out": 0,
-   "proven": 548,
+   "proven": 553,
    "refuted": 13,
-   "undecided": 31,
+   "undecided": 26,
    "proven_against": 0,
    "refuted_against": 13
   },
@@ -57,9 +57,9 @@
    "questions": 596,
    "refused": 4,
    "timed_out": 0,
-   "proven": 567,
+   "proven": 572,
    "refuted": 7,
-   "undecided": 18,
+   "undecided": 13,
    "proven_against": 0,
    "refuted_against": 7
   },
@@ -93,9 +93,9 @@
    "questions": 446,
    "refused": 0,
    "timed_out": 0,
-   "proven": 442,
+   "proven": 446,
    "refuted": 0,
-   "undecided": 4,
+   "undecided": 0,
    "proven_against": 0,
    "refuted_against": 0
   },
@@ -117,9 +117,9 @@
    "questions": 444,
    "refused": 6,
    "timed_out": 0,
-   "proven": 420,
+   "proven": 422,
    "refuted": 4,
-   "undecided": 14,
+   "undecided": 12,
    "proven_against": 0,
    "refuted_against": 4
   },
@@ -129,9 +129,9 @@
    "questions": 444,
    "refused": 6,
    "timed_out": 0,
-   "proven": 426,
+   "proven": 428,
    "refuted": 3,
-   "undecided": 9,
+   "undecided": 7,
    "proven_against": 0,
    "refuted_against": 3
   },
@@ -165,9 +165,9 @@
    "questions": 410,
    "refused": 0,
    "timed_out": 0,
-   "proven": 406,
+   "proven": 410,
    "refuted": 0,
-   "undecided": 4,
+   "undecided": 0,
    "proven_against": 0,
    "refuted_against": 0
   },
@@ -189,9 +189,9 @@
    "questions": 408,
    "refused": 6,
    "timed_out": 0,
-   "proven": 385,
+   "proven": 387,
    "refuted": 4,
-   "undecided": 13,
+   "undecided": 11,
    "proven_against": 0,
    "refuted_against": 4
   },
@@ -201,9 +201,9 @@
    "questions": 408,
    "refused": 6,
    "timed_out": 0,
-   "proven": 390,
+   "proven": 392,
    "refuted": 3,
-   "undecided": 9,
+   "undecided": 7,
    "proven_against": 0,
    "refuted_against": 3
   },
@@ -226,8 +226,8 @@
    "refused": 0,
    "timed_out": 0,
    "proven": 0,
-   "refuted": 348,
-   "undecided": 1,
+   "refuted": 349,
+   "undecided": 0,
    "proven_against": 0,
    "refuted_against": 0
   },
@@ -250,10 +250,10 @@
    "refused": 0,
    "timed_out": 0,
    "proven": 9,
-   "refuted": 67,
-   "undecided": 2,
+   "refuted": 69,
+   "undecided": 0,
    "proven_against": 0,
-   "refuted_against": 67
+   "refuted_against": 69
   },
   {
    "draft": "4",
@@ -261,9 +261,9 @@
    "questions": 302,
    "refused": 2,
    "timed_out": 0,
-   "proven": 283,
+   "proven": 285,
    "refuted": 4,
-   "undecided": 13,
+   "undecided": 11,
    "proven_against": 0,
    "refuted_against": 4
   },
@@ -273,9 +273,9 @@
    "questions": 302,
    "refused": 2,
    "timed_out": 0,
-   "proven": 288,
+   "proven": 290,
    "refuted": 3,
-   "undecided": 9,
+   "undecided": 7,
    "proven_against": 0,
    "refuted_against": 3
   },
@@ -286,10 +286,10 @@
    "refused": 0,
    "timed_out": 0,
    "proven": 60,
-   "refuted": 510,
-   "undecided": 28,
+   "refuted": 538,
+   "undecided": 0,
    "proven_against": 0,
-   "refuted_against": 270
+   "refuted_against": 289
   }
  ]
 }

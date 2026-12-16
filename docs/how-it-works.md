@@ -107,17 +107,28 @@ flowchart TD
 
 `uniqueItems` needs equality across items, which no set of valgebra's spells, so it is a
 predicate: a value's membership is exact, and a relation that must look inside it is undecided.
-A keyword the specification's vocabularies do not hold, a vendor's `x-` extension, asserts
-nothing, and a reference to a document the compiler does not hold is refused:
+The predicate stands beside what a set does say, here that a list holding one value twice is
+outside. So an array of integers is refuted to have distinct items, and whether an array of
+distinct booleans holds two at most, which takes counting them, is undecided:
 
 ```python
-from valgebra_jsonschema import Compiler, Unsupported, compile_schema
+from valgebra_jsonschema import compile_schema
 
 unique = compile_schema({"type": "array", "items": {"type": "integer"}, "uniqueItems": True})
 arrays = compile_schema({"type": "array", "items": {"type": "integer"}})
 assert unique.is_valid([1, 2]) and not unique.is_valid([1, 1])
 assert unique.relation_to(arrays) == "subset"
-assert arrays.relation_to(unique) == "undecided"
+assert arrays.relation_to(unique) == "not_subset"
+
+flags = compile_schema({"type": "array", "items": {"type": "boolean"}, "uniqueItems": True})
+assert flags.relation_to(compile_schema({"maxItems": 2})) == "undecided"
+```
+
+A keyword the specification's vocabularies do not hold, a vendor's `x-` extension, asserts
+nothing, and a reference to a document the compiler does not hold is refused:
+
+```python
+from valgebra_jsonschema import Compiler, Unsupported, compile_schema
 
 schema = {"type": "array", "uniqueItems": True, "x-vendor": 1}
 compiler = Compiler(schema)
@@ -187,7 +198,7 @@ the command that prints it.
 - **`format` is an annotation**, as draft 2020-12 makes it; `assert_format=True` reads 17
   formats as assertions and refuses any other, and `assert_format` given names asserts those.
 - **An opaque keyword costs relations.** Membership through it is exact; an inclusion that has
-  to look inside it is undecided.
+  to look inside it, past [what a set says of it](compiler.md#opaque-keywords), is undecided.
 - **Values outside JSON.** A schema describes JSON values; a Python value `json.loads` never
   returns lies outside every one.
 

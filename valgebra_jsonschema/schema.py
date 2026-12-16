@@ -29,8 +29,9 @@ Some keywords have no counterpart in valgebra's set language -- ``uniqueItems`` 
 decimal arithmetic, and ``patternProperties`` past four patterns, or in a schema past
 valgebra's limit, is more cells of keys than it holds, as is a ``propertyNames`` reading more
 than words. They compile to *opaque* predicates: membership stays exact,
-while a relation that has to look inside one answers "undecided", never a wrong proof.
-`Compiler.opaque` lists the ones a schema used.
+while a relation that has to look inside one answers "undecided", never a wrong proof. What a
+set still says of such a keyword is written beside its predicate, so a relation it settles is
+decided. `Compiler.opaque` lists the ones a schema used.
 
 A keyword outside the supported set raises `Unsupported` naming it. A compiler that
 skipped an assertion it did not understand would admit values the schema refuses, and
@@ -50,6 +51,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Annotated, Any, Literal, NamedTuple, TypeAlias
 from urllib.parse import quote, unquote, urljoin
+from weakref import WeakValueDictionary
 
 from annotated_types import Ge, Gt, Le, Lt, MaxLen, MinLen, MultipleOf
 
@@ -452,6 +454,27 @@ def _at(value: object, step: object) -> object:
     if isinstance(value, list) and isinstance(step, int) and 0 <= step < len(value):
         return value[step]
     return _ABSENT
+
+
+#: What a predicate's test reads when a value is checked: the sets its subschemas compile to.
+_Sets: TypeAlias = Callable[[], Sequence[Validator[Any]]]
+#: What makes a predicate's test of the sets it reads, and of what it holds beside them.
+_Test: TypeAlias = Callable[..., Callable[[Any], bool]]
+
+
+#: The test of each group of sets a living schema holds, by what it was made from: a schema
+#: compiled while another holds one is given the same, whatever was compiled between them.
+_SHARED: WeakValueDictionary[tuple[object, ...], Callable[[Any], bool]] = WeakValueDictionary()
+
+
+def _shared(
+    test: _Test, sets: tuple[Validator[Any], ...], beside: tuple[object, ...]
+) -> Callable[[Any], bool]:
+    """Return ``test`` of ``sets``, the one a schema holds where one does.
+
+    Two validators are equal where their normal forms are, and equal ones denote one set.
+    """
+    return _SHARED.setdefault((test, sets, beside), test(lambda: sets, *beside))
 
 
 class Compiler:
@@ -1021,6 +1044,23 @@ class Compiler:
             return cache[0]
 
         return built, get
+
+    def shared(
+        self, test: _Test, schemas: Sequence[object], *beside: object
+    ) -> Callable[[Any], bool]:
+        """Return ``test`` of the sets ``schemas`` compile to, one callable for one set of them.
+
+        valgebra relates a predicate to itself and to no other, and tells two apart by the
+        object they are. Two schemas asking one test of equal sets hold one callable, so they
+        are the one set they denote, where each would be a predicate of its own. A set holding
+        the placeholder of a fixpoint being built is another at each compile (`closed`), and
+        its test is made anew.
+        """
+        mark = len(self._used)
+        read = [self.compile_closed(schema) for schema in schemas]
+        if len(self._used) == mark:
+            return _shared(test, tuple(built for built, _ in read), beside)
+        return test(lambda: [get() for _, get in read], *beside)
 
     def _inert(self, resource: dict[str, Any]) -> bool:
         """Return whether a schema's ``$id`` starts a resource in the document's dialect.
@@ -2365,21 +2405,51 @@ class _IntegralStep(MultipleOf):
 
 
 def _multiple_of(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
-    """Return multiples of the step: decided for an integral step, opaque past that.
+    """Return multiples of the step: decided for an integral step, in part past that.
 
     An integral step up to `EXACT_STEP` is valgebra's `MultipleOf`, decided exactly. Past
     it, and for a fraction, the step is checked on the exact rationals the numbers written
     denote: ``0.0075 % 0.0001`` is not zero in binary floating point, and JSON Schema
     means the decimal numbers written. `decimal` would round past its context's 28 digits,
-    so ``1e26`` would be refused as a multiple of ``0.01``.
+    so ``1e26`` would be refused as a multiple of ``0.01``. What a set still states of such
+    multiples, `_multiples_of` writes beside the check.
     """
     step = s["multipleOf"]
-    if (isinstance(step, int) or step.is_integer()) and abs(int(step)) <= EXACT_STEP:
+    whole = isinstance(step, int) or step.is_integer()
+    if whole and abs(int(step)) <= EXACT_STEP:
         return c.guard("number", _number(_IntegralStep(int(step))))
-    c.opaque.add("multipleOf")
-    exact = Fraction(int(step)) if isinstance(step, int) or step.is_integer() else None
-    multiple = _multiples(exact if exact is not None else Fraction(str(step)))
-    return c.guard("number", intersection(opaque(int | float, multiple), NOT_BOOL))
+    exact = Fraction(int(step)) if whole else Fraction(str(step))
+    multiples, outside = _multiples_of(exact)
+    if exact.denominator != _HALF:
+        c.opaque.add("multipleOf")
+    return intersection(c.guard("number", multiples), complement(outside))
+
+
+#: The denominator of a step in halves, the fractional step a float's remainder reads exactly.
+_HALF = 2
+
+
+@functools.cache
+def _multiples_of(exact: Fraction) -> tuple[Validator[Any], Validator[Any]]:
+    """Return the multiples of a step past `EXACT_STEP` or a fraction, and a set of no multiple.
+
+    An integer is a multiple of ``p/q``, in lowest terms, exactly where it is one of ``p``,
+    so the integral numbers among them are a set valgebra decides, in either spelling. So are
+    all of them where ``q`` is 2: a float with a half in it lies below ``2**52`` and prints as
+    the decimal it is, so its binary remainder by the step is the one the decimals have. Any
+    other fraction is checked (`_multiples`). The second set holds the number halfway from zero
+    to the least fraction the step's denominator writes: a set holding it is refuted to lie
+    among the multiples, as a predicate alone refutes none.
+    """
+    step, multiple = exact.numerator, _multiples(exact)
+    if step > EXACT_STEP:
+        return opaque(int | float, multiple), _constant(1)
+    integral = _number(_IntegralStep(step))
+    if exact.denominator == _HALF:
+        return union(integral, Annotated[float, MultipleOf(float(exact))]), nothing
+    fractions = intersection(opaque(float, multiple), complement(Annotated[float, MultipleOf(1)]))
+    halfway = float(1 / Fraction(2 * exact.denominator))
+    return union(integral, fractions), nothing if multiple(halfway) else _constant(halfway)
 
 
 def _asserting(formats: bool | Collection[str]) -> bool | frozenset[str]:  # noqa: FBT001
@@ -2486,29 +2556,59 @@ def _items(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
 
 
 def _contains(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
-    """Return arrays with an element in the subschema: not every element outside it.
+    """Return the arrays holding as many elements in the subschema as the two counts ask.
 
-    ``minContains`` and ``maxContains`` without ``contains`` assert nothing.
+    ``minContains`` and ``maxContains`` without ``contains`` assert nothing. Some element is
+    in the subschema where not every one is outside it, which valgebra decides. A count past
+    one it does not, and a predicate counts (`_counted`) beside what it does: a list of the
+    length whose every element is in the subschema holds that many, and a shorter one, or one
+    with no element in it, does not. "At most" is what holds no one more, so one count two
+    schemas write under either keyword is one predicate.
     """
     if "contains" not in s:
         return JSON
-    if "minContains" not in s and "maxContains" not in s:
-        inner = c.compile_body(s["contains"])
-        # No meet with `ARRAY`: what it would remove, a value that is no list or a list holding
-        # one that is no JSON value, the guard's other half or `type` decides, and the
-        # universe the set is met with; a meet with the recursive universe leaves a relation
-        # to a list of subschemas undecided.
-        return c.guard("array", complement(each(complement(inner))))
-    c.opaque.add("minContains/maxContains")
     low = _count(s, "minContains") if "minContains" in s else 1
     high = _count(s, "maxContains") if "maxContains" in s else math.inf
-    contained = c.closed(s["contains"])
+    if low > high:
+        return c.guard("array", nothing)
+    # No meet with `ARRAY`: what it would remove, a value that is no list or a list holding
+    # one that is no JSON value, the guard's other half or `type` decides, and the
+    # universe the set is met with; a meet with the recursive universe leaves a relation
+    # to a list of subschemas undecided.
+    body = c.compile_body(s["contains"])
+    some, every = complement(each(complement(body))), each(body)
+
+    def counted(count: int) -> Validator[Any]:
+        c.opaque.add("minContains/maxContains")
+        return opaque(list[Any], c.shared(_counted, [s["contains"]], count))
+
+    # A set that reads each element names the ones it refuses, and here none of them is at
+    # fault, the list is: each such set stands under a complement, whose failure is the list's.
+    parts: list[object] = []
+    if low > 0:
+        parts.append(some)
+    if low > 1:
+        held = complement(intersection(complement(every), complement(counted(low))))
+        parts += [Annotated[list[Any], MinLen(low)], held]
+    if isinstance(high, int):
+        none = complement(intersection(some, list[Any]))
+        if high == 0:
+            parts.append(none)
+        else:
+            longer = intersection(Annotated[list[Any], MinLen(high + 1)], every)
+            most = Annotated[list[Any], MaxLen(high)]
+            parts += [complement(longer), union(none, most, complement(counted(high + 1)))]
+    return intersection(*(c.guard("array", part) for part in parts))
+
+
+def _counted(parts: _Sets, count: int) -> Callable[[list[Any]], bool]:
+    """Return the test of a list holding at least ``count`` elements in the one set given."""
 
     def counted(items: list[Any]) -> bool:
-        inner = contained()
-        return low <= sum(inner.is_valid(x) for x in items) <= high
+        (inner,) = parts()
+        return sum(inner.is_valid(x) for x in items) >= count
 
-    return c.guard("array", opaque(list[Any], counted))
+    return counted
 
 
 def _object(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
@@ -3050,25 +3150,38 @@ def _object_by_pattern(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
     if len(s["patternProperties"]) <= _CELLS_FROM and c.by_clauses:
         return _object_by_cells(c, s)
     c.opaque.add("patternProperties")
-    props = {k: c.closed(v) for k, v in s.get("properties", {}).items()}
-    patterns = [(_search(p, c.patterns), c.closed(v)) for p, v in s["patternProperties"].items()]
-    extra = c.closed(s.get("additionalProperties", True))
-    required = list(s.get("required", []))
+    props, patterns = s.get("properties", {}), s["patternProperties"]
+    admits = c.shared(
+        _by_pattern,
+        [s.get("additionalProperties", True), *props.values(), *patterns.values()],
+        tuple(props),
+        tuple(_search(p, c.patterns) for p in patterns),
+    )
+    keys = (has(_field(key)) for key in s.get("required", []))
+    return c.guard("object", intersection(*keys, opaque(dict[str, Any], admits)))
+
+
+def _by_pattern(
+    parts: _Sets, names: tuple[str, ...], patterns: tuple[Validator[Any], ...]
+) -> Callable[[dict[str, Any]], bool]:
+    """Return the test of an object each of whose values is in the sets its key takes.
+
+    The sets are the one for a key neither named nor matched, one a name, and one a pattern.
+    """
 
     def admits(obj: dict[str, Any]) -> bool:
-        if any(k not in obj for k in required):
-            return False
+        extra, *subs = parts()
+        props = {name: subs[at] for at, name in enumerate(names)}
+        read = [(regex, subs[at]) for at, regex in enumerate(patterns, len(names))]
         for key, value in obj.items():
-            matched = [sub for regex, sub in patterns if regex.is_valid(key)]
+            matched = [sub for regex, sub in read if regex.is_valid(key)]
             if key in props:
                 matched.append(props[key])
-            if not matched:
-                matched = [extra]
-            if not all(sub().is_valid(value) for sub in matched):
+            if not all(sub.is_valid(value) for sub in matched or [extra]):
                 return False
         return True
 
-    return c.guard("object", opaque(dict[str, Any], admits))
+    return admits
 
 
 #: What a property name's schema may hold and keep a clause: words, read over strings.
@@ -3109,13 +3222,19 @@ def _property_names(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
             parts.append(Annotated[str, MaxLen(_count(schema, "maxLength"))])
         return c.guard("object", Validator({intersection(*parts): JSON}))
     c.opaque.add("propertyNames")
-    named = c.closed(s["propertyNames"])
+    admits = c.shared(_named, [s["propertyNames"]])
+    unkeyed = Annotated[dict[str, Any], MaxLen(0)]
+    return c.guard("object", union(unkeyed, opaque(dict[str, Any], admits)))
+
+
+def _named(parts: _Sets) -> Callable[[dict[str, Any]], bool]:
+    """Return the test of an object every key of which is in the one set given."""
 
     def admits(obj: dict[str, Any]) -> bool:
-        names = named()
+        (names,) = parts()
         return all(names.is_valid(k) for k in obj)
 
-    return c.guard("object", opaque(dict[str, Any], admits))
+    return admits
 
 
 #: The keywords a schema spells its values out with, beside annotations.
@@ -3199,7 +3318,21 @@ def _unique_items(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
     if not s["uniqueItems"]:
         return JSON
     c.opaque.add("uniqueItems")
-    return c.guard("array", opaque(list[Any], _unique))
+    short = Annotated[list[Any], MaxLen(1)]
+    distinct = c.guard("array", union(short, opaque(list[Any], _unique)))
+    return intersection(distinct, complement(_repeating()))
+
+
+@functools.cache
+def _repeating() -> Validator[Any]:
+    """Return lists known to hold one value twice, a list for each kind of value.
+
+    A set of lists is refuted to lie inside ``uniqueItems`` by a list it holds that repeats an
+    item, and the predicate names none: leaving these out of the set is what names them, for
+    any kind of item, and changes no member. A list of one item or none repeats nothing, so it
+    is a member with no callback read.
+    """
+    return union(*(fixed([_constant(v)] * 2) for v in (None, False, 0, "", [], {})))
 
 
 def _unique(items: list[Any]) -> bool:

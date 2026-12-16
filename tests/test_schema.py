@@ -1,5 +1,6 @@
 import contextlib
 import functools
+import gc
 import itertools
 import json
 import math
@@ -240,6 +241,8 @@ class TestSemantics:
 
 _INT = {"type": "integer"}
 _STR = {"type": "string"}
+_UNIQUE = {"uniqueItems": True}
+_ANY_INT = {"contains": _INT, "minContains": 0}
 _WORD = {"type": "string", "pattern": "^d_$"}
 _EVALUATES_A = {"properties": {"a": True}}
 _ALL_WORDS = {
@@ -3411,6 +3414,168 @@ class TestPatternWording:
         kept = compiler.reworded(given)
         assert kept == given
         assert kept is not given
+
+
+def _relations(schemas: list[dict[str, Any]], values: list[object]) -> dict[str, int]:
+    """Count each answer between ``schemas``, every decided one held to the values' membership."""
+    compiled = [compile_schema(s) for s in schemas]
+    admits = [[s.is_valid(v) for v in values] for s in compiled]
+    counts = {"subset": 0, "not_subset": 0, "undecided": 0}
+    for (a, left), (b, right) in itertools.product(enumerate(compiled), repeat=2):
+        answer = left.relation_to(right)
+        counts[answer] += 1
+        escapes = any(x and not y for x, y in zip(admits[a], admits[b], strict=True))
+        # Each refutation here has its witness among the values, and no proof has one.
+        assert answer == "undecided" or escapes == (answer == "not_subset"), (
+            schemas[a],
+            schemas[b],
+        )
+    return counts
+
+
+class TestWhatAPredicateLeavesDecided:
+    """A keyword checked by a predicate is written beside the sets valgebra decides of it."""
+
+    @pytest.mark.parametrize(
+        ("schema", "other", "relation"),
+        [
+            ({"type": "array"}, _UNIQUE, "not_subset"),
+            ({"type": "array", "items": {"type": "integer"}}, _UNIQUE, "not_subset"),
+            ({"type": "array", "items": {"type": "null"}}, _UNIQUE, "not_subset"),
+            ({"type": "array", "items": {"type": "boolean"}}, _UNIQUE, "not_subset"),
+            ({"type": "array", "items": {"type": "string"}}, _UNIQUE, "not_subset"),
+            ({"type": "array", "items": {"type": "array"}}, _UNIQUE, "not_subset"),
+            ({"type": "array", "items": {"type": "object"}}, _UNIQUE, "not_subset"),
+            ({"maxItems": 1}, _UNIQUE, "subset"),
+            # Every such list repeats an item, and no set of a list's items says so.
+            ({"items": {"type": "boolean"}, "minItems": 3, "type": "array"}, _UNIQUE, "undecided"),
+            ({"type": "integer"}, {"multipleOf": 0.1}, "subset"),
+            ({"type": "integer"}, {"multipleOf": 1.5}, "not_subset"),
+            ({"type": "integer", "multipleOf": 3}, {"multipleOf": 0.3}, "subset"),
+            ({"multipleOf": 1.5}, {"multipleOf": 0.5}, "subset"),
+            ({"multipleOf": 0.5}, {"multipleOf": 1.5}, "not_subset"),
+            ({"type": "number"}, {"multipleOf": 0.1}, "not_subset"),
+            ({"type": "number"}, {"multipleOf": 2**60}, "not_subset"),
+            ({"multipleOf": 0.2}, {"multipleOf": 0.1}, "undecided"),
+            ({"maxProperties": 0}, {"propertyNames": {"not": {"pattern": "^a"}}}, "subset"),
+            ({"contains": _INT, "minContains": 2}, {"contains": _INT}, "subset"),
+            ({"contains": _INT, "minContains": 2}, {"minItems": 2}, "subset"),
+            ({"items": _INT, "minItems": 2}, {"contains": _INT, "minContains": 2}, "subset"),
+            ({"type": "array", "items": _STR}, {"contains": _INT, "minContains": 2}, "not_subset"),
+            ({"maxItems": 2}, {**_ANY_INT, "maxContains": 2}, "subset"),
+            ({"type": "array", "items": _STR}, {**_ANY_INT, "maxContains": 2}, "subset"),
+            (
+                {"type": "array", "items": _INT, "minItems": 3, "maxItems": 3},
+                {**_ANY_INT, "maxContains": 2},
+                "not_subset",
+            ),
+            ({"items": _INT, "type": "array"}, {**_ANY_INT, "maxContains": 2}, "not_subset"),
+            (
+                {"contains": _INT, "minContains": 3, "maxContains": 2},
+                {"type": "null"},
+                "not_subset",
+            ),
+            (
+                {"type": "array", "contains": _INT, "minContains": 3, "maxContains": 2},
+                False,
+                "subset",
+            ),
+        ],
+    )
+    def test_a_relation_the_sets_beside_the_predicate_settle(self, schema, other, relation):
+        assert compile_schema(schema).relation_to(compile_schema(other)) == relation
+
+    def test_a_step_in_halves_agrees_with_exact_arithmetic(self):
+        # Integers, floats with a half, floats past 2**53 and any floats; seed 0.
+        rng = random.Random(0)
+        for _ in range(60):
+            step = rng.choice([1, 3, 5, 7, 2**52 + 1, rng.randrange(1, 2**53, 2)]) / 2
+            compiler = Compiler({"multipleOf": step})
+            s = compiler.compile(compiler.root)
+            assert compiler.opaque == set()
+            for value in (
+                rng.randrange(2**60),
+                rng.randrange(2**50) / 2,
+                float(rng.randrange(2**60)),
+                rng.uniform(-9, 9),
+                step * rng.randrange(1000),
+                int(step * 2) * rng.randrange(2**40),
+            ):
+                assert s.is_valid(value) == (Fraction(value) % Fraction(step) == 0), (value, step)
+
+    def test_the_integral_multiples_of_a_fraction_are_decided_up_to_the_exact_step(self):
+        # No float prints as a fraction whose numerator is 2**53, so it is asked directly.
+        edge = schema_module.EXACT_STEP
+        for numerator, answer in ((edge, "subset"), (edge + 1, "undecided")):
+            multiples, _ = schema_module._multiples_of(Fraction(numerator, 5))
+            integral = compile_schema({"type": "integer", "multipleOf": numerator})
+            assert integral.relation_to(multiples) == answer
+
+    @pytest.mark.parametrize("step", [0.1, 0.0075, 0.25, 1e-7, 5e-324, 2.3, 1e22 + 2**22, 2**60])
+    def test_no_member_is_lost_to_the_set_a_step_leaves_out(self, step):
+        # The number a step is refuted by is written beside the check, so it must be no multiple.
+        s = compile_schema({"multipleOf": step})
+        exact = Fraction(int(step)) if float(step).is_integer() else Fraction(str(step))
+        near = [k * step for k in range(-3, 4)] + [step / 2, step / 4, 1, 1.0, 0.5, 0.05, 0.0]
+        for value in near:
+            read = Fraction(int(value)) if float(value).is_integer() else Fraction(str(value))
+            assert s.is_valid(value) == (read % exact == 0), value
+
+    def test_a_count_is_decided_as_the_lists_holding_it_say(self):
+        bodies: list[dict[str, Any]] = [_INT, {"const": 1}]
+        counts: list[dict[str, int]] = [
+            {**low, **high}
+            for low in ({}, {"minContains": 0}, {"minContains": 2})
+            for high in ({}, {"maxContains": 0}, {"maxContains": 1}, {"maxContains": 2})
+        ]
+        schemas = [{"type": "array", "contains": b, **n} for b in bodies for n in counts]
+        schemas += [{"type": "array", "items": _INT, "minItems": 2}, {"maxItems": 1}]
+        values: list[object] = [
+            list(items)
+            for size in range(5)
+            for items in itertools.combinations_with_replacement((1, 2, "s"), size)
+        ]
+        for schema in schemas[:-2]:
+            s, inner = compile_schema(schema), compile_schema(schema["contains"])
+            for value in values:
+                assert isinstance(value, list)
+                held = sum(inner.is_valid(v) for v in value)
+                low, high = schema.get("minContains", 1), schema.get("maxContains", 9)
+                assert s.is_valid(value) == (low <= held <= high)
+        answered = _relations(schemas, [*values, "x"])
+        assert answered["subset"] + answered["not_subset"] > 2 * answered["undecided"]
+
+    def test_a_count_fails_the_list_and_names_no_item(self):
+        # No one item has to be in the subschema, so none is at fault.
+        for counts, value in (
+            ({"minContains": 2}, [1, "a", "b"]),
+            ({"minContains": 2}, [1]),
+            ({"minContains": 0, "maxContains": 1}, [1, 2, "a"]),
+            ({"minContains": 0, "maxContains": 0}, ["a", 2]),
+        ):
+            compiler = Compiler({"contains": _INT, **counts})
+            with pytest.raises(ValidationError) as refused:
+                compiler.compile(compiler.root).validate(value)
+            assert [e["path"] for e in refused.value.errors] == [()]
+            assert compiler.keywords_failed(value, ()) == [("contains", "/contains")]
+
+    def test_two_schemas_asking_one_count_or_one_name_hold_one_predicate(self):
+        # One test of equal sets is one callable while a schema holds it, however many schemas
+        # compile between, so each is proved below the other; another count is another test.
+        names = {"propertyNames": {"not": {"pattern": "a"}}}
+        for schema in ({"contains": _INT, "minContains": 2}, names):
+            kept = compile_schema(schema)
+            for count in range(3, 600):
+                compile_schema({"contains": _INT, "minContains": count})
+            titled = compile_schema({**schema, "title": "t", "$defs": {"unread": {}}})
+            assert kept.relation_to(titled) == titled.relation_to(kept) == "subset"
+        more = compile_schema({"contains": _INT, "minContains": 3})
+        assert compile_schema({"contains": _INT, "minContains": 2}).relation_to(more) != "subset"
+        other = compile_schema({"propertyNames": {"not": {"pattern": "b"}}})
+        assert compile_schema(names).relation_to(other) == "undecided"
+        # The tests no schema holds are let go: `typing` keeps a hundred or so of them a while.
+        gc.collect()
+        assert len(schema_module._SHARED) < 300
 
 
 class TestKeywordsOfAnOlderDraft:

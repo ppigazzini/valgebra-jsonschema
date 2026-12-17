@@ -6,6 +6,13 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `Compiler.located` and `Compiler.keywords_failed` raised an internal exception, `_DynamicScope`,
+  in 0.0.15, on a schema whose `$dynamicRef` the dynamic scope resolves, where the compiler had not
+  compiled the root: `Compiler(schema).located(failure, value)`, as the guide writes it. They name
+  the keyword, as a compiler that has compiled the root does.
+
 ## [0.0.15] - 2026-12-16
 
 A release of relations decided, of a faster compile and of two security fixes: of 6312 questions

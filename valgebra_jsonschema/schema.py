@@ -2429,6 +2429,10 @@ class Compiler:
         """Return whether ``schema`` at ``base`` admits ``value``: None where it is refused."""
         try:
             return self._compile_at(schema, base).is_valid(value)
+        except _DynamicScope:
+            # Start again here: under a base, `compile` reads a schema object past `_parts`.
+            self._keep_the_dynamic_scope()
+            return self._holds(schema, base, value)
         except Unsupported:
             return None
 

@@ -2719,6 +2719,23 @@ def test_the_dynamic_scope_kept_counts_each_dynamic_anchor_once():
     assert compiler.dynamic_anchors("node") == 2
 
 
+def test_a_compiler_that_compiled_nothing_names_a_keyword_the_dynamic_scope_resolves():
+    # Each keyword is compiled alone, so the first one asked meets the `$dynamicRef` before any
+    # compile of the root keeps the dynamic scope.
+    tree = {
+        "$id": "http://example.com/tree",
+        "$dynamicAnchor": "node",
+        "type": "object",
+        "properties": {"children": {"items": {"$dynamicRef": "#node"}}},
+    }
+    strict = {"$id": "http://example.com/strict", "$dynamicAnchor": "node", "$ref": "tree"}
+    documents = {"http://example.com/tree": tree}
+    refused = [("$dynamicRef", "/$ref/properties/children/items/$dynamicRef")]
+    for child, named in ((1, refused), ({}, [])):
+        compiler = Compiler(strict, documents=documents)
+        assert compiler.keywords_failed({"children": [child]}, ("children", 0)) == named
+
+
 def test_an_applicator_inside_an_embedded_resource_is_asked_under_its_base():
     # The `anyOf` is asked whether it holds as a set of its own, under x's base.
     x = {"$id": "http://e/x", "$defs": {"s": _STR}, "anyOf": [False, {"$ref": "#/$defs/s"}]}

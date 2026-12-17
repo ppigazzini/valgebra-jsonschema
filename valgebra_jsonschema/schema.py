@@ -676,6 +676,7 @@ class Compiler:
         "_by_clauses",
         "_by_predicate",
         "_claimed_twice",
+        "_copies",
         "_done",
         "_dynamic",
         "_dynamic_in",
@@ -818,11 +819,10 @@ class Compiler:
         self._refused: dict[str, str] = {}
         #: How many schema objects set each ``$dynamicAnchor`` name, over every document.
         self._dynamic: dict[str, int] = {}
-        self._indexed = False
+        #: Whether the documents are indexed, and whether the root has passed `_read_root`.
+        self._indexed, self._root_read = False, False
         #: Whether `upgrade` read the root's nesting, for `_read_root` to leave.
         self.nesting_read = False
-        #: Whether the root has passed `_read_root`.
-        self._root_read = False
         #: The base URI inside each schema object being compiled.
         self._bases: list[str] = [""]
         self._typed: list[frozenset[str] | None] = []
@@ -839,6 +839,8 @@ class Compiler:
         #: identity a target is found by, and its size (`_sizes`).
         self._alike: dict[_Key, _Built] = {}
         self._exact: dict[_Key, _Built] = {}
+        #: Each array and object of the documents beside its copy (`compile_closed`).
+        self._copies: dict[int, tuple[object, Any]] = {}
 
     @property
     def base(self) -> str:
@@ -1483,7 +1485,9 @@ class Compiler:
         """
         keyword = self.keywords[name]
         self.opaque.add(name)
-        holding = opaque(_KINDS[keyword.kind], lambda instance: keyword.holds(instance, value))
+        # The caller may edit the document once it is compiled.
+        held = _copied(value, {})
+        holding = opaque(_KINDS[keyword.kind], lambda instance: keyword.holds(instance, held))
         if keyword.kind == "number":
             holding = intersection(holding, NOT_BOOL)
         return self.guard(keyword.kind, holding)
@@ -1684,14 +1688,24 @@ class Compiler:
         An opaque predicate's callback runs at membership time, outside every fixpoint's
         builder, where a set holding the placeholder of a fixpoint then being built means
         nothing. Such a set is compiled again, by a fresh compiler, the first time the
-        callback asks for it; any other is the set compiled now.
+        callback asks for it; any other is the set compiled now. The caller may have edited the
+        document by then, so it is compiled from a copy made now.
         """
         mark = len(self._used)
         built = self.compile(schema)
         if len(self._used) == mark:
             return built, lambda: built
-        root, base = self.root, self._bases[-1]
-        dynamic, scope = self._dynamic_scope, self._scope[-1]
+        copies, base = self._copies, self._bases[-1]
+        root, part = _copied(self.root, copies), _copied(schema, copies)
+        documents = {uri: _copied(read, copies) for uri, read in self.documents.items()}
+        keywords, dynamic = dict(self.keywords), self._dynamic_scope
+        # A target is found by its node's identity, and its copy has another.
+        moved = {
+            target: (_copied(node, copies), around)
+            for target, (node, around) in self._bound.items()
+        }
+        bound = {(id(node), around): (node, around) for node, around in moved.values()}
+        scope = tuple((name, (id(moved[t][0]), t[1])) for name, t in self._scope[-1])
         cache: list[Validator[Any]] = []
 
         def get() -> Validator[Any]:
@@ -1701,13 +1715,13 @@ class Compiler:
                     assert_format=self.assert_format,
                     by_clauses=self._by_clauses,
                     by_predicate=self._by_predicate,
-                    documents=self.documents,
-                    keywords=self.keywords,
+                    documents=documents,
+                    keywords=keywords,
                 )
                 if dynamic:
                     again._keep_the_dynamic_scope()
-                    again._scope, again._bound = [scope], dict(self._bound)
-                cache.append(again._compile_at(schema, base))
+                    again._scope, again._bound = [scope], dict(bound)
+                cache.append(again._compile_at(part, base))
             return cache[0]
 
         return built, get
@@ -2028,7 +2042,7 @@ class Compiler:
         )
         # What `_read_root`, `_reaches_itself` and `_named_under` read.
         again._recursive, again._subtree_references = self._recursive, self._subtree_references
-        again._root_read = self._root_read
+        again._root_read, again._copies = self._root_read, self._copies
         # What valgebra answered of two sets is true of them whoever compiled them.
         again.asked = self.asked
         # Compiled in a dynamic scope, a set is one the compile that starts without it, and
@@ -2948,6 +2962,26 @@ def _subschemas(schema: dict[str, Any]) -> Iterator[object]:
             yield from value
         elif key in _MAP and isinstance(value, dict):
             yield from value.values()
+
+
+def _copied(value: object, copies: dict[int, tuple[object, Any]]) -> Any:
+    """Return a copy of a document's ``value``, sharing no array and no object with it.
+
+    ``copies`` holds each one copied beside its copy: a part of a document copied before is that
+    copy's part, and no other object takes the identity it is found by. The walk does not
+    recurse, as a compile deep in a document has few of Python's frames left.
+    """
+    whole: list[Any] = [value]
+    stack: list[Any] = [whole]
+    while stack:
+        held = stack.pop()
+        for at, here in held.items() if isinstance(held, dict) else enumerate(held):
+            if type(here) not in _LEAVES and isinstance(here, (dict, list)):
+                if id(here) not in copies:
+                    copies[id(here)] = here, here.copy()
+                    stack.append(copies[id(here)][1])
+                held[at] = copies[id(here)][1]
+    return whole[0]
 
 
 def _references(node: object, base: str) -> Iterable[tuple[str, str]]:

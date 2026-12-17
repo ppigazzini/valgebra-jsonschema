@@ -6,6 +6,15 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- A compiled schema checked an edit its caller made to the document after the compile, in 0.0.1 to
+  0.0.16, where a count of `contains`, a `propertyNames` or a part read past valgebra's limit stands
+  inside a `$ref` that reaches itself: that part is compiled again at the first value checked, and
+  read the document as it was by then. So a `const` of 1 changed to `"x"` admitted `"x"`, though
+  the schema was compiled with 1. It is compiled from a copy made with the schema. A keyword
+  registered with `Keyword` is given a copy of its value too, where it was given the document's own.
+
 ## [0.0.16] - 2026-12-17
 
 A release of one repair to 0.0.15: the guide's line that names the keyword a failure comes from

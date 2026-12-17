@@ -13,7 +13,8 @@ what `json.loads` returns for a JSON text — `None`, `bool`, `int`, a `float` t
 `json.loads` builds one only from the token `NaN`, so no schema admits it; an infinity is
 `json.loads`'s reading of a number past the float range, such as `1e400`, and stands for it. On it the translation is exact for every keyword it accepts, with
 patterns read as ECMA-262 defines them; where a pattern uses a construct valgebra's engine
-refuses, the schema is refused.
+refuses, the schema is refused. A compiled set holds nothing of the document it was read from, so
+a caller may edit the document, or the mappings given beside it, afterward.
 
 ## Keyword semantics
 

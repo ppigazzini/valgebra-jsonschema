@@ -2176,6 +2176,68 @@ def test_a_set_compiled_for_a_callback_is_the_one_built_now():
     assert get() is built
 
 
+def _emptied(value: Any) -> None:
+    """Take every key and item from the objects and arrays of ``value``, the innermost first."""
+    if isinstance(value, (dict, list)):
+        for inner in value.values() if isinstance(value, dict) else value:
+            _emptied(inner)
+        value.clear()
+
+
+class TestASetReadsNothingOfItsDocumentOnceCompiled:
+    """The caller may edit a document, the ones beside it and the keywords' mapping."""
+
+    @staticmethod
+    def node(one: dict[str, Any], again: str = "$ref", name: str = "#") -> dict[str, Any]:
+        """Return the objects whose ``k`` holds two elements that are a node or a ``one``.
+
+        Inside the fixpoint the predicate counting them reads a set the fixpoint leaves open,
+        which is built at the first check that asks it.
+        """
+        either = {"anyOf": [{again: name}, one]}
+        return {"type": "object", "properties": {"k": {"contains": either, "minContains": 2}}}
+
+    @staticmethod
+    def checked(
+        root: Any,
+        documents: dict[str, Any] | None = None,
+        keywords: dict[str, Keyword] | None = None,
+    ) -> None:
+        s = Compiler(root, documents=documents, keywords=keywords).compile(root)
+        for given in (root, documents, keywords):
+            _emptied(given)
+        for inner, held in (([1, 1, "x"], True), ([1, 2, 2], False), ([1, "x", "x"], False)):
+            assert s.is_valid({"k": inner}) is held
+            assert s.is_valid({"k": [1, {"k": inner}, "x"]}) is held
+
+    def test_of_the_root(self):
+        self.checked(self.node({"const": 1}))
+
+    def test_of_a_supplied_document(self):
+        self.checked({"$ref": "http://e/n"}, {"http://e/n": self.node({"const": 1})})
+
+    def test_of_what_the_dynamic_scope_binds(self):
+        # `r` and `n` both set `x`, and the scope, which entered `r` first, binds it to `r`.
+        node = self.node({"const": 1}, "$dynamicRef", "#x")
+        named = {"$id": "http://e/n", "$defs": {"y": {"$dynamicAnchor": "x"}}, **node}
+        root = {"$id": "http://e/r", "$dynamicAnchor": "x", "$ref": "http://e/n"}
+        self.checked(root, {"http://e/n": named})
+
+    def test_of_a_registered_keyword(self):
+        keywords = {"x-in": Keyword("number", lambda number, of: number in of)}
+        self.checked(self.node({"type": "number", "x-in": [1]}), keywords=keywords)
+
+    def test_a_part_found_twice_is_copied_once(self):
+        # One object at two places is one copy at both, and a value that is neither an array
+        # nor an object, as an annotation may hold, is kept as it is.
+        part, note = {"type": "integer"}, (1, 2)
+        copy = schema_module._copied({"a": part, "b": [part], "x-note": note}, {})
+        assert copy["a"] is copy["b"][0]
+        assert copy["a"] == part
+        assert copy["a"] is not part
+        assert copy["x-note"] is note
+
+
 def test_a_schema_read_whole_and_to_complement_is_one_of_each():
     compiler = Compiler({})
     for schema in (True, False, {"type": "string", "minLength": 1}, {"minLength": 1}, {"x": 1}):

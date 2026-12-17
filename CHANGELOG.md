@@ -6,6 +6,12 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.0.16] - 2026-12-17
+
+A release of one repair to 0.0.15: the guide's line that names the keyword a failure comes from
+answers on a schema whose `$dynamicRef` the dynamic scope resolves. Every schema compiles to the set
+it compiles to in 0.0.15, and every relation answers alike.
+
 ### Fixed
 
 - `Compiler.located` and `Compiler.keywords_failed` raised an internal exception, `_DynamicScope`,
@@ -781,7 +787,8 @@ A release of the user guide, with no change to the compiler: every schema compil
   records. Of the containment test suite's 10890 questions, 7048 are proven, 3560 refuted,
   246 undecided and 36 refused.
 
-[Unreleased]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.15...HEAD
+[Unreleased]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.16...HEAD
+[0.0.16]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.15...v0.0.16
 [0.0.15]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.14...v0.0.15
 [0.0.14]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.13...v0.0.14
 [0.0.13]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.12...v0.0.13

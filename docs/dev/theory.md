@@ -10,7 +10,7 @@ translation reads the specification through.
 
 A citation is a key and a place, `(Attouche et al. 2024, §4.2)`, as
 [the rule for citing a paper](writing.md#citing-a-paper) says, and the place is the number the copy in the
-table below prints.
+table below prints, which the ledger reads where the papers are at hand.
 
 Each claim ends in a tag. **LOAD-BEARING**: code here implements the result. **DEVIATION**: the
 code departs from its source on purpose, and the claim names the cost. Each is followed by an
@@ -25,6 +25,7 @@ table and the package to each other.
 |---|---|---|---|
 | Attouche et al. 2022 | L. Attouche, M.-A. Baazizi, D. Colazzo, G. Ghelli, C. Sartiani, S. Scherzinger. Witness generation for JSON Schema. PVLDB 15(13), 4002-4014, 2022 | the published article | [doi:10.14778/3565838.3565852](https://doi.org/10.14778/3565838.3565852) |
 | Attouche et al. 2024 | L. Attouche, M.-A. Baazizi, D. Colazzo, G. Ghelli, C. Sartiani, S. Scherzinger. Validation of modern JSON Schema: formalization and complexity. PACMPL 8(POPL), Article 49, 2024 | the published article | [doi:10.1145/3632891](https://doi.org/10.1145/3632891) |
+| Frisch et al. 2008 | A. Frisch, G. Castagna, V. Benzaken. Semantic subtyping: dealing set-theoretically with function, union, intersection, and negation types. JACM 55(4), Article 19, 2008 | the published article | [doi:10.1145/1391289.1391293](https://doi.org/10.1145/1391289.1391293) |
 
 ## The keyword-wise semantics
 
@@ -87,6 +88,19 @@ same subschema. **[DEVIATION: counts-by-predicate]**
 IMPLEMENTED-BY: schema.py::_contains
 
 HELD-BY: test_a_count_is_decided_as_the_lists_holding_it_say, test_a_relation_the_sets_beside_the_predicate_settle, test_two_schemas_asking_one_count_or_one_name_hold_one_predicate, test_a_count_no_list_fails_asserts_nothing
+
+## Values spelled out
+
+**A schema spelling its values out is inside another where each value is.** One set lies inside
+another exactly where no value of the first lies outside the second (Frisch et al. 2008, §4.1), so
+the membership of each value decides a relation whose subject lists finitely many, the pairs
+valgebra leaves undecided on a predicate among them. `constants` returns the values of a `const`, an
+`enum` and a union of either, the ones its `type` admits, and None for any other schema, whose
+values it does not enumerate. **[LOAD-BEARING: values-spelled-out]**
+
+IMPLEMENTED-BY: schema.py::constants
+
+HELD-BY: test_a_finite_set_is_related_by_the_membership_of_each_value, test_the_values_a_schema_spells_out
 
 ## Failures
 

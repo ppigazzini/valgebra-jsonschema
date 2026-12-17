@@ -170,7 +170,8 @@ reading, on [the performance page](../performance.md), and what it measured and 
 **Papers and theorems.** Every item the diff adds or changes that implements a numbered result
 cites it by key and place, and [the theory page](theory.md) names the item under the claim, as
 [citing a paper](writing.md#citing-a-paper) says. No check sees a citation that is missing, so
-the diff is read for one. `tests/test_theory_ledger.py` holds the citations to the page:
+the diff is read for one. `tests/test_theory_ledger.py` holds the citations to the page, and each
+place to the paper where the papers are at hand, which they are in no lane:
 
 ```bash
 git diff "v$LAST" -- valgebra_jsonschema

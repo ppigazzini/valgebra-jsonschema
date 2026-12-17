@@ -4,7 +4,7 @@
     uv run python tools/corpus.py --json docs/studies/jsonschemabench.json
     uv run python tools/corpus.py --check docs/studies/jsonschemabench.json
 
-The corpus is JSONSchemaBench (Geng et al., 2025; MIT): 9558 schemas from GitHub, the JSON
+The corpus is JSONSchemaBench (Geng et al. 2025, MIT): 9558 schemas from GitHub, the JSON
 Schema Store, Kubernetes, Snowplow, the Washington Post and function-calling data. It is
 fetched at a pinned commit into ``results/``, which is not committed, and never vendored.
 

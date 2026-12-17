@@ -4,7 +4,7 @@
     uv run python tools/containment.py --json docs/studies/containment.json
     uv run python tools/containment.py --check docs/studies/containment.json
 
-The suite is the JSON Schema containment test suite (Attouche et al., 2021; MIT): pairs of
+The suite is the JSON Schema containment test suite (Attouche et al. 2021, MIT): pairs of
 schemas generated from the JSON-Schema-Test-Suite, each labeling whether the first is a
 subset of the second, the converse, or both. It is fetched at a pinned commit into
 ``results/``, which is not committed, and never vendored. Drafts 2020-12, 7, 6 and 4 are

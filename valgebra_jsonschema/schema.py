@@ -4149,10 +4149,10 @@ def constants(schema: object) -> list[Any] | None:
     branch lists under JSON's equality; ``false`` admits none. A ``type`` beside them keeps
     the listed values of its kinds, the schema being the meet of the two: the spelling
     pydantic writes for a ``Literal``, ``{"type": "string", "enum": [...]}``. A finite set
-    lies inside another exactly where each of its values does, so membership relates such a
-    schema to any other, predicates included [FCB08, §4.1]: every leaf answers a value's spellings
-    alike, and the compiler's predicates answer from the value alone. A draft-04 ``const``
-    is an annotation, so the document `upgrade` returns is the one to read.
+    lies inside another exactly where each of its values does (Frisch et al. 2008, §4.1), so
+    membership relates such a schema to any other, predicates included: every leaf answers a
+    value's spellings alike, and the compiler's predicates answer from the value alone. A
+    draft-04 ``const`` is an annotation, so the document `upgrade` returns is the one to read.
     """
     if not isinstance(schema, dict):
         return [] if schema is False else None

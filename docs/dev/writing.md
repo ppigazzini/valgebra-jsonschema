@@ -162,6 +162,14 @@ place, a key the table does not list or a row nothing cites, an `IMPLEMENTED-BY:
 no item or one citing none of its claim's works, a citing item no claim names, and a `HELD-BY:`
 name that is no test all fail.
 
+It holds the form over every tracked file of the kinds its `READ` names: a place outside a
+citation, a statement spelled out, an `et al.` with no year after it and a label in brackets all
+fail. A work named whole, as `(Geng et al. 2025, MIT)`, gives no place, and the table need not
+list it. And it holds each place to the paper: the section or the statement cited is one the
+paper's text prints at the opening of a line, so a wrong number fails. The papers are not
+redistributed, so that half skips in a clone and in CI: run the ledger where the papers are,
+before the push of a citation. No check reads whether the place says what the clause claims.
+
 ## Commit messages
 
 A commit states what the change does and what it measures. Same standard as everything

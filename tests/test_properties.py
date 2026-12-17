@@ -235,6 +235,23 @@ def test_below_reads_a_dynamic_reference_under_the_scope_its_path_entered(sub):
     assert checked > 100
 
 
+@pytest.mark.parametrize("sub", _DYNAMIC_SUBS, ids=json.dumps)
+def test_a_compile_reads_a_dynamic_reference_under_the_scope_its_path_entered(sub):
+    # python-jsonschema is the oracle. A `not` and a branch of a `oneOf` compile apart from the
+    # object around them: a scope kept from there on would hold no resource entered before, and
+    # bind the holder's own anchor.
+    rng, refused = random.Random(f"compiled:{json.dumps(sub)}"), 0
+    values = [*SCALARS, {"a": 1}, [1], ["a"], *(_value(rng) for _ in range(10))]
+    for outer, inner in itertools.permutations(_ANCHORED, 2):
+        schema = _dynamic(outer, inner, sub)
+        oracle, compiled = jsonschema.Draft202012Validator(schema), Compiler(schema).compile(schema)
+        for value in values:
+            held = oracle.is_valid({"t": {"sub": value}})
+            assert compiled.is_valid({"t": {"sub": value}}) is held, (schema, value)
+            refused += not held
+    assert 0 < refused < 12 * len(values), refused
+
+
 def test_below_holds_what_a_valid_instance_of_the_dynamic_reference_cases_holds():
     # The suite's `dynamicRef.json`, Appendix C's tree and strict tree among its cases.
     documents, checked, refused = remotes(REMOTES), 0, []

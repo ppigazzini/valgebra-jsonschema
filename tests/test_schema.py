@@ -3218,6 +3218,31 @@ def test_a_walk_meeting_no_dynamic_reference_leaves_its_compiler_compiling_one()
     assert not compiled.is_valid({"next": 1})
 
 
+def test_a_walk_back_to_the_root_reads_it_under_the_scope_the_path_entered():
+    # The holder's document holds the root itself, so a path through it ends on the root, and a
+    # `$dynamicRef` there reads the holder's anchor, the outermost binding `m` (draft 2020-12,
+    # section 8.2.3.2). Read from the document's top the root binds `leaf`'s.
+    uri = "https://example.com/"
+    root = {
+        "$id": f"{uri}root",
+        "properties": {"t": {"$ref": "holder"}, "v": {"$dynamicRef": "leaf#m"}},
+    }
+    holder = {
+        "$id": f"{uri}holder",
+        "$defs": {"m": {"$dynamicAnchor": "m", **_INT}},
+        "properties": {"x": root},
+    }
+    leaf = {"$id": f"{uri}leaf", "$defs": {"m": {"$dynamicAnchor": "m", **_STR}}}
+    documents = {f"{uri}holder": holder, f"{uri}leaf": leaf}
+    inside = Compiler(root, documents=documents).below(("t", "x"))
+    top = Compiler(root, documents=documents).below(())
+    compiled = Compiler(root, documents=documents).compile(root)
+    for value, held in (({"v": 1}, True), ({"v": "a"}, False)):
+        assert inside.is_valid(value) is held
+        assert compiled.is_valid({"t": {"x": value}}) is held
+        assert top.is_valid(value) is compiled.is_valid(value) is not held
+
+
 def test_below_reads_a_step_neither_a_key_nor_an_item_as_narrowing_nothing():
     # The path's type admits a key or `ITEM` alone; a caller's other step reads no keyword as
     # naming it, so the set stays the upper bound every value lies under.

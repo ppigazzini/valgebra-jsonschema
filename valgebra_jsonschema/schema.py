@@ -482,7 +482,66 @@ def _shared(
 
     Two validators are equal where their normal forms are, and equal ones denote one set.
     """
-    return _SHARED.setdefault((test, sets, beside), test(lambda: sets, *beside))
+    made = sets[0].is_valid if test is _in_it else test(lambda: sets, *beside)
+    return _SHARED.setdefault((test, sets, beside), made)
+
+
+def _built_once(read: Sequence[tuple[Validator[Any], Callable[[], Validator[Any]]]]) -> _Sets:
+    """Return the sets of ``read``, got at the first call and kept for every call after.
+
+    A set holding the placeholder of a fixpoint is compiled at the first check that asks for
+    it (`Compiler.compile_closed`), and every check asks for each, so the getters are read
+    once, not at each value. Two threads that find none kept both read them, and a getter
+    hands each the set it compiled first.
+    """
+    built: tuple[Validator[Any], ...] | None = None
+
+    def parts() -> Sequence[Validator[Any]]:
+        nonlocal built
+        if built is None:
+            built = tuple(get() for _, get in read)
+        return built
+
+    return parts
+
+
+def _in_it(parts: _Sets) -> Callable[[Any], bool]:
+    """Return the test of a value in the one set given."""
+
+    def held(value: object) -> bool:
+        return parts()[0].is_valid(value)
+
+    return held
+
+
+class _Opened:
+    """What a compiler keeps for the sets a fixpoint being built leaves open."""
+
+    __slots__ = ("copies", "edges", "reached", "texts")
+
+    def __init__(self) -> None:
+        #: Each array and object of the documents beside its copy (`Compiler.compile_closed`).
+        self.copies: dict[int, tuple[object, Any]] = {}
+        #: Each schema a reference names beside its text, by its identity, and what references
+        #: reach, by the ones it begins at (`Compiler._source`).
+        self.texts: dict[int, tuple[object, str | None]] = {}
+        self.reached: dict[frozenset[tuple[str, str]], frozenset[object] | None] = {}
+        #: The references in a node's subtree that name a schema, each with the base it
+        #: resolves against, by the node and the base URI around it (`Compiler._edges_under`).
+        self.edges: dict[_Target, tuple[object, tuple[tuple[str, str], ...]]] = {}
+
+
+def _text(document: object) -> str | None:
+    """Return ``document`` written as JSON, one text for one JSON value, None for no JSON value.
+
+    An annotation may hold any object. JSON writes a tuple as an array and a key that is no
+    string as one, so what reads back as another value has no text.
+    """
+    try:
+        text = json.dumps(document, sort_keys=True)
+    except (TypeError, ValueError):
+        return None
+    return text if json.loads(text) == document else None
 
 
 #: The kinds of JSON values, an integer being a number.
@@ -676,7 +735,6 @@ class Compiler:
         "_by_clauses",
         "_by_predicate",
         "_claimed_twice",
-        "_copies",
         "_done",
         "_dynamic",
         "_dynamic_in",
@@ -686,6 +744,7 @@ class Compiler:
         "_indexed",
         "_located",
         "_open",
+        "_opened",
         "_outlines",
         "_placed",
         "_recursive",
@@ -786,7 +845,7 @@ class Compiler:
         self._recursive: dict[_Target, bool] = {}
         #: What the references in a node's subtree name (`_named_under`), by the node and the
         #: base URI around it, with the node held.
-        self._subtree_references: dict[_Target, tuple[object, list[tuple[object, str]]]] = {}
+        self._subtree_references: dict[_Target, tuple[object, _Named]] = {}
         #: What each reference names from a base URI, and the base around it (`_locate`): one
         #: schema for the whole compile, as the document compiled names its own URI before
         #: `_index` runs and after.
@@ -839,8 +898,16 @@ class Compiler:
         #: identity a target is found by, and its size (`_sizes`).
         self._alike: dict[_Key, _Built] = {}
         self._exact: dict[_Key, _Built] = {}
-        #: Each array and object of the documents beside its copy (`compile_closed`).
-        self._copies: dict[int, tuple[object, Any]] = {}
+        #: What the sets a fixpoint being built leaves open read (`_held_open`): most compiles
+        #: build none of them, and make none of it.
+        self._opened: _Opened | None = None
+
+    @property
+    def _held_open(self) -> _Opened:
+        """Return what the sets a fixpoint being built leaves open read, made at the first."""
+        if self._opened is None:
+            self._opened = _Opened()
+        return self._opened
 
     @property
     def base(self) -> str:
@@ -1612,16 +1679,12 @@ class Compiler:
         self.opaque.add("$ref")
         if kept is not None:
             self.compiled += kept[2]
-            return intersection(JSON, opaque(object, kept[1].is_valid))
-        mark = len(self._used)
+            return intersection(JSON, opaque(object, _shared(_in_it, (kept[1],), ())))
         self._bases.append(base)
         try:
-            built, get = self.compile_closed(schema)
+            return intersection(JSON, opaque(object, self.shared(_in_it, [schema])))
         finally:
             self._bases.pop()
-        if len(self._used) == mark:
-            return intersection(JSON, opaque(object, built.is_valid))
-        return intersection(JSON, opaque(object, lambda value: get().is_valid(value)))
 
     def _entering(self, uri: str) -> _Scope:
         """Return the dynamic scope with the resource at ``uri`` entered.
@@ -1695,7 +1758,7 @@ class Compiler:
         built = self.compile(schema)
         if len(self._used) == mark:
             return built, lambda: built
-        copies, base = self._copies, self._bases[-1]
+        copies, base = self._held_open.copies, self._bases[-1]
         root, part = _copied(self.root, copies), _copied(schema, copies)
         documents = {uri: _copied(read, copies) for uri, read in self.documents.items()}
         keywords, dynamic = dict(self.keywords), self._dynamic_scope
@@ -1733,15 +1796,80 @@ class Compiler:
 
         valgebra relates a predicate to itself and to no other, and tells two apart by the
         object they are. Two schemas asking one test of equal sets hold one callable, so they
-        are the one set they denote, where each would be a predicate of its own. A set holding
-        the placeholder of a fixpoint being built is another at each compile (`compile_closed`), and
-        its test is made anew.
+        are the one set they denote, where each would be a predicate of its own.
+        """
+        return self.shared_beside(test, schemas, *beside)[0]
+
+    def shared_beside(
+        self, test: _Test, schemas: Sequence[object], *beside: object
+    ) -> tuple[Callable[[Any], bool], list[Validator[Any]]]:
+        """Return `shared` of ``schemas`` and the sets they compile to.
+
+        A set holding the placeholder of a fixpoint being built is another at each compile
+        (`compile_closed`), and the test of one is found by what the set is read from, where
+        that is told (`_source`).
         """
         mark = len(self._used)
         read = [self.compile_closed(schema) for schema in schemas]
+        sets = [built for built, _ in read]
         if len(self._used) == mark:
-            return _shared(test, tuple(built for built, _ in read), beside)
-        return test(lambda: [get() for _, get in read], *beside)
+            return _shared(test, tuple(sets), beside), sets
+        made = test(_built_once(read), *beside)
+        if (source := self._source(schemas)) is not None:
+            made = _SHARED.setdefault((test, source, beside), made)
+        return made, sets
+
+    def _source(self, schemas: Sequence[object]) -> tuple[object, ...] | None:
+        """Return all that the sets of ``schemas`` are read from here, or None where it is not told.
+
+        A schema's set is read from its text, the base URI around it, the formats that assert,
+        and the schema each reference in it names, read the same way. So two of one source are one
+        set, whatever else their documents hold. Each reference stands beside what it names: two
+        documents may hold the same schemas and name them the other way round. A ``$dynamicRef``
+        under the dynamic scope reads every resource entered, and a registered keyword asks
+        the caller's code, so a set read with either has no source told here.
+        """
+        if self._dynamic_scope or self.keywords:
+            return None
+        base = self._bases[-1]
+        begun = frozenset(edge for schema in schemas for edge in self._edges_under(schema, base))
+        reached = self._held_open.reached
+        if begun not in reached:
+            reached[begun] = self._reached(begun)
+        read = (*map(_text, schemas), reached[begun])
+        return None if None in read else (self.assert_format, base, *read)
+
+    def _reached(self, begun: Iterable[tuple[str, str]]) -> frozenset[object] | None:
+        """Return each reference reached from ``begun``, beside its target's text and base."""
+        found: dict[tuple[str, str], object] = {}
+        stack, texts = [*begun], self._held_open.texts
+        while stack:
+            edge = stack.pop()
+            if edge not in found:
+                node, around = self._locate(*edge)
+                if id(node) not in texts:
+                    texts[id(node)] = node, _text(node)
+                if (text := texts[id(node)][1]) is None:
+                    return None
+                found[edge] = text, around
+                stack += self._edges_under(node, around)
+        return frozenset(found.items())
+
+    def _edges_under(self, node: object, base: str) -> tuple[tuple[str, str], ...]:
+        """Return each reference in ``node``'s subtree that names a schema, with its base URI.
+
+        A set's source reads them (`_source`), and they are found once a compile, as
+        `_named_under` finds what they name.
+        """
+        key, every = (id(node), base), self._held_open.edges
+        if (kept := every.get(key)) is None:
+            edges = []
+            for reference, around in _references(node, base):
+                with contextlib.suppress(Unsupported):
+                    self._locate(reference, around)
+                    edges.append((reference, around))
+            kept = every[key] = (node, tuple(edges))
+        return kept[1]
 
     def past_references(self, schema: object) -> object:
         """Return the schema a chain of ``$ref`` with nothing but annotations beside them names.
@@ -2042,7 +2170,7 @@ class Compiler:
         )
         # What `_read_root`, `_reaches_itself` and `_named_under` read.
         again._recursive, again._subtree_references = self._recursive, self._subtree_references
-        again._root_read, again._copies = self._root_read, self._copies
+        again._root_read, again._opened = self._root_read, self._held_open
         # What valgebra answered of two sets is true of them whoever compiled them.
         again.asked = self.asked
         # Compiled in a dynamic scope, a set is one the compile that starts without it, and
@@ -2062,7 +2190,7 @@ class Compiler:
         again.patterns = {text: set(named) for text, named in self.patterns.items()}
         return again
 
-    def _named_under(self, node: object, base: str) -> list[tuple[object, str]]:
+    def _named_under(self, node: object, base: str) -> _Named:
         """Return each schema a reference in ``node``'s subtree names, with the base around it.
 
         Each is listed once and found once a compile: every target's walk reads the subtrees the
@@ -2070,7 +2198,7 @@ class Compiler:
         """
         key = (id(node), base)
         if (kept := self._subtree_references.get(key)) is None:
-            named = []
+            named: _Named = []
             for reference, around in _references(node, base):
                 with contextlib.suppress(Unsupported):
                     named.append(self._locate(reference, around))
@@ -2782,6 +2910,8 @@ class Compiler:
 
 #: A schema to compile, by its node and the base URI around it.
 _Target: TypeAlias = tuple[int, str]
+#: The schema each reference names, beside the base around it.
+_Named: TypeAlias = list[tuple[object, str]]
 
 
 class _Item:
@@ -4473,13 +4603,13 @@ def _one_of_by_count(c: Compiler, branches: list[object]) -> Validator[Any]:
     spelling writes each once and counts the branches that hold a value.
     """
     c.opaque.add("oneOf")
-    closed = [c.compile_closed(sub) for sub in branches]
-    held = [get for _, get in closed]
+    one, sets = c.shared_beside(_in_one_at_most, branches)
+    return intersection(union(*sets), opaque(object, one))
 
-    def one(value: object) -> bool:
-        return sum(get().is_valid(value) for get in held) <= 1
 
-    return intersection(union(*(built for built, _ in closed)), opaque(object, one))
+def _in_one_at_most(parts: _Sets) -> Callable[[Any], bool]:
+    """Return the test of a value in no two of the sets given."""
+    return lambda value: sum(part.is_valid(value) for part in parts()) <= 1
 
 
 def _not(c: Compiler, s: dict[str, Any]) -> Validator[Any]:

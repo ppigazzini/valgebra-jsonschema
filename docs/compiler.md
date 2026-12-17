@@ -272,8 +272,14 @@ predicates: membership is exact, and a relation that has to look inside one answ
 valgebra relates a predicate to itself and to no other. `uniqueItems` is one callable in every
 schema, and a fractional `multipleOf` one per step, so `{"uniqueItems": true}` compiled twice is
 proved below itself. The predicates of `minContains`, `maxContains`, `propertyNames` and
-`patternProperties` read the sets their subschemas compile to, and two schemas asking one of them
-of equal sets hold one callable, as long as either is held.
+`patternProperties`, and in a schema past valgebra's limit those of `oneOf` and `$ref`, read the
+sets their subschemas compile to, and two schemas asking one of them of equal sets hold one
+callable, as long as either is held. Inside a `$ref` that reaches itself those sets are not built
+yet, and the sets are equal where what they are read from is: the text of the subschemas, the base
+URI around them, the formats that assert, and the same of every schema their references reach. An
+edit elsewhere in either document leaves them equal. A part reading the dynamic scope, a
+registered keyword or an annotation that is no JSON value is a predicate of its own at each
+compile.
 
 A schema and its `not` hold every value between them and none in common, whatever predicate the
 schema reads. valgebra folds neither, since a predicate of its callers' may answer one value two

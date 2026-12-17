@@ -15,6 +15,18 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   the schema was compiled with 1. It is compiled from a copy made with the schema. A keyword
   registered with `Keyword` is given a copy of its value too, where it was given the document's own.
 
+### Changed
+
+- A schema compiled twice is proved below itself whatever it holds, and one past valgebra's limit
+  or counting inside a `$ref` that reaches itself is related to an edit of it made elsewhere. The
+  predicates of a `oneOf` and a `$ref` read past the limit, and those of `contains`,
+  `propertyNames` and `patternProperties` inside such a `$ref`, were functions of their own at each
+  compile, which no relation tells equal. Each of the 9543 schemas of JSONSchemaBench that compile
+  is now a subset of its second compile, where twelve were left undecided. `cityjson.min.schema.json`
+  with a property added is decided both ways in 0.7 ms, where it was left undecided after 2.2 s, and
+  26 of the 6312 questions of the edits study are undecided where 28 were. A part that reads the
+  dynamic scope, a registered keyword or an annotation that is no JSON value is undecided still.
+
 ## [0.0.16] - 2026-12-17
 
 A release of one repair to 0.0.15: the guide's line that names the keyword a failure comes from

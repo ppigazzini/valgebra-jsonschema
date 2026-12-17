@@ -294,8 +294,8 @@ named.
   `test_a_reading_takes_over_each_set_it_would_build_alike`,
   `test_a_reading_handed_sets_is_the_one_read_anew`,
   `test_each_fallback_reads_the_root_and_its_references_once`). `cloudformation.schema.json`
-  compiles in 3,760 million instructions, and 5,272 with each way building its own sets;
-  `service-schema.json` in 368, and 720. A way that would be refused at the same node is passed
+  compiles in 4,350 million instructions, and 5,883 with each way building its own sets;
+  `service-schema.json` in 377, and 729. A way that would be refused at the same node is passed
   over (`test_a_way_the_refused_compile_cannot_tell_apart_is_passed_over`).
 - **A refusal comes before the work.** The nodes of an `enum` or a `const` are counted, by a bound
   first and one at a time only past it, before any is built (`_within_budget`, `TestNodeBudget`):
@@ -335,7 +335,11 @@ named.
 - **One question has one callable.** valgebra relates a predicate to itself alone, so
   `uniqueItems` is one function in every schema, a step one for each fraction, and a count of equal
   subschemas one while a schema holds it (`_unique`, `_multiples`, `Compiler.shared`,
-  `test_two_schemas_asking_one_count_or_one_name_hold_one_predicate`).
+  `test_two_schemas_asking_one_count_or_one_name_hold_one_predicate`). Inside a fixpoint being
+  built, where the sets are not there to compare, a count is one by the text it is read from and
+  the schemas that text reaches (`Compiler._source`, `TestAPartInsideAFixpoint`).
+  `cityjson.min.schema.json` and itself with a property added are related both ways in 0.7 ms, and
+  left undecided after 2.2 s with a function made at each compile.
 - **A schema past valgebra's limit keeps its membership.** It is read by predicate, which costs
   relations and no answer about a value ([what is opaque](compiler.md#opaque-keywords)).
 

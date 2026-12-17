@@ -2176,6 +2176,28 @@ def test_a_set_compiled_for_a_callback_is_the_one_built_now():
     assert get() is built
 
 
+def test_a_set_compiled_again_for_a_callback_is_compiled_once(monkeypatch):
+    # A `oneOf` counted at membership reads its branches as sets, and the one reaching the root
+    # holds the placeholder of the fixpoint being built: it is compiled again the first time its
+    # getter is read, and every later read hands that set back.
+    one_of = {"oneOf": [{"$ref": "#"}, _INT, {"minimum": 2}]}
+    schema = {"type": "object", "properties": {"k": one_of}}
+    read: list[tuple[Validator[Any], Callable[[], Validator[Any]]]] = []
+    compile_closed = Compiler.compile_closed
+
+    def recorded(self: Compiler, part: object) -> tuple[Validator[Any], Callable[[], Any]]:
+        read.append(compile_closed(self, part))
+        return read[-1]
+
+    monkeypatch.setattr(Compiler, "compile_closed", recorded)
+    Compiler(schema, by_predicate=True).compile(schema)
+    # A getter read compiles again, and records what that compile reads.
+    (get,) = [get for built, get in list(read) if get() is not built]
+    compiled = len(read)
+    assert get() is get()
+    assert len(read) == compiled
+
+
 def _emptied(value: Any) -> None:
     """Take every key and item from the objects and arrays of ``value``, the innermost first."""
     if isinstance(value, (dict, list)):
@@ -2760,6 +2782,22 @@ def test_a_reference_naming_nothing_leaves_the_others_read_for_a_cycle():
     s = compile_schema({"$defs": {"t": t}, "$ref": "#/$defs/t"})
     assert s.is_valid({"n": {"n": {}}})
     assert not s.is_valid({"n": 1})
+
+
+def test_a_reference_naming_nothing_leaves_a_hidden_part_its_source():
+    # The `oneOf` counted at membership reaches the root, so its test is found by what its
+    # branches are read from; the string under `default` looks like a reference and names
+    # nothing, and is no part of that.
+    one_of = {
+        "oneOf": [
+            {"$ref": "#"},
+            {"type": "integer", "default": {"$ref": "#/nowhere"}},
+            {"minimum": 2},
+        ]
+    }
+    schema = {"type": "object", "properties": {"k": one_of}}
+    s = Compiler(schema, by_predicate=True).compile(schema)
+    assert [s.is_valid(v) for v in ({"k": 1}, {"k": 3}, {"k": {"k": 3}})] == [True, False, True]
 
 
 def test_a_format_read_by_predicate_is_named_as_the_opaque_keyword():
@@ -4343,6 +4381,140 @@ class TestWhatAPredicateLeavesDecided:
         assert len(schema_module._SHARED) < 300
 
 
+class TestAPartInsideAFixpoint:
+    """Two parts a fixpoint leaves open are one predicate where all they are read from is equal."""
+
+    @staticmethod
+    def counted(leaf: object, count: int = 2, tree: str = "#/$defs/tree") -> dict[str, Any]:
+        """Return the arrays holding ``count`` elements that are a tree or a ``leaf``."""
+        return {"contains": {"anyOf": [{"$ref": tree}, leaf]}, "minContains": count}
+
+    def tree(self, leaf: object, **defs: Any) -> dict[str, Any]:
+        """Return the objects whose ``k`` is `counted` of such an object and a ``leaf``.
+
+        The predicate counting them stands inside the fixpoint, which its set leaves open.
+        """
+        fields = {"k": self.counted({"$ref": "#/$defs/leaf"})}
+        defs = {"tree": {"type": "object", "properties": fields}, "leaf": leaf, **defs}
+        return {"$ref": "#/$defs/tree", "$defs": defs}
+
+    @staticmethod
+    def one_set(left: Validator[Any], right: Validator[Any]) -> bool:
+        """Return whether the two are one set, as `==` and each relation say alike."""
+        equal = left == right
+        assert (left.relation_to(right) == "subset") is equal
+        assert (right.relation_to(left) == "subset") is equal
+        return equal
+
+    def apart(self, one: Validator[Any], other: Validator[Any], leaf: object) -> None:
+        """Hold ``leaf``, a leaf of ``other`` alone, to be one there while ``one`` is held.
+
+        Two lists of three elements each: no set beside the predicate settles either.
+        """
+        value = {"k": [leaf, {"k": [leaf, leaf, None]}, None]}
+        assert not one.is_valid(value)
+        assert other.is_valid(value)
+        assert not self.one_set(one, other)
+
+    def test_a_schema_is_below_its_second_compile(self):
+        assert self.one_set(*(compile_schema(self.tree({"const": 1})) for _ in range(2)))
+
+    def test_what_no_reference_of_the_part_reaches_is_read_by_none(self):
+        # An edit elsewhere leaves the part as it was, and so does the order of its keys.
+        kept = compile_schema(self.tree({"const": 1, "title": "t"}))
+        edited = self.tree({"title": "t", "const": 1}, unread={})
+        edited["$defs"]["tree"]["properties"]["u"] = {"maxLength": 1}
+        narrower = compile_schema({**edited, "properties": {"v": False}})
+        assert narrower.relation_to(compile_schema(edited)) == "subset"
+        assert self.one_set(kept, compile_schema(self.tree({"title": "t", "const": 1}, unread={})))
+
+    def test_the_parts_of_a_schema_past_the_limit_are_found_the_same_way(self):
+        # A definition checked by its own set, and a `oneOf` counted, inside the fixpoint.
+        one = {"oneOf": [{"type": "array", "items": {"$ref": "#"}}, {"maxItems": 1}]}
+        roots = [{"properties": {"a": {"$ref": "#/$defs/d"}}, "$defs": {"d": one}} for _ in "12"]
+        sets = [Compiler(root, by_predicate=True).compile(root) for root in roots]
+        assert self.one_set(*sets)
+        for s in sets:
+            assert s.is_valid({"a": [1, 2]})
+            assert not any(s.is_valid({"a": v}) for v in ([], [1, {"a": []}]))
+
+    @pytest.mark.parametrize(
+        ("leaf", "held"),
+        # Python finds 1 and True equal, and JSON does not.
+        [({"const": True}, True), ({"const": "1"}, "1"), ({"$ref": "#/$defs/leaf2"}, 2)],
+    )
+    def test_another_leaf_is_another_set(self, leaf, held):
+        leaves = ({"const": 1}, leaf)
+        roots = [self.tree({"$ref": "#/$defs/by"}, by=by, leaf2={"const": 2}) for by in leaves]
+        self.apart(*map(compile_schema, roots), held)
+
+    def test_two_references_that_trade_targets_are_another_set(self):
+        # Each document holds the same schemas under the same names, the other way round.
+        pair = {"type": "array", "prefixItems": [{"$ref": f"#/$defs/{n}"} for n in "ab"]}
+        sets = [self.tree(pair, a=a, b=b) for a, b in ((_INT, _STR), (_STR, _INT))]
+        self.apart(*map(compile_schema, sets), ["x", 1])
+
+    def test_the_documents_beside_the_root_are_read(self):
+        root = self.tree({"$ref": "http://e/x"})
+        kept, other = (compile_schema(root, documents={"http://e/x": x}) for x in (_INT, _STR))
+        self.apart(kept, other, "x")
+        beside = {"http://e/x": _INT, "http://e/unread": _STR}
+        assert self.one_set(kept, compile_schema(root, documents=beside))
+
+    def test_the_base_a_target_stands_under_is_read(self):
+        # Both documents name `x` from both bases, and `leaf` from one: the base is the difference.
+        fields = {n: {"$id": f"http://{n}/", "$ref": "x"} for n in "ab"}
+        documents = {"http://a/x": _INT, "http://b/x": _STR}
+        sets = []
+        for base in "ab":
+            root = self.tree({"$ref": "#/$defs/at/in"}, at={"$id": f"http://{base}/"})
+            root["$defs"]["at"]["in"] = {"$ref": "x"}
+            root["$defs"]["tree"]["properties"] |= fields
+            sets.append(compile_schema(root, documents=documents))
+        self.apart(*sets, "x")
+
+    def test_the_formats_that_assert_are_read(self):
+        root = self.tree({"format": "uint8", "type": "integer"})
+        self.apart(compile_schema(root, assert_format=True), compile_schema(root), 256)
+
+    def test_two_parts_of_one_document_are_told_apart(self):
+        # Each field's part reaches the same schemas: by its count, by its own text, and by the
+        # base it stands under, each alone the difference.
+        counted = functools.partial(self.counted, tree="http://r/")
+        fields: dict[str, Any] = {"two": counted(_INT), "three": counted(_INT, 3)}
+        fields |= {"text": counted(_STR)}
+        fields |= {n: {"$id": f"http://{n}/", **counted({"$ref": "x"})} for n in ("int", "str")}
+        root = {"$id": "http://r/", "type": "object", "properties": fields}
+        s = compile_schema(root, documents={"http://int/x": _INT, "http://str/x": _STR})
+        lists = [[1, 1, None], ["a", "a", None], [1, 1, 1, None]]
+        for name, held in (
+            ("two", [True, False, True]),
+            ("three", [False, False, True]),
+            ("text", [False, True, False]),
+            ("int", [True, False, True]),
+            ("str", [False, True, False]),
+        ):
+            assert [s.is_valid({"text": [{name: v}, "a", None]}) for v in lists] == held
+
+    def test_a_part_whose_source_is_not_told_is_a_predicate_of_its_own(self):
+        # An annotation no JSON text writes, in the part or under a reference from it, a
+        # registered keyword, and a name the dynamic scope binds.
+        keyed = self.tree({"const": 1, "default": {1: "a key no JSON object has"}})
+        held = self.tree({"const": 1, "default": {1}})
+        own = self.tree({})
+        own["$defs"]["tree"]["properties"]["k"] = self.counted({"const": 1, "default": {1}})
+        scoped: dict[str, Any] = {"$dynamicAnchor": "x"}
+        scoped["properties"] = {"k": {"contains": {"$dynamicRef": "#x"}, "minContains": 2}}
+        scoped["$defs"] = {"other": {"$id": "http://e/o", "$dynamicAnchor": "x"}}
+        keywords = {"x-one": Keyword("number", lambda number, _: number == 1)}
+        for root, registered in (
+            *((root, {}) for root in (keyed, held, own, scoped)),
+            (self.tree({}), keywords),
+        ):
+            sets = [Compiler(root, keywords=registered).compile(root) for _ in range(2)]
+            assert not self.one_set(*sets)
+
+
 class TestASchemaBesideItsNot:
     """A set and its complement are every value together and share none, past a predicate too."""
 
@@ -5064,6 +5236,17 @@ class TestPastTheLimit:
             assert [s.is_valid(v) for v in ("a", "", 1)] == [True, False, False]
             with pytest.raises(ValidationError, match="is_valid"):
                 s.validate(1)
+
+    def test_a_reference_read_as_a_predicate_is_one_however_its_set_was_built(self):
+        # The set a compile before this one built is the set compiled anew, so the two
+        # readings test it by one predicate, and each is below the other.
+        root = {"$defs": {"t": {"type": "string", "maxLength": 3}}, "$ref": "#/$defs/t"}
+        first = Compiler(root)
+        first.compile(root)
+        kept = first.replace(by_clauses=False, by_predicate=True).compile(root)
+        anew = Compiler(root, by_clauses=False, by_predicate=True).compile(root)
+        assert kept.relation_to(anew) == "subset"
+        assert anew.relation_to(kept) == "subset"
 
     @pytest.mark.parametrize(("by_clauses", "by_predicate"), [(True, True), (False, False)])
     def test_a_reading_with_more_sets_takes_over_none(self, by_clauses, by_predicate):

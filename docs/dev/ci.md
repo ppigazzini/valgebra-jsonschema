@@ -56,13 +56,17 @@ line of a function calls no mutant of it, so it could not catch one.
 **A cache hides what it keeps from the sweep.** mutmut runs the chosen tests once in its own
 process and forks each mutant's run from it, so a cache those tests filled answers in the mutant's
 run before the mutated code is reached. `_ecma` keeps each pattern's translation by its text: a
-pattern that only `compile_schema` asks for is translated before any mutant exists, and under
-none. A function behind a cache is held by tests that call it directly, as the tables of
+pattern that only `compile_schema` asks for is translated before any mutant exists, and under none.
+A function behind a cache is held by tests that call it directly, as the tables of
 `TestEcmaDialect` in `tests/test_schema.py` call `ecma`, and a survivor in one is read against
-those tests before it is argued as equivalent. No test empties a cache the run shares: mutmut
-hands the clean run its tests as a set, in an order each process draws anew, so a mutant reached
-only through an emptied cache would be caught or survive by where the emptying fell in that order.
-A test of the cache reads a fresh one of the same kind around the function it keeps.
+those tests before it is argued as equivalent. `_SHARED` keeps the callable of a part a fixpoint
+leaves open by the text it is read from, and `typing` keeps that callable alive past the test that
+made it, so a set compiled again at membership is compiled by the getter of the first compile:
+every test reads a table of its own (`tests/conftest.py`), and a mutant's run compiles its own
+sets. No test empties a cache the run shares: mutmut hands the clean run its tests as a set, in an
+order each process draws anew, so a mutant reached only through an emptied cache would be caught or
+survive by where the emptying fell in that order. A test of the cache reads a fresh one of the same
+kind around the function it keeps.
 
 **A push sweeps what it changes.** `mutants plan` lists the functions the diff changes against
 the base `tools/change_base.py` names (`tools/code_changes.py`), and the four `mutants K` shards

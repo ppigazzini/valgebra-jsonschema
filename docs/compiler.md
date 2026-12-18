@@ -110,7 +110,10 @@ A schema whose `$schema` names draft 2019-09, draft-07, draft-06 or draft-04 is 
 drafts ignore, but for `definitions` and `$defs`; and a keyword the draft does not know is
 dropped, since it reads it as an annotation: `prefixItems`, `minContains` or
 `dependentRequired` written into any of them, `if`, `then` and `else` in draft-06, and
-`const`, `contains` and `propertyNames` in draft-04 too. Draft-04 also writes
+`const`, `contains` and `propertyNames` in draft-04 too. A keyword dropped that draft 2020-12
+reads as an assertion, `maximum` beside a `$ref` or `prefixItems` among them, is recorded in
+`Compiler.ignored` where its schema object is compiled, as a keyword outside the vocabularies
+is. Draft-04 also writes
 `exclusiveMinimum` and `exclusiveMaximum` as flags on `minimum` and `maximum`, and `$id`
 as `id`; both are rewritten. An older `$id` whose fragment is a plain name, `#foo`, names its
 schema object as `$anchor` does, and is rewritten to one. Only keywords that hold subschemas

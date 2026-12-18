@@ -33,6 +33,10 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   compiler's life, after the first read of where each schema object sits was stopped inside it,
   by a signal or by a second thread asking while the first read: the compiler kept what was read
   so far. It keeps the whole map or nothing, and the next question reads the document again.
+- `Compiler.ignored` named no keyword an older draft ignores: a draft-07 `maximum` beside a `$ref`,
+  which caps nothing as the draft says, or a `prefixItems` written into draft-07, was dropped by
+  `upgrade` without a record, where a keyword misspelled in draft 2020-12 is recorded. Each one
+  draft 2020-12 would read as an assertion is recorded where its schema object is compiled.
 - A `Compiler` kept every location `at` and `located` walked, so one asked about the failures of a
   recursive schema grew with the values asked: 2.57 MiB over 4,000 refused values nested 20 levels
   deep. It keeps the locations that enter no reference's target twice, as many as the document's

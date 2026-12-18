@@ -433,5 +433,7 @@ recorded in `ignored`.
 
 **`compile_with_fallbacks` reads draft 2020-12.** It compiles the document as given, so an older
 one goes through `upgrade(document, older(document))` first, which `compile_schema` does itself.
+`ignored` then also holds each keyword the draft ignores that 2020-12 would assert: a `maximum`
+beside a draft-07 `$ref` caps nothing there, as the draft says, and is named.
 A `$defs` entry no reference names is never compiled, so a keyword in it is neither recorded nor
 checked.

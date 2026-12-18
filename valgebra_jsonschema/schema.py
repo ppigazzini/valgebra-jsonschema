@@ -820,7 +820,8 @@ class Compiler:
         self._beside_a_kind = _KIND_AND_FORMAT if self.assert_format is False else _KIND_ALONE
         self.opaque: set[str] = set()
         #: Keywords outside draft 2020-12's vocabularies, which it says to treat as
-        #: annotations: they assert nothing, and each one met is recorded here.
+        #: annotations, and those an older draft ignores that `upgrade` dropped (`_Dropped`):
+        #: they assert nothing, and each one met is recorded here.
         self.ignored: set[str] = set()
         #: The schema's texts of each pattern compiled whole, by the text valgebra was given
         #: for it, which a failure names; `reworded` names the failure by the schema's text.
@@ -1279,10 +1280,19 @@ class Compiler:
         embedded resource reads that resource's ``$defs``, not the root's. Any other object
         reads from the root's base.
         """
-        if isinstance(schema, dict) and (built := self._at_once(schema)) is not None:
-            return built
-        if schema is True:
+        # Most schemas are plain objects, and the one test of their type passes them.
+        if type(schema) is dict:
+            if (built := self._at_once(schema)) is not None:
+                return built
+        elif schema is True:
             return JSON
+        elif isinstance(schema, dict):
+            # `upgrade` writes a subclass that names the keywords its draft ignores, and a
+            # caller may pass a subclass of its own.
+            if type(schema) is _Dropped:
+                self.ignored |= schema.dropped
+            if (built := self._at_once(schema)) is not None:
+                return built
         # A compile under way reads its subschemas under its own bases, and this frame is one
         # of each level a deep schema nests: only a call starting one asks where it sits, and a
         # schema object inside one asks nothing `_parts` answers.
@@ -1330,7 +1340,7 @@ class Compiler:
         except ValueError as exc:
             raise _past_valgebras_limit(exc) from exc
 
-    def _at_once(self, schema: dict[str, Any]) -> Validator[Any] | None:
+    def _at_once(self, schema: dict[Any, Any]) -> Validator[Any] | None:
         """Return the set of a schema object of one ``type`` or one ``$ref``, or None for another.
 
         Most schema objects of a document are one of the two beside annotations. The set of a
@@ -1439,7 +1449,7 @@ class Compiler:
         if not self._indexed:
             self._index(self.root)
 
-    def _compile_object(self, schema: dict[str, Any]) -> tuple[list[object], bool]:
+    def _compile_object(self, schema: dict[Any, Any]) -> tuple[list[object], bool]:
         self.compiled += 1
         read = _checked(schema)
         self._shaped[id(schema)] = schema
@@ -5346,7 +5356,9 @@ def upgrade(schema: object, draft: int = 7) -> object:
     as draft 2020-12's ``$anchor`` does, and is written as one; any other fragment names
     nothing a reference resolves to. Only the keywords that hold subschemas are descended
     into: a property named ``items`` is a name, not a keyword. A keyword holding a value of
-    the wrong shape is copied as it is, for the compiler's shape check to name.
+    the wrong shape is copied as it is, for the compiler's shape check to name. A schema
+    object a keyword was dropped from that draft 2020-12 would read as an assertion carries
+    its name, and a compiler records it in `Compiler.ignored` where it compiles the object.
 
     Draft 2019-09 differs less: a ``$ref`` keeps its siblings, ``dependencies`` is left for the
     compiler to read, and the array ``items`` is the one change of meaning, beside its
@@ -5371,17 +5383,47 @@ def _upgrade(schema: object, draft: int, *, resource: bool = False) -> object:
         schema = _upgrade_draft4(schema)
     out: dict[str, Any] = {}
     unknown = _UNKNOWN[draft]
+    dropped: list[str] | None = None
     for key, value in schema.items():
         # `_upgrade_items` reads `additionalItems` beside the `items` it qualifies; alone, it
         # says nothing.
         if key in unknown or key == "additionalItems":
+            if key in unknown or not isinstance(schema.get("items"), list):
+                dropped = dropped or []
+                dropped.append(key)
             continue
         if key in _REWRITTEN:
             _rewrite(out, schema, key, draft, resource=resource)
         else:
             # Most keywords hold a value whose meaning no draft changed.
             out[key] = value
-    return out
+    # Most objects drop nothing, and are returned as built.
+    return out if dropped is None else _kept(out, dropped)
+
+
+class _Dropped(dict[str, Any]):
+    """A schema object `upgrade` wrote, and the keywords its draft ignores that it dropped.
+
+    Each one asserts where draft 2020-12 reads it: a sibling of an older draft's ``$ref``, or
+    a keyword a later draft added. `Compiler.compile` records them in `Compiler.ignored` where
+    it compiles the object, as it records a keyword outside the vocabularies, so a bound the
+    draft ignores is named where one misspelled is.
+    """
+
+    __slots__ = ("dropped",)
+
+    def __init__(self, kept: dict[str, Any], dropped: frozenset[str]) -> None:
+        super().__init__(kept)
+        self.dropped = dropped
+
+
+def _kept(out: dict[str, Any], dropped: Iterable[str]) -> dict[str, Any]:
+    """Return ``out``, carrying the keywords of ``dropped`` that are no annotation."""
+    # Most are annotations beside a `$ref`. The test reads each of the few against the many
+    # names, where a difference from them would read every name.
+    if ANNOTATIONS.issuperset(dropped):
+        return out
+    return _Dropped(out, frozenset(dropped) - ANNOTATIONS)
 
 
 def _rewrite(
@@ -5433,7 +5475,15 @@ def _upgrade_ref(schema: dict[str, Any], draft: int) -> dict[str, Any]:
     for key in ("definitions", "$defs"):
         if isinstance(schema.get(key), dict):
             out[key] = {k: _upgrade(v, draft) for k, v in schema[key].items()}
-    return out
+    # Most references stand alone, or beside the definitions kept, and most others beside
+    # annotations alone.
+    if len(schema) == len(out) or _BESIDE_REF.issuperset(schema):
+        return out
+    return _kept(out, [key for key in schema if key not in out])
+
+
+#: The keywords of a reference an older draft reads, and those that assert nothing beside it.
+_BESIDE_REF = ANNOTATIONS | {"$ref"}
 
 
 def _upgrade_draft4(schema: dict[str, Any]) -> dict[str, Any]:

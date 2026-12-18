@@ -4720,6 +4720,45 @@ class TestDraft7:
         )
         assert s.is_valid({"x": 5})
 
+    @pytest.mark.parametrize("draft", ["04", "06", "07"])
+    def test_a_keyword_the_draft_ignores_is_recorded_as_ignored(self, draft: str):
+        # Each keyword `upgrade` drops that would assert in draft 2020-12 is recorded where
+        # the object holding it is compiled, as one outside the vocabularies is: a sibling of
+        # a `$ref`, a keyword a later draft added, and `additionalItems` beside no array. An
+        # annotation beside a `$ref` is not, nor a keyword in a definition never compiled.
+        schema = {
+            "$schema": f"http://json-schema.org/draft-{draft}/schema#",
+            "definitions": {
+                "speed": {"type": "number"},
+                "unread": {"$ref": "#/definitions/speed", "minimum": 1},
+            },
+            "properties": {
+                "speed": {"$ref": "#/definitions/speed", "maximum": 0.5, "description": "m/s"},
+                "path": {"items": {}, "additionalItems": False, "maxContains": 1},
+            },
+        }
+        upgraded = upgrade(schema, int(draft))
+        compiler, admits = compile_with_fallbacks(upgraded, upgraded, nesting_read=True)
+        assert compiler.ignored == {"maximum", "additionalItems", "maxContains"}
+        assert admits.is_valid({"speed": 9})
+
+    def test_beside_an_array_of_items_only_a_later_keyword_is_ignored(self):
+        # `additionalItems` beside an array of `items` asserts in draft 7 and is read as
+        # 2020-12's `items`; `maxContains` beside it is still a later draft's keyword.
+        upgraded = upgrade(
+            {"items": [{"type": "integer"}], "additionalItems": False, "maxContains": 1}, 7
+        )
+        compiler, admits = compile_with_fallbacks(upgraded, upgraded, nesting_read=True)
+        assert compiler.ignored == {"maxContains"}
+        assert admits.is_valid([1])
+        assert not admits.is_valid([1, 2])
+
+    def test_an_object_that_dropped_only_annotations_is_a_plain_dict(self):
+        # Only a keyword that asserts in 2020-12 is carried; the rest is JSON as `upgrade` wrote it.
+        upgraded = upgrade({"properties": {"a": {"$ref": "#", "title": "a"}}}, 7)
+        assert isinstance(upgraded, dict)
+        assert type(upgraded["properties"]["a"]) is dict
+
     def test_a_property_named_like_a_keyword_is_a_name(self):
         s = compile_schema(
             {

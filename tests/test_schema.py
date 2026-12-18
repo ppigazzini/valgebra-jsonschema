@@ -6305,6 +6305,33 @@ class TestLocated:
         assert compiler.at("/properties/pos/$ref/maximum") == {"$id": "joint", "maximum": 1.5}
         assert walks == ["/properties/pos/$ref/maximum"]
 
+    def test_a_read_of_the_places_stopped_halfway_keeps_none(self, monkeypatch: pytest.MonkeyPatch):
+        # The map of places is kept whole or not at all: a read stopped inside it, by a
+        # signal or another thread asking first, leaves the next `located` a map to read.
+        schema = {
+            "$id": "https://example.com/s",
+            "properties": {"y": {"$ref": "#/$defs/d0"}},
+            "$defs": {f"d{i}": {"properties": {"x": {"type": "integer"}}} for i in range(50)},
+        }
+        compiler = Compiler(schema)
+        with pytest.raises(ValidationError) as refused:
+            compiler.compile(schema).validate({"y": {"x": "a"}})
+        escaped, calls = schema_module._escaped, itertools.count()
+
+        def stopped(key: str) -> str:
+            if next(calls) == 20:
+                raise KeyboardInterrupt
+            return escaped(key)
+
+        monkeypatch.setattr(schema_module, "_escaped", stopped)
+        with pytest.raises(KeyboardInterrupt):
+            compiler.at("/properties/y/$ref/properties/x/type")
+        monkeypatch.undo()
+        located = compiler.located(refused.value.errors[0], {"y": {"x": "a"}})
+        assert located["absoluteKeywordLocation"] == (
+            "https://example.com/s#/$defs/d0/properties/x/type"
+        )
+
     @staticmethod
     def _located_dict(schema: object, value: object) -> dict[str, object]:
         compiler = Compiler(schema)

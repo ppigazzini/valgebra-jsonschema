@@ -2487,10 +2487,12 @@ class Compiler:
         by its identity, wherever the reference named it from. A reference may name an object
         inside a value no keyword reads as a schema, as `default`'s, and its location is
         written as any other's (draft 2020-12, section 12.3.2): it is placed in the resource
-        around the value, since an `$id` inside the value is a value, not a keyword.
+        around the value, since an `$id` inside the value is a value, not a keyword. The map
+        is kept once it is whole, as `_arounds` keeps its own, so a read stopped halfway keeps
+        none of it.
         """
         if self._placed is None:
-            self._placed = {}
+            placed: dict[int, tuple[str, str]] = {}
             # Each node, its base and pointer, and whether a keyword reads it as a schema.
             pending: list[tuple[object, str, str, bool]] = [(self.root, self._root_base, "", True)]
             while pending:
@@ -2502,7 +2504,7 @@ class Compiler:
                     continue
                 if schema and "$id" in node and node is not self.root:
                     base, pointer = _within(base, node), ""
-                self._placed[id(node)] = (base, pointer)
+                placed[id(node)] = (base, pointer)
                 for key, value in node.items():
                     at = f"{pointer}/{_escaped(key)}"
                     if schema and (key in _ONE or key in _ONE_BESIDE):
@@ -2515,6 +2517,7 @@ class Compiler:
                         pending += [(v, base, f"{at}/{i}", True) for i, v in enumerate(value)]
                     else:
                         pending.append((value, base, at, False))
+            self._placed = placed
         return self._placed
 
     def _applying(

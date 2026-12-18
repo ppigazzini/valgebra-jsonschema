@@ -27,6 +27,13 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   26 of the 6312 questions of the edits study are undecided where 28 were. A part that reads the
   dynamic scope, a registered keyword or an annotation that is no JSON value is undecided still.
 
+### Fixed
+
+- `Compiler.located` wrote no `absoluteKeywordLocation` for a reference's target, for the
+  compiler's life, after the first read of where each schema object sits was stopped inside it,
+  by a signal or by a second thread asking while the first read: the compiler kept what was read
+  so far. It keeps the whole map or nothing, and the next question reads the document again.
+
 ## [0.0.16] - 2026-12-17
 
 A release of one repair to 0.0.15: the guide's line that names the keyword a failure comes from

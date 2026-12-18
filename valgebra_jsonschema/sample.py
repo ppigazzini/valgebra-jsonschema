@@ -29,6 +29,10 @@ _ALPHABET = string.ascii_letters + string.digits + "_-@."
 #: and a draw that long costs gigabytes; deciding a cell needs no such value.
 _LONGEST_STRING = 4096
 _LONGEST_LIST = 16
+#: The chance of each of two outcomes a draw holds alike: a boolean, an optional key.
+_EVEN_ODDS = 0.5
+#: The chance an open-ended repeat draws long, past a length bound set elsewhere.
+_LONG_ODDS = 0.2
 
 
 class Sampler:
@@ -64,18 +68,13 @@ class Sampler:
                 found.append(value)
         return found
 
-    def _value(self, schema: object, depth: int) -> Any:  # noqa: C901, PLR0911, PLR0912
+    def _value(self, schema: object, depth: int) -> Any:
         rng = self.rng
         # `true`, `false` and any other schema that is no object draw one of each kind alike.
         if not isinstance(schema, dict):
             return rng.choice([None, True, 0, 1.5, "a", [], {}])
         if isinstance(schema.get("$ref"), str) and schema["$ref"].startswith("#/"):
-            try:
-                node = self.compiler.resolve(schema["$ref"])
-            except Unsupported:
-                return None
-            beside = {k: v for k, v in schema.items() if k != "$ref"}
-            return self._value(_conjoin(node, beside), depth - 1) if depth > 0 else None
+            return self._referenced(schema, depth)
         if "const" in schema:
             return schema["const"]
         if "enum" in schema:
@@ -93,17 +92,30 @@ class Sampler:
         if isinstance(kinds, list) and not kinds:
             # Members naming no kind in common: the conjunction is empty, and nothing is drawn.
             return None
-        kind = rng.choice(kinds) if isinstance(kinds, list) else kinds
-        if kind == "boolean":
-            return rng.random() < 0.5  # noqa: PLR2004
-        if kind in {"integer", "number"}:
-            return self._number(schema, integer=kind == "integer")
-        if kind == "string":
-            return self._string(schema)
-        if kind == "array":
-            return self._array(schema, depth)
-        if kind == "object":
-            return self._object(schema, depth)
+        return self._of_kind(schema, rng.choice(kinds) if isinstance(kinds, list) else kinds, depth)
+
+    def _referenced(self, schema: dict[str, Any], depth: int) -> Any:
+        """Draw from the schema a local ``$ref`` names, conjoined with the keywords beside it."""
+        try:
+            node = self.compiler.resolve(schema["$ref"])
+        except Unsupported:
+            return None
+        beside = {k: v for k, v in schema.items() if k != "$ref"}
+        return self._value(_conjoin(node, beside), depth - 1) if depth > 0 else None
+
+    def _of_kind(self, schema: dict[str, Any], kind: object, depth: int) -> Any:
+        """Draw a value of the one ``kind`` from what ``schema`` bounds of it."""
+        match kind:
+            case "boolean":
+                return self.rng.random() < _EVEN_ODDS
+            case "integer" | "number":
+                return self._number(schema, integer=kind == "integer")
+            case "string":
+                return self._string(schema)
+            case "array":
+                return self._array(schema, depth)
+            case "object":
+                return self._object(schema, depth)
         # `null`, and a kind no reading above names, draws None.
         return None
 
@@ -119,7 +131,7 @@ class Sampler:
         step = schema.get("multipleOf")
         if isinstance(step, int) and step > 0:
             value -= value % step
-        if integer or self.rng.random() < 0.5:  # noqa: PLR2004
+        if integer or self.rng.random() < _EVEN_ODDS:
             return value
         # Past the float range an integer has no non-integral neighbor to draw.
         return value + 0.5 if abs(value) < 2**1023 else value
@@ -156,7 +168,7 @@ class Sampler:
         required = [key for key in schema.get("required", []) if isinstance(key, str)]
         out: dict[str, Any] = {}
         for key, sub in props.items():
-            if key in required or (depth > 0 and self.rng.random() < 0.5):  # noqa: PLR2004
+            if key in required or (depth > 0 and self.rng.random() < _EVEN_ODDS):
                 out[key] = self._value(sub, depth - 1)
         for key in required:
             if key not in out:
@@ -206,15 +218,13 @@ def _conjoin(first: object, second: object) -> object:
     return out
 
 
-def _met(key: str, mine: Any, theirs: Any) -> Any:  # noqa: PLR0911
+def _met(key: str, mine: Any, theirs: Any) -> Any:
     """Return the value of keyword ``key`` holding what both its values hold, or ``mine``."""
     if key == "type":
         return _kinds(mine, theirs)
     if key in _SUBSCHEMA:
         return _both(mine, theirs)
-    if key in _LOWER | _UPPER:
-        if not (_is_number(mine) and _is_number(theirs)):
-            return mine
+    if key in _LOWER | _UPPER and _is_number(mine) and _is_number(theirs):
         return max(mine, theirs) if key in _LOWER else min(mine, theirs)
     if isinstance(mine, dict) and isinstance(theirs, dict) and key == "properties":
         return {k: _both(mine.get(k), theirs.get(k)) for k in {**mine, **theirs}}
@@ -440,7 +450,7 @@ def _count(body: str, i: int, rng: random.Random | None = None) -> tuple[int, in
     length bound elsewhere -- an e-mail address longer than a subject may be -- get drawn.
     """
     if i < len(body) and body[i] in "+*?":
-        if body[i] != "?" and rng is not None and rng.random() < 0.2:  # noqa: PLR2004
+        if body[i] != "?" and rng is not None and rng.random() < _LONG_ODDS:
             return (*rng.choice([(130, 130), (210, 210)]), i + 1)
         return {"+": (1, 4), "*": (0, 4), "?": (0, 1)}[body[i]] + (i + 1,)
     count = _COUNT.match(body, i)

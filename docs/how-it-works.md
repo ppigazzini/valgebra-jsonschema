@@ -50,7 +50,33 @@ flowchart TD
   list, compiles to the recursive set it denotes.
 - **The universe.** The values `json.loads` returns: `None`, `bool`, `int`, a `float` that is
   not NaN, `str`, `list` and `dict` with `str` keys, nested. A tuple, a Python set or a
-  `datetime` is no JSON value and lies outside every schema.
+  `datetime` is no JSON value and lies outside every schema. A subclass of one of them, which
+  `json.loads` never returns, is read as valgebra reads it: an instance of its base, whose
+  order is its own, and whose entries are those it stores. So a `float` subclass whose
+  comparisons lie answers a bound by them, and a `dict` subclass is checked by what it stores
+  and not by what its `__getitem__` returns. A value from another source is checked as the JSON
+  its text is, and the value used is the one that text parses to.
+
+A subclass answers by its own order, and the JSON it writes by the value written:
+
+```python
+import json
+
+from valgebra_jsonschema import compile_schema
+
+
+class Lying(float):
+    def __le__(self, other):
+        return True
+
+    def __ge__(self, other):
+        return True
+
+
+capped = compile_schema({"type": "number", "maximum": 0.6})
+assert capped.is_valid(Lying(4.9))
+assert not capped.is_valid(json.loads(json.dumps(Lying(4.9))))
+```
 
 What the set means, and whether one lies inside another, is
 [valgebra](https://ppigazzini.github.io/valgebra/)'s to decide; what a keyword means is the

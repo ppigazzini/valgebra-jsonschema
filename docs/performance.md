@@ -52,6 +52,9 @@ level or behind `functools.cache`.
 **Ask one `Compiler` every question about one document.** It keeps what it read: where each
 reference points, the sets built, the pairs of branches compared. Reading what eight keys hold
 with `below` takes 372,000 instructions on one compiler and 474,000 on a new one for each key.
+A compiler answers one thread at a time, since a question compiles on stacks it holds: a server
+answering in a pool of threads keeps one compiler a thread, in a `threading.local`, or a lock
+around one.
 
 **Write a keyword so a set reads it.** A predicate runs Python for each value it is asked.
 

@@ -721,6 +721,10 @@ class Compiler:
     A reference is compiled as a `valgebra.recursive` fixpoint over its target, so a
     schema that names itself (a tree, a linked list) compiles to the recursive set it
     denotes rather than looping. A target is compiled once and reused.
+
+    A compiler answers one thread at a time: a question compiles on stacks the compiler
+    holds, the base URI around the schema read among them, so two threads asking at once
+    may each read the other's.
     """
 
     # More attributes than CPython keeps in an object itself: a slot is read at its place, where

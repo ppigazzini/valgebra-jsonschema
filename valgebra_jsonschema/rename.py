@@ -151,43 +151,48 @@ def _rename(schema: object, to: dict[str, str]) -> object:
     return out
 
 
-def _keyword(keyword: str, value: Any, to: dict[str, str]) -> Any:  # noqa: PLR0911 - one arm a keyword
+def _keyword(keyword: str, value: Any, to: dict[str, str]) -> Any:  # noqa: PLR0912 - one arm a keyword
     """Rename what `keyword` names of the instance its schema reads."""
-    name = lambda key: to.get(key, key)  # noqa: E731 - one reading, named for its arms
     if keyword in _NAME_FREE:
         return value
     if keyword in _SAME_INSTANCE:
         return _rename(value, to)
     if keyword in _SAME_INSTANCE_LISTS:
         return [_rename(branch, to) for branch in value]
-    if keyword == "properties":
-        return {name(key): sub for key, sub in value.items()}
-    if keyword == "required":
-        return [name(key) for key in value]
-    if keyword == "dependentRequired":
-        return {name(key): [name(other) for other in keys] for key, keys in value.items()}
-    if keyword == "dependentSchemas":
-        return {name(key): _rename(sub, to) for key, sub in value.items()}
-    if keyword == "dependencies":
-        return {
-            name(key): [name(other) for other in sub] if isinstance(sub, list) else _rename(sub, to)
-            for key, sub in value.items()
-        }
-    if keyword == "const":
-        return _renamed_object(value, to)
-    if keyword == "enum":
-        return [_renamed_object(member, to) for member in value]
-    if keyword == "propertyNames":
-        return _renamed_names(value, to)
-    if keyword == "patternProperties" and not value:
-        return value
-    reason = (
-        "names keys by a pattern, which a renaming does not read"
-        if keyword == "patternProperties"
-        else "is a keyword a renaming does not read"
-    )
-    message = f"`{keyword}` {reason}"
-    raise Unsupported(message)
+    match keyword:
+        case "properties":
+            renamed = {to.get(key, key): sub for key, sub in value.items()}
+        case "required":
+            renamed = [to.get(key, key) for key in value]
+        case "dependentRequired":
+            renamed = {
+                to.get(key, key): [to.get(other, other) for other in keys]
+                for key, keys in value.items()
+            }
+        case "dependentSchemas":
+            renamed = {to.get(key, key): _rename(sub, to) for key, sub in value.items()}
+        case "dependencies":
+            renamed = {
+                to.get(key, key): [to.get(other, other) for other in sub]
+                if isinstance(sub, list)
+                else _rename(sub, to)
+                for key, sub in value.items()
+            }
+        case "const":
+            renamed = _renamed_object(value, to)
+        case "enum":
+            renamed = [_renamed_object(member, to) for member in value]
+        case "propertyNames":
+            renamed = _renamed_names(value, to)
+        case "patternProperties" if not value:
+            renamed = value
+        case "patternProperties":
+            message = f"`{keyword}` names keys by a pattern, which a renaming does not read"
+            raise Unsupported(message)
+        case _:
+            message = f"`{keyword}` is a keyword a renaming does not read"
+            raise Unsupported(message)
+    return renamed
 
 
 def _renamed_object(value: object, to: dict[str, str]) -> object:

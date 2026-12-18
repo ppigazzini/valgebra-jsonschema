@@ -122,10 +122,13 @@ def test_a_keyword_a_renaming_cannot_follow_is_refused(schema: dict[str, Any], s
 
 
 def test_a_key_the_renaming_does_not_name_keeps_its_name() -> None:
+    # Every keyword naming keys holds one the renaming leaves, as a key and as a member.
     schema = {
         "properties": {"a": {}, "c": {}},
         "required": ["c"],
-        "dependentRequired": {"c": ["a"]},
+        "dependentRequired": {"c": ["a", "d"]},
+        "dependentSchemas": {"c": {}},
+        "dependencies": {"c": ["d"], "d": {}},
         "const": {"c": 1},
         "enum": [{"a": 1, "c": 2}],
         "anyOf": [{"propertyNames": {"const": "c"}}, {"propertyNames": {"enum": ["a", "c"]}}],
@@ -133,7 +136,9 @@ def test_a_key_the_renaming_does_not_name_keeps_its_name() -> None:
     assert renamed(schema, {"a": "x"}) == {
         "properties": {"x": {}, "c": {}},
         "required": ["c"],
-        "dependentRequired": {"c": ["x"]},
+        "dependentRequired": {"c": ["x", "d"]},
+        "dependentSchemas": {"c": {}},
+        "dependencies": {"c": ["d"], "d": {}},
         "const": {"c": 1},
         "enum": [{"x": 1, "c": 2}],
         "anyOf": [{"propertyNames": {"const": "c"}}, {"propertyNames": {"enum": ["x", "c"]}}],

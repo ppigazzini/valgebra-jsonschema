@@ -44,6 +44,17 @@ gives the verdict the specification gives. A keyword it cannot translate raises
   uv run python tools/containment.py --check docs/studies/containment.json
   ```
 
+- **An ECMAScript engine**, Node's `RegExp`, for `pattern`. `tools/ecma.py --record` asks it
+  whether each pattern the vendored suites name, and one written for each construct the
+  translation reads, finds a match in each of the texts drawn for it, and writes the texts and
+  answers; `tests/test_ecma.py` holds the compiler to every answer and to the patterns it
+  refuses, with no Node needed. With Node and the corpus at hand, `tools/ecma.py --corpus` asks
+  the same of the corpus's 2471 patterns, and the compiler reads none of them otherwise:
+
+  ```bash
+  uv run python tools/ecma.py --corpus
+  ```
+
 - **The `jsonschema` package**, pinned in the development group, as a second
   implementation: `tests/test_properties.py` compares membership on 400 random schemas
   and 25 random values each, over the keywords whose meaning the two share exactly, and holds

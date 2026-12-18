@@ -253,7 +253,7 @@ FAMILIES: Mapping[str, tuple[Validator[Any], Validator[Any], frozenset[str]]] = 
 
 def _number(*bounds: object) -> Validator[Any]:
     """Return the integers and the floats under every one of ``bounds``, ``bool`` left out."""
-    return intersection(union(Annotated[(int, *bounds)], Annotated[(float, *bounds)]), NOT_BOOL)
+    return intersection(union(Annotated[int, *bounds], Annotated[float, *bounds]), NOT_BOOL)
 
 
 def _constant(value: object) -> Validator[Any]:
@@ -1167,6 +1167,7 @@ class Compiler:
                 if value is not True and not (values and (value, inside) in values):
                     values.append((value, inside))
             if len(values) > 1:
+                # A comprehension: `itertools.starmap` costs more on the few pairs a key holds.
                 read = [self.outline(value, inside) for value, inside in values]
                 one = self.hold(read, hops - 1) if hops else None
                 if one is False:

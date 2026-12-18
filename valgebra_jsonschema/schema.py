@@ -2011,11 +2011,15 @@ class Compiler:
         holding, ``if`` holding with ``then`` or failing with ``else``, a
         ``dependentSchemas`` entry its key present, a ``$ref`` its target's cases; ``not``
         evaluates nothing. An instance may be in several cases, but each holds of branches
-        that hold on it, so the case of every branch that holds evaluates the most, and an
-        ``unevaluated*`` holding on any case holds on that one: the union is exact. ``if``
-        is the exception, its two outcomes evaluating apart, so each states its own. A
-        ``$ref`` that reaches itself at one instance, an ``anyOf`` of more than `_BRANCHES`
-        branches and more than `_EVALUATION_CASES` cases are refused.
+        that hold on it, so the case of every branch that holds covers any two it is in: it
+        holds there and evaluates what either does (Attouche et al. 2026, Def. 10). Through
+        cases so covered, each evaluating what it states, ``unevaluated*`` is pushed exactly
+        (Attouche et al. 2026, Def. 11, §6.6): one holding on any case holds on the covering
+        one, so the union is exact. ``if`` is the exception, its two outcomes evaluating
+        apart, so each states its own. A ``$ref`` that reaches itself at one instance, an
+        ``anyOf`` of more than `_BRANCHES` branches and more than `_EVALUATION_CASES` cases
+        are refused, since eliminating ``unevaluated*`` can need an exponentially larger
+        schema (Attouche et al. 2026, Thm. 1).
         """
         return self._evaluations(schema, self._bases[-1], frozenset(), own=False)
 
@@ -4681,7 +4685,8 @@ def _unevaluated_properties(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
 
     On each case of what the schema evaluates (`Compiler.evaluations`), those keys are the
     ones ``properties`` and ``patternProperties`` would leave to ``additionalProperties``
-    if they named the keys evaluated there: so each case reads as that object group.
+    if they named the keys evaluated there: so each case reads as that object group, the
+    keyword pushed into it (Attouche et al. 2026, §6.6).
     """
     rest = s["unevaluatedProperties"]
     shapes = [
@@ -4706,7 +4711,8 @@ def _unevaluated_items(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
     """Return the arrays whose items no keyword or holding subschema evaluates are in a set.
 
     On each case, those are the items past the evaluated prefix that are in no ``contains``
-    set evaluated there, so each item past it is in the set or in one of those.
+    set evaluated there, so each item past it is in the set or in one of those, the keyword
+    pushed into the case (Attouche et al. 2026, §6.6).
     """
     rest = c.compile(s["unevaluatedItems"])
     shapes: list[Validator[Any]] = []

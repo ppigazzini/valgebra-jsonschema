@@ -25,6 +25,7 @@ table and the package to each other.
 |---|---|---|---|
 | Attouche et al. 2022 | L. Attouche, M.-A. Baazizi, D. Colazzo, G. Ghelli, C. Sartiani, S. Scherzinger. Witness generation for JSON Schema. PVLDB 15(13), 4002-4014, 2022 | the published article | [doi:10.14778/3565838.3565852](https://doi.org/10.14778/3565838.3565852) |
 | Attouche et al. 2024 | L. Attouche, M.-A. Baazizi, D. Colazzo, G. Ghelli, C. Sartiani, S. Scherzinger. Validation of modern JSON Schema: formalization and complexity. PACMPL 8(POPL), Article 49, 2024 | the published article | [doi:10.1145/3632891](https://doi.org/10.1145/3632891) |
+| Attouche et al. 2026 | L. Attouche, M.-A. Baazizi, D. Colazzo, G. Ghelli, S. Klessinger, C. Sartiani, S. Scherzinger. Elimination of annotation dependencies in validation for Modern JSON Schema. Theoretical Computer Science 1063, Article 115645, 2026 | the preprint, arXiv:2503.11288v1 | [doi:10.1016/j.tcs.2025.115645](https://doi.org/10.1016/j.tcs.2025.115645) |
 | Frisch et al. 2008 | A. Frisch, G. Castagna, V. Benzaken. Semantic subtyping: dealing set-theoretically with function, union, intersection, and negation types. JACM 55(4), Article 19, 2008 | the published article | [doi:10.1145/1391289.1391293](https://doi.org/10.1145/1391289.1391293) |
 
 ## The keyword-wise semantics
@@ -88,6 +89,32 @@ same subschema. **[DEVIATION: counts-by-predicate]**
 IMPLEMENTED-BY: schema.py::_contains
 
 HELD-BY: test_a_count_is_decided_as_the_lists_holding_it_say, test_a_relation_the_sets_beside_the_predicate_settle, test_two_schemas_asking_one_count_or_one_name_hold_one_predicate, test_a_count_no_list_fails_asserts_nothing
+
+## What is evaluated
+
+**`unevaluated*` is read case by case, over cases that cover each other.** `unevaluatedProperties`
+and `unevaluatedItems` read what the keywords beside them, and the in-place subschemas that hold,
+evaluate. That is in the subschemas' text and not in their sets, so the keyword is not pushed
+through a logical operator in general (Attouche et al. 2026, §4): `{"properties": {"a": true}}` and
+`{}` are one set, and under an `allOf` beside `"unevaluatedProperties": false` the first admits
+`{"a": 1}` and the second refuses it. The compiler splits a schema object into cases, each the
+subschemas it takes as holding and what they evaluate, reads the keyword on each as
+`additionalProperties` past the keys evaluated there or as `items` past the evaluated prefix, and
+reads the schema as their union. The cases need not exclude each other: an `anyOf` gives one for
+every nonempty set of its branches. Any two cases an instance of the schema is in are covered by
+the case of every subschema holding on it, which holds there and evaluates what either does
+(Attouche et al. 2026, Def. 10), and through cases so covered, each evaluating what it states, the
+keyword is pushed exactly (Attouche et al. 2026, Def. 11, §6.6). An `if` gives two cases no
+instance shares, which need no cover. The paper adds the meet of a pair only where no case covers it
+already (Attouche et al. 2026, §6.4), where the compiler takes every set of branches, and
+eliminating the keyword can need an exponentially larger schema whichever is done (Attouche et al.
+2026, Thm. 1): an `anyOf` of more than `_BRANCHES` branches beside it, a schema of more than
+`_EVALUATION_CASES` cases and a `$ref` reaching itself at one instance are refused.
+**[LOAD-BEARING: evaluation-cases]**
+
+IMPLEMENTED-BY: schema.py::Compiler.evaluations, schema.py::_unevaluated_properties, schema.py::_unevaluated_items
+
+HELD-BY: test_a_key_is_evaluated_where_a_holding_subschema_names_it, test_four_branches_of_an_any_of_beside_unevaluated_properties_are_read, test_sixty_four_cases_are_read, test_a_key_an_if_and_its_branches_evaluate_through_references_is_evaluated, test_every_case_the_compiler_accepts_gets_the_specified_verdict
 
 ## Values spelled out
 

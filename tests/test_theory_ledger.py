@@ -55,6 +55,7 @@ SELF = "tests/test_theory_ledger.py"
 PAPERS = {
     "Attouche et al. 2022": "JSS_Attouche2022_WitnessGenerationJSONSchema_PVLDB",
     "Attouche et al. 2024": "JSS_Attouche2024_ValidationModernJSONSchema_POPL",
+    "Attouche et al. 2026": "JSS_Attouche2025_AnnotationEliminationModernJSONSchema",
     "Frisch et al. 2008": "SST_Frisch2008_SemanticSubtyping_JACM",
 }
 #: The maintainer's notes, which hold the papers. The name is assembled from its pieces, since

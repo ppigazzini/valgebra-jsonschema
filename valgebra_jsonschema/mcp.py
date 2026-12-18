@@ -12,7 +12,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from valgebra_jsonschema._valgebra import Validator
-from valgebra_jsonschema.schema import Unsupported, compile_schema
+from valgebra_jsonschema.errors import Unsupported
+from valgebra_jsonschema.schema import compile_schema
 
 
 @dataclass(frozen=True, slots=True)

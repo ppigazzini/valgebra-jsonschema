@@ -14,7 +14,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from valgebra_jsonschema.schema import Compiler, Unsupported, in_dialect, older, upgrade
+from valgebra_jsonschema.errors import Unsupported
+from valgebra_jsonschema.schema import Compiler, in_dialect, older, upgrade
 
 #: Where the suite serves its ``remotes/`` from, by path below this URI.
 REMOTE = "http://localhost:1234/"

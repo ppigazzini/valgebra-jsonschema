@@ -33,7 +33,8 @@ import jsonschema_rs
 from corpus import CACHE, COMMIT, CORPUS_NAME, METASCHEMAS, fetch
 from jsonschema_rs import canonical
 
-from valgebra_jsonschema.schema import Unsupported, compile_schema, older, upgrade
+from valgebra_jsonschema.errors import Unsupported
+from valgebra_jsonschema.schema import compile_schema, older, upgrade
 from valgebra_jsonschema.study import EditsRow, EditsStudy, dumps, load_edits
 
 SECOND = "jsonschema-rs"

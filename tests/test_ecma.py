@@ -14,7 +14,8 @@ from typing import Any
 
 import pytest
 
-from valgebra_jsonschema.schema import Unsupported, compile_schema
+from valgebra_jsonschema.errors import Unsupported
+from valgebra_jsonschema.schema import compile_schema
 
 DATA = Path(__file__).parent / "data"
 RECORD = json.loads((DATA / "ecma-patterns.json").read_text(encoding="utf-8"))

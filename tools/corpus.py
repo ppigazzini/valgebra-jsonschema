@@ -35,8 +35,9 @@ from typing import Any
 import jsonschema
 from jsonschema_specifications import REGISTRY
 
+from valgebra_jsonschema.errors import Unsupported
 from valgebra_jsonschema.sample import Sampler
-from valgebra_jsonschema.schema import Unsupported, compile_schema, older, upgrade
+from valgebra_jsonschema.schema import compile_schema, older, upgrade
 from valgebra_jsonschema.study import CorpusStudy, CorpusSubset, Refusal, dumps, load_corpus
 
 #: Values no schema's own draw lands on: outside every kind and at the edges of common bounds.

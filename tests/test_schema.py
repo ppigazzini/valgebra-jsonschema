@@ -28,10 +28,12 @@ from valgebra_jsonschema import (
     finite,
     interval,
     length,
+    patterns,
     spellings,
 )
 from valgebra_jsonschema import schema as schema_module
 from valgebra_jsonschema._valgebra import Asked, _meets
+from valgebra_jsonschema.errors import Unsupported
 from valgebra_jsonschema.schema import (
     ANNOTATIONS,
     ARRAY,
@@ -42,7 +44,6 @@ from valgebra_jsonschema.schema import (
     SUPPORTED,
     Compiler,
     Keyword,
-    Unsupported,
     _repeating,
     compile_schema,
     compile_with_fallbacks,
@@ -102,18 +103,18 @@ class TestSemantics:
         """A pattern's translation is kept by its text: one a document names at three keys is
         read once, and one `ecma` refuses is read, and refused, each time it is asked."""
         read: list[str] = []
-        translate = schema_module.ecma
+        translate = patterns.ecma
 
         def counted(pattern):
             read.append(pattern)
             return translate(pattern)
 
-        monkeypatch.setattr(schema_module, "ecma", counted)
+        monkeypatch.setattr(patterns, "ecma", counted)
         # A cache of the same kind around `_ecma`'s own function, empty: the one every other
         # test and each mutant's run reads stays as it was filled.
-        kept = schema_module._ecma
+        kept = patterns._ecma
         fresh = functools.lru_cache(**kept.cache_parameters())(kept.__wrapped__)
-        monkeypatch.setattr(schema_module, "_ecma", fresh)
+        monkeypatch.setattr(patterns, "_ecma", fresh)
         pattern = "^b[0-9]{2}$"
         named = {"properties": {k: {"type": "string", "pattern": pattern} for k in "xyz"}}
         s = compile_schema(named)
@@ -1461,7 +1462,7 @@ class TestUniverse:
         record = {"type": "object", "properties": {"a": {"type": "string"}}, "required": ["a"]}
         assert compile_schema(record) == Validator({"a": str, str: JSON})
         keyed = {"type": "object", "patternProperties": {"^a": {"type": "string"}}}
-        starts = schema_module._search("^a")
+        starts = patterns.search("^a")
         others = intersection(str, complement(starts))
         split = Validator({starts: str, others: JSON})
         assert compile_schema(keyed) == split
@@ -4073,7 +4074,7 @@ class TestEcmaDialect:
         ],
     )
     def test_each_reading_is_written_in_valgebra_s_dialect(self, pattern, written):
-        assert schema_module.ecma(pattern) == written
+        assert patterns.ecma(pattern) == written
 
     @pytest.mark.parametrize(
         ("pattern", "what"),
@@ -4105,7 +4106,7 @@ class TestEcmaDialect:
     def test_each_refusal_names_the_pattern_and_what_it_holds(self, pattern, what):
         said = f"pattern {pattern!r} holds {what}, which ECMA-262 refuses under `u`"
         with pytest.raises(Unsupported, match=f"^{re.escape(said)}$"):
-            schema_module.ecma(pattern)
+            patterns.ecma(pattern)
 
     @pytest.mark.parametrize(
         "pattern",
@@ -4133,13 +4134,13 @@ class TestEcmaDialect:
     def test_the_complement_of_ranges_holds_each_scalar_value_outside_them(self, ranges, outside):
         # Read whole, a negated class is the complement; asked directly, each end of a segment
         # is held or not by one code point.
-        assert schema_module._complement(ranges) == outside
+        assert patterns._complement(ranges) == outside
 
     def test_the_complement_of_ranges_touching_a_segments_ends_holds_no_empty_range(self):
         # Its one caller complements `\d`, `\w` and `\s`, whose ranges touch no end of a scalar
         # segment and no neighbor; these touch the start, each other, and the last code point.
         ranges = ((0, 0x40), (0x41, 0x60), (0xE000, 0x10FFFF))
-        assert schema_module._complement(ranges) == ((0x61, 0xD7FF),)
+        assert patterns._complement(ranges) == ((0x61, 0xD7FF),)
 
 
 def _failed(schema: object, value: object) -> tuple[Compiler, dict[str, object]]:
@@ -5559,7 +5560,7 @@ class TestKeys:
             "patternProperties": {word: {"maxLength": i} for i, word in enumerate(words)},
             "additionalProperties": {"type": "null"},
         }
-        starts = [schema_module._search(word) for word in words]
+        starts = [patterns.search(word) for word in words]
         written = {start: compile_schema({"maxLength": i}) for i, start in enumerate(starts)} | {
             intersection(str, *map(complement, starts)): None
         }
@@ -5576,7 +5577,7 @@ class TestKeys:
                 "additionalProperties": False,
             }
         )
-        assert s == Validator({schema_module._search("^b"): None})
+        assert s == Validator({patterns.search("^b"): None})
 
     def test_two_patterns_of_equal_schemas_are_one_set_of_keys(self):
         keyed = {"patternProperties": {"a": _INT, "b": dict(_INT)}}

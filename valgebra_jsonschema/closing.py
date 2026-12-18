@@ -19,7 +19,8 @@ under a property stays as written, open where it was.
 
 from __future__ import annotations
 
-from valgebra_jsonschema.schema import Unsupported, older, upgrade
+from valgebra_jsonschema.errors import Unsupported
+from valgebra_jsonschema.schema import older, upgrade
 
 
 def closed(schema: object) -> dict[str, object] | bool:

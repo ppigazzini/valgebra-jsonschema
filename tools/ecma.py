@@ -34,8 +34,9 @@ from typing import Annotated, Any
 
 from valgebra import Regex, Validator
 
+from valgebra_jsonschema.errors import Unsupported
 from valgebra_jsonschema.sample import _from_pattern
-from valgebra_jsonschema.schema import Unsupported, compile_schema
+from valgebra_jsonschema.schema import compile_schema
 
 ROOT = Path(__file__).parent.parent
 SUITES = ROOT / "tests" / "data"

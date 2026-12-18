@@ -87,6 +87,6 @@ uv run --no-sync python tools/mutation.py --patterns functions.txt --report muta
 uv run --no-sync python tools/mutation_gate.py --new-only --report mutants.json
 ```
 
-`functions.txt` lists mutmut's patterns, one a line, `valgebra_jsonschema.schema.x_ecma__mutmut_*`
+`functions.txt` lists mutmut's patterns, one a line, `valgebra_jsonschema.patterns.x_ecma__mutmut_*`
 for a function; `--contexts .coverage` narrows the tests as the lanes do, from a coverage file a
 suite run recorded with `--cov-context=test`.

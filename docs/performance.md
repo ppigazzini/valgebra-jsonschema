@@ -129,8 +129,8 @@ too: 1,800 instructions, where 1,400 with `"type": "integer"`. Beside `items`, t
 
 Each technique changes how a set is built or asked, and never the set. A test holds the cheap
 reading to the one it stands for, or counts the work it leaves out. Each lives in
-`valgebra_jsonschema/schema.py` and its tests in `tests/test_schema.py`, where no other file is
-named.
+`valgebra_jsonschema/schema.py`, unless its name carries another module, as `patterns.search`
+does, and its tests in `tests/test_schema.py`, where no other file is named.
 
 ### Checking a value
 
@@ -186,8 +186,8 @@ named.
   one group, so a number is compared with one interval a kind and not once a keyword (`_bounds`,
   `TestOrderBounds`). `50.5` between two bounds takes three quarters of the time.
 - **A pattern is valgebra's to match, never `re`'s.** Its text is written again in valgebra's
-  dialect (`_search`), whose engine reads a text in time linear in its length. The `jsonschema`
-  package searches with `re`, which backtracks: `o90939.json`'s
+  dialect (`patterns.search`), whose engine reads a text in time linear in its length. The
+  `jsonschema` package searches with `re`, which backtracks: `o90939.json`'s
   `^([A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*)*$` refuses 18 letters and a `!` in
   252,000,000 instructions there, four times as many for each two letters more, and in 2,100
   here. 100,000 letters take 777,000
@@ -197,10 +197,10 @@ named.
 
 - **What is built from text alone is kept for the process**: a string, a number, a pattern, its
   translation, a format's language, a reference joined to a base. Each is a least-recently-used
-  cache of 4,096 entries around a function of that text (`_literal_set`, `_number_set`, `_regex`,
-  `_ecma`, `_language`, `_joined`, `test_a_pattern_named_at_many_keys_is_translated_once`). A
-  number's cache is typed, since `1` and `1.0` hash alike. JSONSchemaBench names 17,958 patterns,
-  2,369 of them distinct.
+  cache of 4,096 entries around a function of that text (`_literal_set`, `_number_set`,
+  `patterns._regex`, `patterns._ecma`, `_language`, `_joined`,
+  `test_a_pattern_named_at_many_keys_is_translated_once`). A number's cache is typed, since `1`
+  and `1.0` hash alike. JSONSchemaBench names 17,958 patterns, 2,369 of them distinct.
 - **A set a schema repeats is built once**: the lists that repeat an item, once for each kind of
   item, and the whole of `uniqueItems`, once for each set of repeats (`_twice_each`,
   `_distinct_but`,

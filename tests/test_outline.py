@@ -14,14 +14,8 @@ import pytest
 from valgebra import complement, intersection, nothing, union
 
 from valgebra_jsonschema import schema as schema_module
-from valgebra_jsonschema.schema import (
-    Compiler,
-    Keyword,
-    Unsupported,
-    _Outline,
-    compile_schema,
-    json_key,
-)
+from valgebra_jsonschema.errors import Unsupported
+from valgebra_jsonschema.schema import Compiler, Keyword, _Outline, compile_schema, json_key
 
 #: Each sample an outline tells of, by its bit.
 _SAMPLES: dict[int, Any] = {

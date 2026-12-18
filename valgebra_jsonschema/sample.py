@@ -22,7 +22,8 @@ import string
 from collections.abc import Mapping
 from typing import Any
 
-from valgebra_jsonschema.schema import Compiler, Unsupported, compile_with_fallbacks, json_key
+from valgebra_jsonschema.errors import Unsupported
+from valgebra_jsonschema.schema import Compiler, compile_with_fallbacks, json_key
 
 _ALPHABET = string.ascii_letters + string.digits + "_-@."
 #: The longest string and list a draw builds. Generated schemas bound lengths by 2**31 - 1,

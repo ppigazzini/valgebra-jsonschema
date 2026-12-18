@@ -14,7 +14,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from valgebra_jsonschema.schema import Unsupported
+from valgebra_jsonschema.errors import Unsupported
 
 #: The keywords applying to the instance their schema applies to, each holding one schema.
 _SAME_INSTANCE = frozenset({"not", "if", "then", "else"})

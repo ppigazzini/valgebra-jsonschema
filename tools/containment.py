@@ -35,7 +35,8 @@ from typing import Any
 from jsonschema_specifications import REGISTRY
 
 from valgebra_jsonschema._valgebra import Validator
-from valgebra_jsonschema.schema import Compiler, Unsupported, constants, upgrade
+from valgebra_jsonschema.errors import Unsupported
+from valgebra_jsonschema.schema import Compiler, constants, upgrade
 from valgebra_jsonschema.study import (
     ContainmentRow,
     ContainmentStudy,

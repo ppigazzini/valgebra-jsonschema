@@ -11,7 +11,8 @@ import pytest
 from valgebra import ValidationError, intersection
 
 from valgebra_jsonschema import closed
-from valgebra_jsonschema.schema import ITEM, Compiler, Unsupported, compile_schema, json_key
+from valgebra_jsonschema.errors import Unsupported
+from valgebra_jsonschema.schema import ITEM, Compiler, compile_schema, json_key
 from valgebra_jsonschema.suite import remotes
 
 SUITE = Path(__file__).parent / "data" / "json-schema-test-suite"

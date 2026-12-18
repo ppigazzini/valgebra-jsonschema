@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from valgebra_jsonschema.closing import closed
+from valgebra_jsonschema.errors import Unsupported, UnsupportedDialect
 from valgebra_jsonschema.formats import INTEGER_FORMATS
 from valgebra_jsonschema.mcp import Tool, read_tool
+from valgebra_jsonschema.patterns import ecma
 from valgebra_jsonschema.rename import renamed
 from valgebra_jsonschema.schema import (
     ANNOTATIONS,
@@ -23,15 +25,12 @@ from valgebra_jsonschema.schema import (
     Interval,
     Keyword,
     Length,
-    Unsupported,
-    UnsupportedDialect,
     admitted,
     branches,
     compile_schema,
     compile_with_fallbacks,
     constants,
     dialect,
-    ecma,
     finite,
     interval,
     json_key,

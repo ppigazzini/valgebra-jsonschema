@@ -143,6 +143,8 @@ DRAFT7 = frozenset(
 )
 #: Draft 2019-09, which `OLDER` names by the year its URIs carry.
 DRAFT2019 = 2019
+#: Draft 4, whose bounds `exclusiveMinimum` and `exclusiveMaximum` are flags.
+DRAFT4 = 4
 #: The older drafts `upgrade` rewrites, by the ``$schema`` URIs that name them.
 OLDER = {
     **{uri.replace("07", draft): int(draft) for draft in ("07", "06", "04") for uri in DRAFT7},
@@ -314,8 +316,6 @@ def spellings(value: float) -> list[float]:
 
 
 def _literal(value: object) -> object:
-    from typing import Literal  # noqa: PLC0415 - a subscript built from a runtime value
-
     return Literal[value]  # ty: ignore[invalid-type-form]
 
 
@@ -1952,13 +1952,13 @@ class Compiler:
             if key == self._root_base:
                 continue
             try:
-                document = _in_this_dialect(document)  # noqa: PLW2901
+                read = _in_this_dialect(document)
             except Unsupported as exc:
                 self._refused.setdefault(key, str(exc))
                 continue
-            self._claim(key, document, document, first)
-            self._resources.setdefault(key, (document, key))
-            stack.append((document, key, document))
+            self._claim(key, read, read, first)
+            self._resources.setdefault(key, (read, key))
+            stack.append((read, key, read))
         self._indexed = True
         while stack:
             node, around, document = stack.pop()
@@ -5337,7 +5337,7 @@ _CHANGED: Mapping[int, frozenset[str]] = {
     draft: _REWRITTEN
     | unknown
     | {"$ref", "additionalItems", "dependencies"}
-    | (_DRAFT4 if draft == 4 else frozenset())  # noqa: PLR2004
+    | (_DRAFT4 if draft == DRAFT4 else frozenset())
     for draft, unknown in _UNKNOWN.items()
 }
 
@@ -5379,7 +5379,7 @@ def _upgrade(schema: object, draft: int, *, resource: bool = False) -> object:
         return schema
     if "$ref" in schema and draft != DRAFT2019:
         return _upgrade_ref(schema, draft)
-    if draft == 4 and not schema.keys().isdisjoint(_DRAFT4):  # noqa: PLR2004
+    if draft == DRAFT4 and not schema.keys().isdisjoint(_DRAFT4):
         schema = _upgrade_draft4(schema)
     out: dict[str, Any] = {}
     unknown = _UNKNOWN[draft]

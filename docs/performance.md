@@ -180,6 +180,13 @@ named.
 - **The bounds on a number are one interval.** `minimum`, `maximum` and their exclusive forms are
   one group, so a number is compared with one interval a kind and not once a keyword (`_bounds`,
   `TestOrderBounds`). `50.5` between two bounds takes three quarters of the time.
+- **A pattern is valgebra's to match, never `re`'s.** Its text is written again in valgebra's
+  dialect (`_search`), whose engine reads a text in time linear in its length. The `jsonschema`
+  package searches with `re`, which backtracks: `o90939.json`'s
+  `^([A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*)*$` refuses 18 letters and a `!` in
+  252,000,000 instructions there, four times as many for each two letters more, and in 2,100
+  here. 100,000 letters take 777,000
+  (`test_a_pattern_re_backtracks_on_is_matched_in_time_linear_in_the_text`).
 
 ### Compiling a schema
 

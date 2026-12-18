@@ -9,6 +9,7 @@ import random
 import re
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Iterable
 from dataclasses import replace
 from fractions import Fraction
@@ -2736,6 +2737,42 @@ def test_an_embedded_resource_declaring_another_dialect_is_refused_in_its_words(
 def test_a_pattern_opening_on_a_quantifier_is_refused():
     with pytest.raises(Unsupported, match="quantifier with nothing to repeat"):
         compile_schema({"pattern": "*a"})
+
+
+#: A dotted name, the `pattern` of `o90939.json`: a name repeated inside a repeat, so a run of
+#: letters splits into names in exponentially many ways, and `re` tries each before it refuses
+#: a `!`.
+_DOTTED_NAMES = r"^([A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*)*$"
+
+
+def test_a_pattern_re_backtracks_on_is_matched_in_time_linear_in_the_text():
+    """A text refused at its last character costs what one admitted costs.
+
+    The `jsonschema` package searches with `re`, which takes four times as long for each two
+    letters more on this pattern: 3 s for 26 letters and a `!`. Translated, the pattern is
+    valgebra's, whose engine reads a text in time linear in its length, so a refused text and
+    an admitted one of a length take alike. The short pair comes first: a search that
+    backtracked would fail on it in seconds, where the long one would never return.
+    """
+    s = compile_schema({"type": "string", "pattern": _DOTTED_NAMES})
+    assert s.is_valid("a.b_c.d9")
+    assert not s.is_valid("a..b")
+
+    def took(text: str) -> float:
+        def once() -> float:
+            started = time.perf_counter()
+            s.is_valid(text)
+            return time.perf_counter() - started
+
+        return min(once() for _ in range(3))
+
+    for letters in (26, 100_000):
+        refused, admitted = "a" * letters + "!", "a" * (letters + 1)
+        assert not s.is_valid(refused)
+        assert s.is_valid(admitted)
+        slow, fast = took(refused), took(admitted)
+        # Generous, since a loaded machine moves a millisecond around: the two read alike.
+        assert slow < fast * 5 + 0.05, (letters, slow, fast)
 
 
 def test_a_bound_of_2_53_is_written_in_full_and_a_fractional_step_in_no_words():

@@ -860,7 +860,8 @@ class Compiler:
         #: The base URI around each schema object of the document, None for one placed under
         #: two (`_arounds`), read at the first subschema compiled or reference resolved within.
         self._around: dict[int, str | None] | None = None
-        #: What each location names, and its absolute location (`_walked`).
+        #: What each location kept names, and its absolute location (`_walked`): those that
+        #: enter no reference's target twice, as many as the document's paths.
         self._walks: dict[str, tuple[object, str | None]] = {}
         #: Each pair of ``oneOf`` branches asked whether it meets (`exactly_one`).
         self.asked: Asked = {}
@@ -2398,23 +2399,31 @@ class Compiler:
         return self._walked(location)[0]
 
     def _walked(self, location: str) -> tuple[object, str | None]:
-        """Return `_walk` of ``location``, walked once a compiler.
+        """Return what `_walk` of ``location`` finds, walked once a compiler where it is kept.
 
         What a walk reads is fixed for the compiler's life: the document, each reference's
-        target (`_locate`) and each object's place (`_places`). A location refused is walked
-        again, and refused again.
+        target (`_locate`) and each object's place (`_places`). A location entering no
+        reference's target twice is kept, and those are as many as the document's paths. One
+        entering a target again runs through a recursion as deep as a value goes, so such
+        locations are as many as the values asked: each is walked again, and the compiler
+        keeps no more than its document bounds. A location refused is walked again, and
+        refused again.
         """
         if (walked := self._walks.get(location)) is None:
-            walked = self._walks[location] = self._walk(location)
+            found, absolute, again = self._walk(location)
+            walked = (found, absolute)
+            if not again:
+                self._walks[location] = walked
         return walked
 
-    def _walk(self, location: str) -> tuple[object, str | None]:
-        """Return what `at` returns, and the location dereferenced as an absolute URI.
+    def _walk(self, location: str) -> tuple[object, str | None, bool]:
+        """Return what `at` returns, the location as an absolute URI, and a target met twice.
 
-        The second is the canonical URI of the schema resource the location ends in, with a
-        JSON Pointer fragment from that resource's root, as ``absoluteKeywordLocation`` is
-        written (draft 2020-12, section 12.3.2), and None where that resource declares no
-        absolute URI or sits in another document.
+        The third says whether the walk entered a reference's target twice. The second is
+        the canonical URI of the schema resource the location ends in, with a JSON Pointer
+        fragment from that resource's root, as ``absoluteKeywordLocation`` is written (draft
+        2020-12, section 12.3.2), and None where that resource declares no absolute URI or
+        sits in another document.
         """
         if location and not location.startswith("/"):
             msg = f"location {location!r} is no JSON Pointer"
@@ -2424,13 +2433,18 @@ class Compiler:
         # Whether the last step names a keyword, rather than a member of a map or a list of
         # subschemas or a `$ref`'s target.
         keyword = False
+        # Each reference's target the walk entered, by identity, and whether it entered one
+        # twice.
+        entered: set[int] = set()
+        again = False
         for raw in location.split("/")[1:]:
             step = raw.replace("~1", "/").replace("~0", "~")
             if kind == "schema" and isinstance(node, dict) and step == "$ref" and step in node:
                 # The target's place is its resource's, its own `$id` already read there.
                 node, base = self._locate(node["$ref"], base)
                 base, pointer = self._places().get(id(node), (base, None))
-                keyword = False
+                keyword, again = False, again or id(node) in entered
+                entered.add(id(node))
                 continue
             if kind == "schema" and isinstance(node, dict) and step in node:
                 holder, node = node, node[step]
@@ -2453,8 +2467,8 @@ class Compiler:
         # subschema as `not` does among them: the object holding it is the one returned.
         found = holder if keyword else node
         if pointer is None or ":" not in base:
-            return found, None
-        return found, f"{base}#{quote(pointer, safe=_FRAGMENT)}"
+            return found, None, again
+        return found, f"{base}#{quote(pointer, safe=_FRAGMENT)}", again
 
     def _arounds(self) -> dict[int, str | None]:
         """Return the base URI around each schema object of the document, by its identity.

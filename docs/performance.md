@@ -50,7 +50,9 @@ instructions and checking a value against it 2,400. A process compiles at its st
 level or behind `functools.cache`.
 
 **Ask one `Compiler` every question about one document.** It keeps what it read: where each
-reference points, the sets built, the pairs of branches compared. Reading what eight keys hold
+reference points, the sets built, the pairs of branches compared, the locations `at` walked
+that enter no reference's target twice. Each is bounded by the document, whatever values are
+asked about: a location through a recursion is walked again each time. Reading what eight keys hold
 with `below` takes 372,000 instructions on one compiler and 474,000 on a new one for each key.
 A compiler answers one thread at a time, since a question compiles on stacks it holds: a server
 answering in a pool of threads keeps one compiler a thread, in a `threading.local`, or a lock

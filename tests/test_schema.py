@@ -6293,7 +6293,7 @@ class TestLocated:
         walks: list[str] = []
         walk = Compiler._walk
 
-        def counted(self: Compiler, location: str) -> tuple[object, str | None]:
+        def counted(self: Compiler, location: str) -> tuple[object, str | None, bool]:
             walks.append(location)
             return walk(self, location)
 
@@ -6304,6 +6304,28 @@ class TestLocated:
         assert first["absoluteKeywordLocation"] == "https://example.com/joint#/maximum"
         assert compiler.at("/properties/pos/$ref/maximum") == {"$id": "joint", "maximum": 1.5}
         assert walks == ["/properties/pos/$ref/maximum"]
+
+    def test_a_compiler_keeps_the_locations_its_document_bounds(self):
+        # A location entering a reference's target twice runs through a recursion as deep as
+        # a value goes, so it is walked again rather than kept: the locations a compiler keeps
+        # are as many as the document's paths, whatever values its failures came from.
+        node = {
+            "properties": {
+                "and": {"items": {"$ref": "#/$defs/node"}},
+                "or": {"items": {"$ref": "#/$defs/node"}},
+                "v": {"type": "integer"},
+            },
+        }
+        schema = {"properties": {"f": {"$ref": "#/$defs/node"}}, "$defs": {"node": node}}
+        compiler = Compiler(schema)
+        once = "/properties/f/$ref/properties/v/type"
+        assert compiler.at(once) == {"type": "integer"}
+        for path in itertools.product(("and", "or"), repeat=6):
+            steps = "".join(f"/properties/{name}/items/$ref" for name in path)
+            assert compiler.at(f"/properties/f/$ref{steps}/properties/v/type") == {
+                "type": "integer"
+            }
+        assert list(compiler._walks) == [once]
 
     def test_a_read_of_the_places_stopped_halfway_keeps_none(self, monkeypatch: pytest.MonkeyPatch):
         # The map of places is kept whole or not at all: a read stopped inside it, by a

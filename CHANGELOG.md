@@ -33,6 +33,11 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   compiler's life, after the first read of where each schema object sits was stopped inside it,
   by a signal or by a second thread asking while the first read: the compiler kept what was read
   so far. It keeps the whole map or nothing, and the next question reads the document again.
+- A `Compiler` kept every location `at` and `located` walked, so one asked about the failures of a
+  recursive schema grew with the values asked: 2.57 MiB over 4,000 refused values nested 20 levels
+  deep. It keeps the locations that enter no reference's target twice, as many as the document's
+  paths: 0.03 MiB over the same values. A location through a recursion is walked again each time it
+  is asked.
 
 ## [0.0.16] - 2026-12-17
 

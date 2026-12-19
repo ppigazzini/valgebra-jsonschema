@@ -6,26 +6,58 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.0.17] - 2026-12-19
+
+A release of a security fix and of relations decided between a schema and its edits. A part of a
+compiled schema that is compiled at the first value checked reads a copy of the document made with
+the schema, so an edit its caller makes afterwards changes nothing it admits, and a keyword
+registered with `Keyword` is given a copy of its value. Each of the 9543 schemas of JSONSchemaBench
+that compile is a subset of its second compile, where twelve are undecided on 0.0.16, and 26 of the
+6312 questions of the edits study are undecided where 28 are. `Compiler.ignored` names a keyword an
+older draft ignores, and a compiler asked where failures lie keeps as many locations as the
+document has paths. Each time below is the median of five rounds on one core of CPython 3.15,
+beside two environments of 0.0.16 on valgebra 0.0.41.
+
+The copy and the shared tests cost what they buy. The copy is made where such a part is met, in 2
+of the 9543 schemas: `cloudformation.schema.json` compiles in 4,350 million instructions, and in
+3,760 on 0.0.16, which reads the document again at the first check. A `$ref` read by its set finds
+the test it shares with an equal set by the set's hash, so `service-schema.json` compiles in 377.5
+million, and in 368.6 on 0.0.16, where each compile makes a test of its own. The record of what an
+older draft ignores costs 399 schemas of `Github_medium` 1.1 to 1.7 million instructions of 1,546,
+and a location through a recursion is walked again each time it is asked: `located` of a failure
+20 levels deep reads 2.81 million instructions a call, and 2.54 on 0.0.16, which keeps every walk.
+A `oneOf` counted at membership gets its sets once, and checks a value in 19,955 instructions, and
+in 21,313 on 0.0.16.
+
 ### Security
 
-- A compiled schema checked an edit its caller made to the document after the compile, in 0.0.1 to
-  0.0.16, where a count of `contains`, a `propertyNames` or a part read past valgebra's limit stands
-  inside a `$ref` that reaches itself: that part is compiled again at the first value checked, and
-  read the document as it was by then. So a `const` of 1 changed to `"x"` admitted `"x"`, though
-  the schema was compiled with 1. It is compiled from a copy made with the schema. A keyword
-  registered with `Keyword` is given a copy of its value too, where it was given the document's own.
+- A compiled schema checked an edit its caller made after the compile, in 0.0.1 to 0.0.16, where a
+  `minContains`, a `maxContains` (to 0.0.14), a `propertyNames` or a part read by predicate, as one
+  past valgebra's limit is, stands inside a `$ref` that reaches itself: that part is compiled again
+  at the first value checked, and read the document, and in 0.0.15 and 0.0.16 the mapping of
+  registered keywords, as they were by then. So a `const` of 1 changed to `"x"` admitted `"x"`,
+  though the schema was compiled with 1. It is compiled from a copy of both made with the schema.
+- A keyword registered with `Keyword` read its value in the document itself, in 0.0.6 to 0.0.16 and
+  in any schema: an `x-in` of `[1]` whose item was written over with 2 after the compile admitted 2
+  and refused 1. It is given a copy of its value, made with the schema.
 
 ### Changed
 
-- A schema compiled twice is proved below itself whatever it holds, and one past valgebra's limit
-  or counting inside a `$ref` that reaches itself is related to an edit of it made elsewhere. The
-  predicates of a `oneOf` and a `$ref` read past the limit, and those of `contains`,
-  `propertyNames` and `patternProperties` inside such a `$ref`, were functions of their own at each
-  compile, which no relation tells equal. Each of the 9543 schemas of JSONSchemaBench that compile
-  is now a subset of its second compile, where twelve were left undecided. `cityjson.min.schema.json`
-  with a property added is decided both ways in 0.7 ms, where it was left undecided after 2.2 s, and
-  26 of the 6312 questions of the edits study are undecided where 28 were. A part that reads the
-  dynamic scope, a registered keyword or an annotation that is no JSON value is undecided still.
+- A schema compiled twice is proved below itself whatever it holds, and one past valgebra's limit or
+  counting inside a `$ref` that reaches itself is related to an edit of it made elsewhere. The
+  predicates of a `oneOf` and a `$ref` read past the limit, and those of `contains`, `propertyNames`
+  and `patternProperties` inside such a `$ref`, were functions of their own at each compile, which
+  no relation tells equal. Each of the 9543 schemas of JSONSchemaBench that compile is now a subset
+  of its second compile, where twelve were left undecided. `cityjson.min.schema.json` with a
+  property added is decided both ways in 0.7 ms, where it was left undecided after 2.2 s, and 26 of
+  the 6312 questions of the edits study are undecided where 28 were. A part that reads the dynamic
+  scope, a registered keyword or an annotation that is no JSON value is undecided still.
+
+### Removed
+
+- `valgebra_jsonschema.schema.ecma`, which rewrites an ECMA-262 pattern into valgebra's regex
+  dialect: it is `valgebra_jsonschema.patterns.ecma`, and the package exports it as `ecma`, as it
+  did.
 
 ### Fixed
 
@@ -824,7 +856,8 @@ A release of the user guide, with no change to the compiler: every schema compil
   records. Of the containment test suite's 10890 questions, 7048 are proven, 3560 refuted,
   246 undecided and 36 refused.
 
-[Unreleased]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.16...HEAD
+[Unreleased]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.17...HEAD
+[0.0.17]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.16...v0.0.17
 [0.0.16]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.15...v0.0.16
 [0.0.15]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.14...v0.0.15
 [0.0.14]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.13...v0.0.14

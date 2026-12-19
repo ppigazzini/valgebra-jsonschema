@@ -40,7 +40,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@v10.4.2
-        with: { version: "0.13.17", python-version: "3.15", enable-cache: false }
+        with: { version: "0.14.0", python-version: "3.15", enable-cache: false }
       # Without `[tool.uv.sources]`, as every other build frontend reads the project, and with
       # the backend of the group `build`.
       - run: |
@@ -117,7 +117,7 @@ jobs:
           name: suite
       - uses: astral-sh/setup-uv@v10.4.2
         # Nothing is checked out yet for the cache to key on.
-        with: { version: "0.13.17", enable-cache: false }
+        with: { version: "0.14.0", enable-cache: false }
       # The metadata, and the README as the index renders it.
       - if: ${{ matrix.platform.metadata }}
         run: uvx --python 3.15 twine==7.0.0 check --strict dist/*

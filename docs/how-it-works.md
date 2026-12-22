@@ -54,8 +54,10 @@ flowchart TD
   `json.loads` never returns, is read as valgebra reads it: an instance of its base, whose
   order is its own, and whose entries are those it stores. So a `float` subclass whose
   comparisons lie answers a bound by them, and a `dict` subclass is checked by what it stores
-  and not by what its `__getitem__` returns. A value from another source is checked as the JSON
-  its text is, and the value used is the one that text parses to.
+  and not by what its `__getitem__` returns. A `const` or an `enum` of a text or a number admits
+  no instance of a subclass: a member of a `StrEnum` passes the `pattern` its text matches, and no
+  `enum` of that text. A value from another source is checked as the JSON its text is, and the
+  value used is the one that text parses to.
 
 A subclass answers by its own order, and the JSON it writes by the value written:
 

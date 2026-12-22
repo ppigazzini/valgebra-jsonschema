@@ -514,6 +514,27 @@ def test_a_value_s_key_is_equal_to_its_equals_alone(value):
         assert unique.is_valid(["z", value, 9, other]) != same, other
 
 
+@pytest.mark.parametrize(
+    ("base", "value", "ranged"),
+    [
+        (str, "a", {"type": "string", "pattern": "^(a|b)$"}),
+        (int, 1, {"type": "integer", "minimum": 1, "maximum": 2}),
+        (float, 1.5, {"type": "number", "minimum": 1.5, "maximum": 1.5}),
+    ],
+)
+def test_a_constant_admits_no_instance_of_a_subclass(base, value, ranged):
+    """The keyword a subclass's instance passes is `not_subset` of an ``enum`` of its values."""
+    of_a_subclass = type("Sub", (base,), {})(value)
+    keyword = compile_schema(ranged)
+    assert keyword.is_valid(value)
+    assert keyword.is_valid(of_a_subclass)
+    for listing in ({"const": value}, {"enum": ["a", "b", 1, 2, 1.5]}):
+        listed = compile_schema(listing)
+        assert listed.is_valid(value)
+        assert not listed.is_valid(of_a_subclass)
+        assert keyword.relation_to(listed) == "not_subset"
+
+
 def test_a_text_of_a_subclass_is_the_text_it_holds():
     """A value outside the exact types is compared as the JSON value it stands for."""
 

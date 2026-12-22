@@ -75,12 +75,11 @@ naming any other ([what a tool's schema may hold](mcp.md#what-a-tools-schema-may
 ## A schema change, checked before release
 
 Whether a new version of a schema breaks its users is a question about two sets, and which one
-must hold the other turns on who writes the value
-([Habib et al. 2021](https://arxiv.org/abs/1911.12651)). A **request** is written by an old
-client and read by the new server, so every old value must be a new one: the old schema lies
-inside the new. A **response** is written by the new server and read by an old client, so the
-new schema must lie inside the old. Two documents can differ where their sets do not, so the
-check compares the sets, not the text:
+must hold the other turns on who writes the value (Habib et al. 2021, §2.2). A **request** is
+written by an old client and read by the new server, so every old value must be a new one: the old
+schema lies inside the new. A **response** is written by the new server and read by an old client,
+so the new schema must lie inside the old. Two documents can differ where their sets do not, so
+the check compares the sets, not the text:
 
 ```python
 from valgebra_jsonschema import compile_schema

@@ -308,7 +308,7 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
   (`Compiler.compile_with_body`).
 - **A set beside a predicate holds only what its siblings admit.** Every relation and every `oneOf`
   around `uniqueItems` reads the repeated lists it leaves out, so it leaves out those of the kinds
-  `items` names (`_repeating`, `test_a_list_of_any_items_may_repeat_one` in
+  an item may be of (`_repeating`, `test_a_list_of_any_items_may_repeat_one` in
   `tests/test_properties.py`). `sarif-2.1.0.json` compiles in 126 million instructions, and 188
   with every kind left out.
 - **A reference is followed once.** Where one points from each base (`_locate`), which references a
@@ -386,9 +386,6 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
 
 ## Measured and not taken
 
-- **Kinds read through the branches of `items`.** `uniqueItems` beside an `items` of `anyOf` leaves
-  out a repeat of every kind. Reading the branches' kinds moves no schema of the corpus: with one
-  kind left out in place of six, `travis.json` takes 4% fewer instructions.
 - **A memo of the shapes checked**, by the identity of each schema object and read by a fallback
   alone: 7% fewer instructions on `cloudformation.schema.json`, whose objects compile three times,
   and 1% more on the sample, whose objects compile once.

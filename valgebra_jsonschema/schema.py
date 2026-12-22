@@ -629,6 +629,18 @@ def _kinds_named(schema: Mapping[str, Any]) -> frozenset[str]:
     return frozenset().union(*(_KIND_NAMED[name] for name in named))
 
 
+def _kind_of(key: Any) -> str | None:
+    """Return the kind of the values `json_key` gives ``key`` for, None of no document's."""
+    return key[0] if type(key) is tuple else _KIND_OF.get(type(key))
+
+
+#: The keys (`json_key`) of the values of each kind that has a few.
+_KEYS_OF_KIND: Mapping[str, frozenset[object]] = {
+    "null": frozenset({None}),
+    "boolean": frozenset({("boolean", False), ("boolean", True)}),
+}
+
+
 def _kinds_of(values: list[Any]) -> frozenset[str]:
     """Return the kinds ``values`` are of: every one where a value is of no type of a document."""
     types = set(map(type, values))
@@ -672,6 +684,23 @@ class _Outline:
             [*self.met, *other.met],
             [*self.either, *other.either],
         )
+
+    def drawn_from(self) -> frozenset[object] | None:
+        """Return the keys of the values these are among, where the text lists them, or None.
+
+        A schema object lists them, and so does each of the branches it reads one of, and
+        ``null`` and ``boolean`` are kinds of one value and of two.
+        """
+        lists = [] if self.listed is None else [self.listed]
+        if self.kinds <= _KEYS_OF_KIND.keys():
+            lists.append(frozenset().union(*(_KEYS_OF_KIND[kind] for kind in self.kinds)))
+        for branches in self.either:
+            drawn = [keys for branch in branches if (keys := branch.drawn_from()) is not None]
+            if len(drawn) == len(branches):
+                lists.append(frozenset().union(*drawn))
+        if not lists:
+            return None
+        return frozenset(k for k in frozenset.intersection(*lists) if _kind_of(k) in self.kinds)
 
 
 def _disjoint(sets: Sequence[AbstractSet[object]]) -> bool:
@@ -962,7 +991,8 @@ class Compiler:
         inside = _within(base, schema) if "$id" in schema else base
         if (listed := _spelled_out(schema)) is not None:
             # The values are few, and what stands beside them only leaves some out.
-            return _Outline(_kinds_of(listed), 0, frozenset(map(json_key, listed)))
+            kinds = _kinds_of(listed) & _kinds_named(schema)
+            return _Outline(kinds, 0, frozenset(map(json_key, listed)))
         kinds = _kinds_named(schema)
         told = _Outline(kinds, self._samples(schema, kinds, inside, hops), None, [(schema, inside)])
         for sub in schema.get("allOf", ()):
@@ -4045,12 +4075,11 @@ def json_key(value: Any) -> object:
     return ("other", id(value))
 
 
-#: A value of each kind a ``type`` names, the one a list is known to repeat.
+#: The value of each kind that `_rank` puts first, the one a list of the kind is known to repeat.
 _OF_A_KIND: Mapping[str, object] = {
     "null": None,
     "boolean": False,
     "number": 0,
-    "integer": 0,
     "string": "",
     "array": [],
     "object": {},
@@ -4068,9 +4097,9 @@ def _unique_items(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
 def _distinct_but(repeating: Validator[Any]) -> tuple[Validator[Any], Validator[Any]]:
     """Return the lists repeating no item, less ``repeating``, and with any value but a list.
 
-    The two are kept by ``repeating``, which is one set for each combination of types and one
-    for each first value of an ``enum``, so a compile after the first builds no set for the
-    keyword. A list of one item or none is read with no callback.
+    The two are kept by ``repeating``, which is one set for each combination of kinds and one
+    for each set of values listed, so a compile after the first builds no set for the keyword.
+    A list of one item or none is read with no callback.
     """
     distinct = union(Annotated[list[Any], MaxLen(1)], opaque(list[Any], _unique))
     outside = complement(repeating)
@@ -4079,49 +4108,27 @@ def _distinct_but(repeating: Validator[Any]) -> tuple[Validator[Any], Validator[
 
 
 def _repeating(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
-    """Return lists known to hold one value twice, of the values ``items`` beside them admits.
+    """Return lists known to hold one value twice, of the values the items beside them may be.
 
     A set of lists is refuted to lie inside ``uniqueItems`` by a list it holds that repeats an
     item, and the predicate names none: leaving these out of the set is what names them, and
-    changes no member. Where ``items`` lists its values one of them is repeated, a ``type``
-    repeats one value of each kind it names, and any other ``items`` one of every kind. A list
-    of a kind ``items`` refuses is outside the schema without this, and each one left out is a
-    part of the set that every relation reads, and every ``oneOf`` around it.
+    changes no member. One value of each kind an item may be of is repeated (`_OF_A_KIND`), or
+    one of each kind the items list values of. A list of a kind they refuse is outside the
+    schema without this, and each one left out is a part of the set that every relation reads,
+    and every ``oneOf`` around it.
 
-    Of ``k`` values listed, any list of more than ``k`` holds one twice, by the pigeonhole
-    principle, so those are left out too: no array of three unique items is drawn from two
-    strings, and a relation reads it.
+    The lists are read off the values `Compiler.outline` tells of and not off their spelling.
+    Unique items drawn from one schema lie inside those drawn from a larger one (Habib et al.
+    2021, Fig. 4), and a relation reads that where each list the larger leaves out is one the
+    smaller leaves out or refuses for an item.
     """
-    items = None if "prefixItems" in s else c.past_references(s.get("items"))
-    if isinstance(items, dict):
-        # Read here before `compile` reaches it.
-        _checked(items)
-        if listed := _drawn_from(items):
-            if len(listed) > _COUNTED or not _LEAVES.issuperset(map(type, listed)):
-                return _twice(listed[0])
-            # A boolean equals a number in Python, so each value is kept beside its type.
-            return _repeating_one_of(tuple([(type(value), value) for value in listed]))
-        if (named := items.get("type")) is not None:
-            return _twice_each(frozenset([named] if isinstance(named, str) else named))
-    return _twice_each(frozenset(_OF_A_KIND))
-
-
-#: The values of the types that hold a few, by the type.
-_ALL_OF_TYPE: Mapping[str, list[Any]] = {"null": [None], "boolean": [False, True]}
-
-
-def _drawn_from(items: Mapping[str, Any]) -> list[Any]:
-    """Return the values the text of ``items`` lists, every one it admits among them, or none.
-
-    A ``type`` beside them leaves out those of another kind, and one of ``null`` and
-    ``boolean`` alone lists every value it has.
-    """
-    kinds = _kinds_named(items)
-    if (listed := _spelled_out(items)) is not None:
-        return [value for value in listed if _kinds_of([value]) <= kinds]
-    if kinds <= _ALL_OF_TYPE.keys():
-        return [value for name in sorted(kinds) for value in _ALL_OF_TYPE[name]]
-    return []
+    told = c.outline(s.get("items", True), c.base)
+    if "prefixItems" in s:
+        items = [told, *(c.outline(placed, c.base) for placed in s["prefixItems"])]
+        told = _Outline(frozenset().union(*(item.kinds for item in items)), either=[items])
+    if listed := told.drawn_from():
+        return _repeating_one_of(listed)
+    return _twice_each(told.kinds or _EVERY_KIND)
 
 
 #: The most values ``items`` lists for the lists drawn from them to be counted, where each is a
@@ -4130,18 +4137,53 @@ _COUNTED = 64
 
 
 @functools.lru_cache(maxsize=4096)
-def _repeating_one_of(typed: tuple[tuple[type, Any], ...]) -> Validator[Any]:
-    """Return the pair of the first value of ``typed``, and the lists of more than all of them."""
-    listed = [value for _, value in typed]
-    count = len(set(map(json_key, listed)))
-    longer = intersection(each(_one_among(listed)), Annotated[list[Any], MinLen(count + 1)])
-    return union(_twice(listed[0]), longer)
+def _repeating_one_of(listed: frozenset[object]) -> Validator[Any]:
+    """Return lists repeating a value of ``listed``, each given by its key (`json_key`).
+
+    They are the pair of the first value of each kind (`_rank`), and, of ``k`` scalars, every
+    list of more than ``k`` of them, which holds one twice by the pigeonhole principle: no
+    array of three unique items is drawn from two strings, and a relation reads it. The first
+    value of a kind is the first of any fewer values it is one of, and a list of more than ``k``
+    of fewer than ``k`` is longer than they are many.
+    """
+    keys = sorted(listed, key=_rank)
+    pairs = [_twice(_of_key(key)) for key in {_kind_of(k): k for k in reversed(keys)}.values()]
+    values = [_of_key(key) for key in keys]
+    if len(values) > _COUNTED or not _LEAVES.issuperset(map(type, values)):
+        return union(*pairs)
+    longer = intersection(each(_one_among(values)), Annotated[list[Any], MinLen(len(values) + 1)])
+    return union(*pairs, longer)
+
+
+def _rank(key: Any) -> tuple[Any, ...]:
+    """Return the place of the values ``key`` is of in a total order, one for equal values.
+
+    The values of a kind stand together, zero, the empty and ``false`` before any other.
+    """
+    kind, held = key if type(key) is tuple else (_kind_of(key), key)
+    if kind == "number":
+        return (kind, abs(held), held)
+    if kind == "array":
+        return (kind, [*map(_rank, held)])
+    if kind == "object":
+        return (kind, sorted((name, _rank(value)) for name, value in held))
+    return (kind, held)
+
+
+def _of_key(key: Any) -> Any:
+    """Return a value `json_key` gives ``key`` for."""
+    if type(key) is not tuple:
+        return key
+    kind, held = key
+    if kind == "array":
+        return [*map(_of_key, held)]
+    return {name: _of_key(value) for name, value in held} if kind == "object" else held
 
 
 @functools.cache
-def _twice_each(types: frozenset[str]) -> Validator[Any]:
-    """Return the list holding twice the value `_OF_A_KIND` names, for each of ``types``."""
-    return union(*(_twice(value) for name, value in _OF_A_KIND.items() if name in types))
+def _twice_each(kinds: frozenset[str]) -> Validator[Any]:
+    """Return the list holding twice the value `_OF_A_KIND` names, for each of ``kinds``."""
+    return union(*(_twice(value) for kind, value in _OF_A_KIND.items() if kind in kinds))
 
 
 def _twice(value: object) -> Validator[Any]:

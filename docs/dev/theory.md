@@ -26,6 +26,7 @@ table and the package to each other.
 | Attouche et al. 2022 | L. Attouche, M.-A. Baazizi, D. Colazzo, G. Ghelli, C. Sartiani, S. Scherzinger. Witness generation for JSON Schema. PVLDB 15(13), 4002-4014, 2022 | the published article | [doi:10.14778/3565838.3565852](https://doi.org/10.14778/3565838.3565852) |
 | Attouche et al. 2024 | L. Attouche, M.-A. Baazizi, D. Colazzo, G. Ghelli, C. Sartiani, S. Scherzinger. Validation of modern JSON Schema: formalization and complexity. PACMPL 8(POPL), Article 49, 2024 | the published article | [doi:10.1145/3632891](https://doi.org/10.1145/3632891) |
 | Attouche et al. 2026 | L. Attouche, M.-A. Baazizi, D. Colazzo, G. Ghelli, S. Klessinger, C. Sartiani, S. Scherzinger. Elimination of annotation dependencies in validation for Modern JSON Schema. Theoretical Computer Science 1063, Article 115645, 2026 | the preprint, arXiv:2503.11288v1 | [doi:10.1016/j.tcs.2025.115645](https://doi.org/10.1016/j.tcs.2025.115645) |
+| Habib et al. 2021 | A. Habib, A. Shinnar, M. Hirzel, M. Pradel. Finding data compatibility bugs with JSON subschema checking. ISSTA 2021, 620-632 | the published article | [doi:10.1145/3460319.3464796](https://doi.org/10.1145/3460319.3464796) |
 | Frisch et al. 2008 | A. Frisch, G. Castagna, V. Benzaken. Semantic subtyping: dealing set-theoretically with function, union, intersection, and negation types. JACM 55(4), Article 19, 2008 | the published article | [doi:10.1145/1391289.1391293](https://doi.org/10.1145/1391289.1391293) |
 
 ## The keyword-wise semantics
@@ -93,6 +94,24 @@ same subschema. **[DEVIATION: counts-by-predicate]**
 IMPLEMENTED-BY: schema.py::_contains
 
 HELD-BY: test_a_count_is_decided_as_the_lists_holding_it_say, test_a_relation_the_sets_beside_the_predicate_settle, test_two_schemas_asking_one_count_or_one_name_hold_one_predicate, test_a_count_no_list_fails_asserts_nothing
+
+**Unique items drawn from one schema lie inside those drawn from a larger one.** An array schema
+lies inside one asking for unique items where its items do and it asks for them too, or where no
+two of its items can be equal (Habib et al. 2021, Fig. 4). The compiler applies no rule: it leaves
+out of the predicate, as sets, lists that repeat an item, and valgebra's relation reads them. The
+first premise is decided where each list the larger schema leaves out is one the smaller leaves out
+or refuses for an item, so what is left out is read off the values an item may be and not off their
+spelling. Of each kind it is the pair of the first value in one order over JSON values, and a value
+that comes first among more comes first among fewer. Of `k` scalars it is every list longer than
+`k`, by the pigeonhole principle, and a list longer than the larger count is longer than the smaller.
+The values are those the text lists, one that a keyword beside them refuses among them, so a relation
+turning on such a value is undecided. The second premise is not read, and
+`{"prefixItems": [{"const": 0}, {"const": 1}], "items": false}` is undecided against
+`{"uniqueItems": true}`. **[DEVIATION: unique-items-by-repeats]**
+
+IMPLEMENTED-BY: schema.py::_repeating
+
+HELD-BY: test_unique_items_drawn_from_one_schema_lie_inside_those_of_a_larger, test_unique_items_are_one_set_however_their_values_are_spelled, test_the_first_value_of_a_kind_is_first_among_fewer, test_unique_items_drawn_from_a_few_values_are_no_more_than_the_values
 
 ## What is evaluated
 

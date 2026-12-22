@@ -55,6 +55,8 @@ from valgebra_jsonschema.schema import (
     SUPPORTED,
     Compiler,
     Keyword,
+    _of_key,
+    _rank,
     _repeating,
     compile_schema,
     compile_with_fallbacks,
@@ -2009,22 +2011,30 @@ def test_the_key_of_an_object_of_plain_values_asks_no_key_of_one(monkeypatch):
         ({"items": {"enum": ["x", "y"]}}, ["x"]),
         ({"items": {"enum": ["x", None], "type": "null"}}, [None]),
         ({"items": {"const": "y"}}, ["y"]),
-        ({"items": {"enum": [[], "x"]}}, [[]]),
-        ({"items": {"type": "string", "pattern": "^(y|x)$"}}, ["y"]),
-        ({"items": {"type": ["boolean", "null"]}}, [False]),
-        ({"prefixItems": [{"type": "null"}], "items": {"type": "string"}}, None),
+        ({"items": {"enum": [[], "x"]}}, ["x", []]),
+        ({"items": {"anyOf": [{"const": "y"}, {"enum": ["x", None]}]}}, [None, "x"]),
+        ({"items": {"anyOf": [{"const": "y"}, {"type": "null"}, False]}}, [None, "y"]),
+        ({"items": {"oneOf": [{"const": "y"}, {"type": "integer"}]}}, ["", 0]),
+        ({"items": {"allOf": [{"enum": ["x", "y"]}, {"enum": ["y", "z"]}]}}, ["y"]),
+        ({"items": {"type": "string", "pattern": "^(y|x)$"}}, ["x"]),
+        ({"items": {"enum": ["y", "x"]}}, ["x"]),
+        ({"items": {"type": ["boolean", "null"]}}, [None, False]),
+        ({"prefixItems": [{"type": "null"}], "items": {"type": "string"}}, ["", None]),
+        ({"prefixItems": [{"const": "y"}, {"const": "x"}], "items": False}, ["x"]),
+        ({"prefixItems": [{"const": "y"}]}, None),
         ({"items": {"minimum": 1}}, None),
         ({"items": {"enum": []}}, None),
         ({}, None),
     ],
 )
 def test_unique_items_leaves_out_one_repeated_pair_of_each_kind_its_items_name(schema, repeated):
-    """Past a ``prefixItems``, or where ``items`` names no kind, the pair of every kind."""
+    """Where an item may be of any kind, the pair of every kind."""
     values = ["", None, False, 0, [], {}, "x", "y"]
     left_out = _repeating(Compiler(schema), schema)
     pairs = [v for v in values if left_out.is_valid([v, v])]
     # A pair is longer than one value.
-    assert pairs == (values[:6] if repeated is None else repeated)
+    expected = values[:6] if repeated is None else repeated
+    assert sorted(pairs, key=repr) == sorted(expected, key=repr)
     assert not any(left_out.is_valid([v] * n) for v in values for n in (0, 1))
 
 
@@ -2039,6 +2049,9 @@ def test_unique_items_leaves_out_one_repeated_pair_of_each_kind_its_items_name(s
         ({"type": "null"}, 1),
         ({"type": ["null", "boolean"]}, 3),
         ({"$ref": "#/$defs/x"}, 2),
+        ({"$ref": "#/$defs/x", "anyOf": [{"enum": ["y", "z"]}, {"type": "null"}]}, 1),
+        ({"anyOf": [{"$ref": "#/$defs/x"}, {"const": "z"}, {"type": "null"}]}, 4),
+        ({"anyOf": [{"const": 0}, False]}, 1),
         ({"enum": [f"v{n}" for n in range(64)]}, 64),
     ],
 )
@@ -2090,6 +2103,124 @@ def test_unique_items_drawn_from_a_few_values_hold_every_list_that_repeats_none(
             keys = [json_key(v) for v in drawn]
             inside = {json_key(v) for v in listed}.issuperset(keys)
             assert compiled.is_valid(drawn) == (inside and len(set(keys)) == len(keys))
+
+
+@pytest.mark.parametrize(
+    "spellings",
+    [
+        [
+            {"const": 0},
+            {"enum": [0, 0.0]},
+            {"anyOf": [{"const": 0}, False]},
+            {"oneOf": [{"const": 0}, {"const": 1, "type": "string"}]},
+            {"allOf": [{"const": 0}, {"type": "integer"}]},
+            {"$ref": "#/$defs/zero"},
+        ],
+        [
+            {"enum": ["a", "b"]},
+            {"enum": ["b", "a"]},
+            {"anyOf": [{"const": "b"}, {"const": "a"}]},
+            {"allOf": [{"enum": ["c", "b", "a"]}, {"enum": ["a", "d", "b"]}]},
+        ],
+        [
+            {"type": ["boolean", "null"]},
+            {"enum": [True, None, False]},
+            {"anyOf": [{"type": "null"}, {"type": "boolean"}]},
+        ],
+        [{"enum": [{"a": 1}, {}, [2]]}, {"enum": [[2], {}, {"a": 1.0}]}],
+        [{"type": ["string", "null"]}, {"anyOf": [{"type": "null"}, {"type": "string"}]}],
+    ],
+    ids=["zero", "words", "few", "holding others", "kinds"],
+)
+def test_unique_items_are_one_set_however_their_values_are_spelled(spellings):
+    defs = {"zero": {"const": 0}}
+    unique = [
+        compile_schema({"$defs": defs, "type": "array", "uniqueItems": True, "items": items})
+        for items in spellings
+    ]
+    for one, other in itertools.permutations(unique, 2):
+        assert one.relation_to(other) == "subset"
+
+
+def test_unique_items_are_one_set_whether_or_not_a_prefix_places_them():
+    words = {"enum": ["b", "a"]}
+    array = {"type": "array", "uniqueItems": True, "items": words}
+    placed = compile_schema({**array, "prefixItems": [{"enum": ["a", "b"]}, words]})
+    assert placed.relation_to(compile_schema(array)) == "subset"
+    assert compile_schema(array).relation_to(placed) == "subset"
+
+
+def test_unique_items_read_a_reference_under_the_base_around_them():
+    # `word` is the resource beside the array's own, found by the array's URI.
+    word = {"$ref": "word"}
+    defs = {"w": {"$id": "word", "const": "x"}}
+    array = {"type": "array", "uniqueItems": True, "$id": "https://example.test/list"}
+    at_most_one = compile_schema({"type": "array", "maxItems": 1})
+    for items in ({"items": word}, {"prefixItems": [word, word], "items": False}):
+        unique = compile_schema({**array, "$defs": defs, **items})
+        assert unique.is_valid(["x"])
+        assert not unique.is_valid(["y"])
+        assert unique.relation_to(at_most_one) == "subset"
+
+
+def test_unique_items_drawn_from_one_schema_lie_inside_those_of_a_larger():
+    values = [0, 1, -1, 0.5, "", "a", "b", "ab", None, True, False, [], [0], {}, {"a": 1}]
+    kinds = ["null", "boolean", "string", "integer", "number", "array", "object"]
+    rng = random.Random(55)
+
+    def drawn(depth: int) -> dict[str, Any]:
+        kind = rng.randrange(7 if depth else 4)
+        if kind == 0:
+            return {"const": rng.choice(values)}
+        if kind == 1:
+            return {"enum": rng.sample(values, rng.randrange(1, 5))}
+        if kind == 2:
+            return {"type": rng.sample(kinds, rng.randrange(1, 3))}
+        if kind == 3:
+            return {"type": rng.choice(["string", "number", "boolean"]), "enum": values[::-1]}
+        keyword = ("allOf", "anyOf", "oneOf")[kind - 4]
+        return {keyword: [drawn(depth - 1), drawn(depth - 1)]}
+
+    inside = 0
+    for _ in range(300):
+        smaller = drawn(2)
+        larger = {"anyOf": rng.sample([smaller, drawn(1)], 2)}
+        if rng.randrange(2):
+            smaller, larger = {"allOf": rng.sample([smaller, drawn(1)], 2)}, smaller
+        pair = [compile_schema(items) for items in (smaller, larger)]
+        if pair[0].relation_to(pair[1]) != "subset":
+            continue
+        inside += 1
+        array = {"type": "array", "uniqueItems": True}
+        unique = [compile_schema({**array, "items": items}) for items in (smaller, larger)]
+        assert unique[0].relation_to(unique[1]) == "subset", (smaller, larger)
+    assert inside > 250
+
+
+def test_the_first_value_of_a_kind_is_first_among_fewer():
+    """`_rank` puts equal values in one place, others in two, and a kind's own value first."""
+    values: list[Any] = [None, True, False, 0, 0.0, -1, 1, 1.0, 0.5, 2**70, "", "b", "a", "ab"]
+    values += [[], [1], [True], ["a"], [[]], [0, 1], [1, 0], {}, {"a": 1}, {"a": 1.0}, {"b": 0}]
+    values += [{"a": 1, "b": [2]}, {"b": [2], "a": 1}, {"a": None}]
+    many = [(f"k{n}", n) for n in range(40)]
+    # Two sets of equal pairs, put in one after the other, may hand them on in two orders.
+    values += [dict(many), dict(reversed(many))]
+    keys = [json_key(value) for value in values]
+    for one, other in itertools.product(keys, repeat=2):
+        assert (_rank(one) == _rank(other)) == (one == other)
+        assert (_rank(one) < _rank(other)) + (_rank(other) < _rank(one)) == (one != other)
+    assert [json_key(_of_key(key)) for key in keys] == keys
+    firsts = [None, False, 0, "", [], {}]
+    ordered = [_of_key(key) for key in sorted(set(keys), key=_rank)]
+    for first in firsts:
+        of_kind = [value for value in ordered if _kind(value) == _kind(first)]
+        assert json_key(of_kind[0]) == json_key(first)
+    # The values of a kind stand together: one run of each.
+    assert len([*itertools.groupby(ordered, key=_kind)]) == len(firsts)
+
+
+def _kind(value: object) -> type:
+    return float if type(value) is int else type(value)
 
 
 def test_a_condition_is_complemented_without_the_universe(monkeypatch):

@@ -202,9 +202,8 @@ flowchart TD
 ```
 
 `read_tool` reads one entry of a tool listing into its two contracts. Which way a comparison
-runs turns on who writes the value
-([Habib et al. 2021](https://arxiv.org/abs/1911.12651)): an old client's arguments must lie inside
-what the new version takes, and the new version's results inside what the old one promised.
+runs turns on who writes the value (Habib et al. 2021, §2.2): an old client's arguments must lie
+inside what the new version takes, and the new version's results inside what the old one promised.
 [Reading an MCP tool](mcp.md) has the example, and
 [valgebra-planning](https://ppigazzini.github.io/valgebra-planning/) builds on the same sets to
 prove a program of calls well-typed for every result the contracts admit.
@@ -214,7 +213,7 @@ prove a program of calls well-typed for every result the contracts admit.
 | a tool | answers |
 |---|---|
 | a validator, as the `jsonschema` package | one value's membership |
-| a subschema checker (Habib et al. 2021) | one schema's inclusion in another |
+| a subschema checker (Habib et al. 2021, §3) | one schema's inclusion in another |
 | valgebra-jsonschema | both, from one set, with valgebra's three answers to an inclusion |
 
 Each answer is held to an oracle: the official JSON-Schema-Test-Suite for membership,

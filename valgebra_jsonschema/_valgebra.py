@@ -86,19 +86,21 @@ def guard(kind: object, refined: object) -> Validator[Any]:
 
 
 #: The class name of the record `has` builds through a ``TypedDict``, which no set, repr or error
-#: of the opened record reads.
+#: of the record reads.
 _HAS = "Has"
 
 
 def has(key: str) -> Validator[Any]:
-    """Return the mappings that carry ``key``: an open record requiring it.
+    """Return the objects that carry ``key``: a record requiring it and open to every other key.
 
     A key ending in ``?`` is named through a ``TypedDict``, which takes a key whole, where
-    the dict literal reads that suffix as "optional"; opened, the two records are one set.
+    the dict literal reads that suffix as "optional". Its record is open to every string, and
+    an object's keys are strings, so the two spellings read an object alike.
     """
     if key.endswith("?"):
-        return Validator(TypedDict(_HAS, {key: Any})).open()  # ty: ignore[invalid-argument-type]
-    return Validator({key: anything}).open()
+        return Validator(TypedDict(_HAS, {key: Any}))  # ty: ignore[invalid-argument-type]
+    # Open to every key, not to `str`: a walk reads no key a clause over all of them holds.
+    return Validator({key: anything, anything: anything})
 
 
 #: Whether valgebra leaves the meet of two sets possibly nonempty, by the two sets in the order

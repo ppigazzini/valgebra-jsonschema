@@ -41,7 +41,7 @@ from valgebra_jsonschema import (
     spellings,
 )
 from valgebra_jsonschema import schema as schema_module
-from valgebra_jsonschema._valgebra import Asked, _meets, implies
+from valgebra_jsonschema._valgebra import Asked, _meets, has, implies
 from valgebra_jsonschema.errors import Unsupported
 from valgebra_jsonschema.patterns import ecma
 from valgebra_jsonschema.schema import (
@@ -5729,6 +5729,21 @@ class TestKeys:
         depends = compile_schema({"dependentRequired": {"x": ["y?"]}})
         assert depends.is_valid({"x": 1, "y?": 1})
         assert not depends.is_valid({"x": 1, "y": 1})
+
+    @pytest.mark.parametrize("key", ["a", "", "é", "?", "a?", "a??"])
+    def test_a_required_key_is_named_whole_whatever_else_the_object_holds(self, key):
+        carried, required = has(key), compile_schema({"type": "object", "required": [key]})
+        for held in ({key: 1}, {key: None, "other": 1}, {f"{key}?": 1, key: 2}):
+            assert carried.is_valid(held)
+            assert required.is_valid(held)
+        for lacking in ({}, {"other": 1}, {f"{key}?": 1}, {f"{key}b": 1}, [key], key):
+            assert not carried.is_valid(lacking)
+            assert not required.is_valid(lacking)
+        with pytest.raises(ValidationError) as refused:
+            required.validate({"other": 1})
+        assert [(e["path"], e["code"]) for e in refused.value.errors] == [((key,), "missing_key")]
+        assert required.relation_to(carried) == "subset"
+        assert compile_schema({"type": "object"}).relation_to(carried) == "not_subset"
 
     def test_a_pattern_is_a_clause_a_relation_reads(self):
         headers = compile_schema(_HEADERS)

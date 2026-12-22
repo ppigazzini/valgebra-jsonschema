@@ -50,10 +50,12 @@ instructions and checking a value against it 2,400. A process compiles at its st
 level or behind `functools.cache`.
 
 **Ask one `Compiler` every question about one document.** It keeps what it read: where each
-reference points, the sets built, the pairs of branches compared, the locations `at` walked
-that enter no reference's target twice. Each is bounded by the document, whatever values are
-asked about: a location through a recursion is walked again each time. Reading what eight keys hold
-with `below` takes 372,000 instructions on one compiler and 474,000 on a new one for each key.
+reference points, the sets built, the pairs of branches compared, the parts of a schema object
+`located` asks a value of, the locations `at` walked that enter no reference's target twice. Each is
+bounded by the document, whatever values are asked about: a location through a recursion is walked
+again each time. Reading what eight keys hold with `below` takes 372,000 instructions on one compiler
+and 474,000 on a new one for each key, and naming with `located` the keyword a `filter` of two
+branches fails takes 442,000 on one compiler and 1,038,000 on a new one for each value.
 A compiler answers one thread at a time, since a question compiles on stacks it holds: a server
 answering in a pool of threads keeps one compiler a thread, in a `threading.local`, or a lock
 around one.
@@ -313,6 +315,11 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
   subtree holds (`test_a_chain_of_references_reads_each_subtree_once`), the root's draft, nesting
   and dialect (`test_a_root_compiled_again_as_a_target_is_read_once`), and the walk to a failure's
   location (`test_a_location_is_walked_once_a_compiler`) are each read once a compiler.
+- **A part a failure is named by is compiled once.** `located` asks the value of each keyword beside
+  those it depends on, of an `if` and of the branches of an `anyOf`, each a schema made for the
+  question. Its set is kept by the object, the part and the base around it (`_holds`), so the
+  next value asked pays the check alone, and the compiler keeps nothing for it
+  (`test_a_compiler_compiles_each_part_it_asks_a_value_of_once`).
 - **A path is read once a step.** `below` reads each reference's target once a step under one
   dynamic scope, however many branches reach it, so a chain of n definitions each applying the
   next twice costs n readings and not 2ⁿ

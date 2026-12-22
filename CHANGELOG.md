@@ -39,6 +39,11 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 - `Compiler.ignored` names a keyword an older draft ignores wherever the schema object holding it is
   compiled. Inside `not`, `oneOf`, `if` and `contains`, a `maximum` beside a draft-07 `$ref` was left
   out of it.
+- A `Compiler` asked where failures lie keeps nothing for a value it is asked about. `located` and
+  `keywords_failed` compiled the parts of the document they ask a value of again for each failure, and
+  the compiler kept each one: 100,000 refusals of `{"id": "a", "n": -1}` by a schema of two properties
+  held 26.8 MB more, and hold none. Each part is compiled once, so the keyword a value of a `filter`
+  of two branches fails is named in 442,000 instructions, where 0.0.17 takes 637,000.
 
 ## [0.0.17] - 2026-12-19
 

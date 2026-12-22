@@ -745,6 +745,7 @@ class Compiler:
         "_open",
         "_opened",
         "_outlines",
+        "_parted",
         "_placed",
         "_recursive",
         "_refused",
@@ -859,6 +860,9 @@ class Compiler:
         #: What each location kept names, and its absolute location (`_walked`): those that
         #: enter no reference's target twice, as many as the document's paths.
         self._walks: dict[str, tuple[object, str | None]] = {}
+        #: The set of each part of a schema object `located` asks a value of (`_holds`), by the
+        #: object, the part and the base around it, and None for a part this compiler refuses.
+        self._parted: dict[tuple[int, str, str], Validator[Any] | None] = {}
         #: Each pair of ``oneOf`` branches asked whether it meets (`exactly_one`).
         self.asked: Asked = {}
         #: What each schema's text says of its values, by the schema and the base around it.
@@ -879,10 +883,9 @@ class Compiler:
         self._refused: dict[str, str] = {}
         #: How many schema objects set each ``$dynamicAnchor`` name, over every document.
         self._dynamic: dict[str, int] = {}
-        #: Whether the documents are indexed, and whether the root has passed `_read_root`.
-        self._indexed, self._root_read = False, False
-        #: Whether `upgrade` read the root's nesting, for `_read_root` to leave.
-        self.nesting_read = False
+        #: Whether the documents are indexed, whether the root has passed `_read_root`, and
+        #: whether `upgrade` read the root's nesting, for `_read_root` to leave.
+        self._indexed, self._root_read, self.nesting_read = False, False, False
         #: The base URI inside each schema object being compiled.
         self._bases: list[str] = [""]
         self._typed: list[frozenset[str] | None] = []
@@ -1484,7 +1487,7 @@ class Compiler:
         """Forget every set compiled, for each to be compiled again under the dynamic scope."""
         self._dynamic_scope = True
         self._done, self._open, self._used, self._scoped = {}, {}, [], {}
-        self._alike, self._exact = {}, {}
+        self._alike, self._exact, self._parted = {}, {}, {}
         if not self._indexed:
             self._index(self.root)
 
@@ -2654,10 +2657,14 @@ class Compiler:
         for keyword in ("anyOf", "oneOf"):
             # A branch that holds leaves the others' failures out: an `anyOf` holds, and a
             # `oneOf` fails, if it does, by holding twice, which no branch's keyword made.
-            if keyword in node and self._holds({"anyOf": node[keyword]}, base, value) is False:
+            if keyword not in node:
+                continue
+            branches = {"anyOf": node[keyword]}
+            if self._holds(node, f"a branch of {keyword}", branches, base, value) is False:
                 for at, member in enumerate(node[keyword]):
                     yield _Site(member, base, f"{where}/{keyword}/{at}", keyword, value)
-        if "if" in node and (picked := self._holds(node["if"], base, value)) is not None:
+        picked = self._holds(node, "if", node["if"], base, value) if "if" in node else None
+        if picked is not None:
             branch = "then" if picked else "else"
             if branch in node:
                 yield _Site(node[branch], base, f"{where}/{branch}", branch, value)
@@ -2666,15 +2673,28 @@ class Compiler:
                 at = f"{keyword}/{_escaped(name)}"
                 yield _Site(member, base, f"{where}/{at}", keyword, value)
 
-    def _holds(self, schema: object, base: str, value: object) -> bool | None:
-        """Return whether ``schema`` at ``base`` admits ``value``: None where it is refused."""
+    def _holds(
+        self, node: dict[str, Any], part: str, schema: object, base: str, value: object
+    ) -> bool | None:
+        """Return whether a part of ``node`` at ``base`` admits ``value``: None where it is refused.
+
+        ``part`` names ``schema`` among the parts of the schema object ``node``. A part's set is
+        compiled at the first value asked of it and kept, so a compiler keeps as many as its
+        document has keywords, however many values it is asked about.
+        """
+        key = (id(node), part, base)
         try:
-            return self._compile_at(schema, base).is_valid(value)
+            if key not in self._parted:
+                self._parted[key] = self._compile_at(schema, base)
+            held = self._parted[key]
+            return None if held is None else held.is_valid(value)
         except _DynamicScope:
             # Start again here: under a base, `compile` reads a schema object past `_parts`.
             self._keep_the_dynamic_scope()
-            return self._holds(schema, base, value)
+            return self._holds(node, part, schema, base, value)
         except Unsupported:
+            # Kept for a part refused as it compiled, and not for one refused at this value.
+            self._parted.setdefault(key)
             return None
 
     def _refuses(self, site: _Site, keyword: str) -> bool:
@@ -2691,9 +2711,9 @@ class Compiler:
         if keyword == "dependencies":
             # Its arrays of names refuse as this keyword; its subschemas are walked into.
             held = {key: names for by, key, names in _dependent_names_of(node) if by == keyword}
-        if self._holds({**beside, keyword: held}, base, value) is not False:
+        if self._holds(node, keyword, {**beside, keyword: held}, base, value) is not False:
             return False
-        return not beside or self._holds(beside, base, value) is True
+        return not beside or self._holds(node, f"beside {keyword}", beside, base, value) is True
 
     def _step_failed(self, site: _Site, step: object) -> list[tuple[str, str]]:
         """Return each keyword of a schema object that refuses its value for ``step`` itself."""
@@ -2705,7 +2725,7 @@ class Compiler:
             if (
                 isinstance(step, str)
                 and "propertyNames" in node
-                and self._holds(node["propertyNames"], base, step) is False
+                and self._holds(node, "a name", node["propertyNames"], base, step) is False
             ):
                 found.append("propertyNames")
             left = "unevaluatedProperties" if isinstance(step, str) else "unevaluatedItems"

@@ -6704,6 +6704,127 @@ class TestLocated:
             }
         assert list(compiler._walks) == [once]
 
+    def test_a_compiler_compiles_each_part_it_asks_a_value_of_once(self):
+        # A failure is named by asking the value of parts of each schema object, one keyword
+        # beside those it depends on, an `if`, the branches of an `anyOf`: as many as the
+        # document has keywords, whatever values its failures came from. Kept for each value, a
+        # part grew a held compiler with every failure it named.
+        schema = {
+            "properties": {
+                "t": {"oneOf": [{"const": 1}, {"type": "array", "items": {"minimum": 0}}]},
+                "u": {"if": {"type": "string"}, "then": {"minLength": 3}, "else": {"minimum": 0}},
+                "w": {"prefixItems": [{}], "items": {"type": "null"}},
+            },
+            "patternProperties": {"^x-": {"multipleOf": 2}},
+            "additionalProperties": {"type": "string"},
+            "propertyNames": {"maxLength": 6},
+        }
+        compiler = Compiler(schema)
+        validator = compiler.compile(schema)
+
+        def named(n: int) -> list[object]:
+            values: list[dict[str, Any]] = [
+                {"t": [-n]},
+                {"t": f"{n}"},
+                {"u": -n},
+                {"u": "ab"[: n % 3]},
+                {"w": [n, n]},
+                {f"x-{n}": 2 * n + 1},
+                {f"n{n}": n},
+                {f"longer{n}": "a"},
+            ]
+            found = []
+            for value in values:
+                with pytest.raises(ValidationError) as refused:
+                    validator.validate(value)
+                found += [compiler.located(f, value).get("keyword") for f in refused.value.errors]
+            return found
+
+        first = named(1)
+        assert None not in first
+        # A part no keyword names has a name no keyword is.
+        parts = {part for _, part, _ in compiler._parted}
+        assert parts - set(SUPPORTED) == {"a branch of oneOf", "a name"}
+        kept = compiler.compiled, len(compiler._shaped), len(compiler._parted)
+        for n in range(2, 40):
+            assert named(n) == first
+        assert (compiler.compiled, len(compiler._shaped), len(compiler._parted)) == kept
+
+    def test_a_part_the_compiler_refuses_is_refused_for_every_value(self):
+        # `$ref` names nothing under the `if`, so no branch is picked and none is named, for the
+        # first value asked and for those after it.
+        schema = {"if": {"$ref": "#/$defs/none"}, "then": {"minimum": 3}, "maximum": 1}
+        compiler = Compiler(schema)
+        failure = {"path": (), "code": "union_error", "message": "m"}
+        for value in (2, 5, 2):
+            assert compiler.located(failure, value)["keywordLocation"] == "/maximum"
+        assert compiler._parted[id(schema), "if", ""] is None
+
+    def test_a_part_is_asked_as_the_base_around_it_reads_it(self):
+        # Two resources hold one object, whose `if` names each one's own `$defs`.
+        shared = {"if": {"$ref": "#/$defs/t"}, "then": {"minimum": 9}, "else": {"maximum": 0}}
+        schema = {
+            "properties": {
+                name: {
+                    "$id": f"https://example.com/{name}",
+                    "$defs": {"t": {"type": kind}},
+                    "properties": {"v": shared},
+                }
+                for name, kind in (("one", "integer"), ("two", "string"))
+            }
+        }
+        value = {"one": {"v": 5}, "two": {"v": 5}}
+        assert self._located(schema, value) == [
+            (("one", "v"), "minimum", "/properties/one/properties/v/then/minimum"),
+            (("two", "v"), "maximum", "/properties/two/properties/v/else/maximum"),
+        ]
+
+    def test_each_part_of_one_object_is_asked_apart(self):
+        # What stands beside `additionalProperties` admits the value, and what stands beside
+        # `unevaluatedProperties`, that keyword among it, does not.
+        schema: dict[str, Any] = {
+            "properties": {"a": {}},
+            "additionalProperties": {"type": "string"},
+            "unevaluatedProperties": False,
+        }
+        assert Compiler(schema).keywords_failed({"b": 1}, ()) == [
+            ("additionalProperties", "/additionalProperties")
+        ]
+        # An `if` every name meets, beside a `propertyNames` one does not.
+        schema = {"if": {"required": ["a"]}, "propertyNames": {"maxLength": 2}}
+        assert Compiler(schema).keywords_failed({"abc": 1}, ("abc",)) == [
+            ("propertyNames", "/propertyNames")
+        ]
+
+    def test_a_part_of_one_object_is_asked_apart_from_that_part_of_another(self):
+        def failed(objects: list[dict[str, Any]], value: dict[str, Any]) -> list[list[str]]:
+            compiler = Compiler({"properties": dict(zip("ab", objects, strict=True))})
+            return [[k for k, _ in compiler.keywords_failed(value, (name,))] for name in "ab"]
+
+        kinds = [{"type": "string"}, {"type": "integer"}]
+        # The branches of `a` admit the value of `b`, whose own refuse it.
+        either = [{"anyOf": [kind, {"type": "null"}]} for kind in kinds]
+        assert failed(either, {"a": 1.5, "b": "x"}) == [["anyOf", "type", "type"]] * 2
+        # What stands beside the keyword in `a` refuses the value of `b`, whose own admits it.
+        closed = [{"properties": {"k": kind}, "additionalProperties": kinds[0]} for kind in kinds]
+        value = {"a": {"k": "x", "z": 1}, "b": {"k": 1, "z": 1}}
+        assert failed(closed, value) == [["additionalProperties"]] * 2
+
+    def test_a_part_that_reads_the_dynamic_scope_is_kept_as_any_other(self):
+        # The first compile of the `if` stops at its `$dynamicRef`, and starts again.
+        schema = {
+            "$id": "https://example.com/r",
+            "$dynamicAnchor": "n",
+            "if": {"properties": {"v": {"$dynamicRef": "#n"}}},
+            "then": {"maxProperties": 0},
+            "$defs": {"o": {"$id": "o", "$dynamicAnchor": "n", "type": "integer"}},
+        }
+        compiler = Compiler(schema)
+        failure = {"path": (), "code": "union_error", "message": "m"}
+        assert compiler.located(failure, {"a": 1})["keywordLocation"] == "/then/maxProperties"
+        assert (id(schema), "if", schema["$id"]) in compiler._parted
+        assert len(compiler._parted) == 2
+
     def test_a_read_of_the_places_stopped_halfway_keeps_none(self, monkeypatch: pytest.MonkeyPatch):
         # The map of places is kept whole or not at all: a read stopped inside it, by a
         # signal or another thread asking first, leaves the next `located` a map to read.

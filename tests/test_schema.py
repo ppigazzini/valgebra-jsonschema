@@ -1246,6 +1246,112 @@ class TestContainmentLabels:
         assert compiled.relation_to(nothing) == "not_subset"
 
 
+class TestABranchUnderTheTypeAroundIt:
+    """A subschema applied in place is read under the ``type`` of the schema holding it."""
+
+    @staticmethod
+    def branch(tag: str, **more: object) -> dict[str, Any]:
+        return {"properties": {"kind": {"const": tag}}, "required": ["kind"], **more}
+
+    @pytest.mark.parametrize("keyword", ["anyOf", "oneOf"])
+    @pytest.mark.parametrize("count", [2, 5])
+    def test_a_union_of_records_is_one_whose_branches_name_the_type(self, keyword, count):
+        tags = [f"k{n}" for n in range(count)]
+        around = compile_schema({"type": "object", keyword: [self.branch(t) for t in tags]})
+        named = {keyword: [self.branch(t, type="object") for t in tags]}
+        assert around == compile_schema({"type": "object", **named})
+        listed = {"properties": {"kind": {"enum": tags}}, "required": ["kind"], "type": "object"}
+        assert compile_schema(listed).relation_to(around) == "subset"
+        # No branch is written less another: `type` leaves them no value to share.
+        assert "complement" not in str(around)
+
+    def test_a_branch_inside_a_branch_reads_the_type_around_both(self):
+        inner = {"oneOf": [self.branch("a"), self.branch("b")]}
+        around = compile_schema({"type": "object", "allOf": [inner, {"maxProperties": 1}]})
+        assert "complement" not in str(around)
+        assert around.is_valid({"kind": "a"})
+        assert not around.is_valid({"kind": "a", "z": 1})
+
+    def test_a_branch_naming_a_type_reads_its_own(self):
+        # An `integer` is a number, and `type` names no `integer`: the names are not met.
+        compiled = compile_schema(
+            {"type": "number", "anyOf": [{"type": "integer", "minLength": 2, "minimum": 3}]}
+        )
+        assert [compiled.is_valid(v) for v in (3, 2, 3.5)] == [True, False, False]
+
+    @pytest.mark.parametrize("keyword", ["allOf", "anyOf", "oneOf"])
+    def test_a_branch_keeps_the_guard_of_a_kind_the_type_does_not_name(self, keyword):
+        compiled = compile_schema({"type": "integer", keyword: [{"minLength": 2, "minimum": 3}]})
+        assert [compiled.is_valid(v) for v in (3, 2, "ab")] == [True, False, False]
+
+    def test_a_value_two_branches_share_under_a_list_of_types_is_in_no_one_of(self):
+        branches = [self.branch("a"), self.branch("b")]
+        compiled = compile_schema({"type": ["object", "null"], "oneOf": branches})
+        assert compiled.is_valid({"kind": "a"})
+        # Both branches pass what is no object.
+        assert not compiled.is_valid(None)
+
+    def test_a_branch_guarding_another_kind_stays_inside_the_json_values(self):
+        # Every integer and every string is in the first two branches. The second admits what is
+        # no object, a tuple among them, and its values outside the first are JSON values.
+        branches = [{}, {"maxProperties": 0}, {"type": "number"}]
+        compiled = compile_schema({"type": ["integer", "string"], "oneOf": branches})
+        assert compiled.is_empty()
+
+    @pytest.mark.parametrize(
+        ("named", "branches"),
+        [
+            ("object", [{"maxProperties": 1}, {"maxProperties": 2}]),
+            (["integer", "number"], [{"minLength": 1}, {"minItems": 1}]),
+        ],
+    )
+    def test_a_sample_two_branches_share_under_the_type_asks_valgebra_nothing(
+        self, named, branches
+    ):
+        compiler = Compiler({"type": named, "oneOf": branches})
+        compiler.compile(compiler.root)
+        assert not compiler.asked
+
+    def test_a_property_and_a_reference_read_no_type_around_them(self):
+        schema = {
+            "$defs": {"kinded": self.branch("a")},
+            "type": "object",
+            "anyOf": [{"$ref": "#/$defs/kinded", "properties": {"x": {"minProperties": 1}}}],
+            "additionalProperties": {"$ref": "#/$defs/kinded"},
+        }
+        compiled = compile_schema(schema)
+        # `x` is a string, and `minProperties` and the target of `$ref` pass it.
+        assert compiled.is_valid({"kind": "a", "x": "text"})
+        assert not compiled.is_valid({"kind": "a", "x": {}})
+
+    def test_a_dependent_schema_is_read_where_its_key_stands(self):
+        compiled = compile_schema({"dependentSchemas": {"a": self.branch("b")}})
+        # An object holds the key, so the branch is one of objects with no `type` to say it.
+        named = {"dependentSchemas": {"a": self.branch("b", type="object")}}
+        assert compiled == compile_schema(named)
+        held = [3, {}, {"a": 1, "kind": "b"}, {"a": 1}]
+        assert [compiled.is_valid(v) for v in held] == [True, True, True, False]
+
+    def test_the_negation_of_a_branch_leaves_out_the_other_kinds(self):
+        compiled = compile_schema({"type": "object", "not": self.branch("a")})
+        assert [compiled.is_valid(v) for v in ({}, {"kind": "a"}, 3)] == [True, False, False]
+        failure = Compiler({"type": "object", "not": self.branch("a")})
+        with pytest.raises(ValidationError) as caught:
+            compiled.validate({"kind": "a"})
+        assert caught.value.errors[0]["expected"] == "not dict"
+        assert failure.located(caught.value.errors[0], {"kind": "a"})["keyword"] == "not"
+
+    @pytest.mark.parametrize("keyword", ["allOf", "anyOf", "oneOf", "not"])
+    def test_a_value_of_another_type_is_reported_at_type_alone(self, keyword):
+        branches = [self.branch("a"), self.branch("b")]
+        applied = branches[0] if keyword == "not" else branches
+        compiler = Compiler({"type": "object", keyword: applied})
+        with pytest.raises(ValidationError) as caught:
+            compiler.compile(compiler.root).validate(3)
+        (failure,) = caught.value.errors
+        assert compiler.located(failure, 3)["keywordLocation"] == "/type"
+
+
 class TestUniverse:
     def test_a_type_list_keeps_the_guard_of_each_other_kind(self):
         # The guard is left out only where `type` confines the value to the keyword's kind.
@@ -2336,7 +2442,7 @@ def test_a_reference_alone_is_read_without_the_keywords_around_it(monkeypatch):
     monkeypatch.setattr(
         Compiler,
         "_compile_object",
-        lambda self, schema: read.append(schema) or compile_object(self, schema),
+        lambda self, schema, *among: read.append(schema) or compile_object(self, schema, *among),
     )
     beside = dict.fromkeys(schema_module._REFERENCE_ALONE, "s")
     texts = dict.fromkeys(schema_module._KIND_AND_FORMAT, "s") | {"type": "string"}
@@ -5208,10 +5314,10 @@ class TestPastTheLimit:
         ways = []
         compile_ = Compiler.compile
 
-        def compiled(self, schema):
+        def compiled(self, schema, *among):
             if schema is root:
                 ways.append((self._by_clauses, self.by_predicate))
-            return compile_(self, schema)
+            return compile_(self, schema, *among)
 
         monkeypatch.setattr(Compiler, "compile", compiled)
         keyed = {"type": "object", "patternProperties": {"^a": {"type": "string"}}}

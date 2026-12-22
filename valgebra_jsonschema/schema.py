@@ -697,11 +697,16 @@ def _held(branches: Sequence[_Outline], *, once: bool) -> int:
 _HOLDS_ALL = _Outline(_EVERY_KIND, sum(_OF_A_KIND_HELD.values()))
 _HOLDS_NONE = _Outline(frozenset())
 _UNREAD = _Outline(_EVERY_KIND)
+
+
+def _of_types(*names: str) -> _Outline:
+    """Return the outline of a schema object that is a ``type`` of ``names`` and no more."""
+    kinds = frozenset().union(*(_KIND_NAMED[name] for name in names))
+    return _Outline(kinds, sum(_OF_A_KIND_HELD[kind] for kind in kinds))
+
+
 #: The outline of a schema object that is one ``type`` and no more, by the type.
-_OF_KIND = {
-    name: _Outline(kinds, sum(_OF_A_KIND_HELD[kind] for kind in kinds))
-    for name, kinds in _KIND_NAMED.items()
-}
+_OF_KIND = {name: _of_types(name) for name in _KIND_NAMED}
 
 
 class Compiler:
@@ -1222,7 +1227,7 @@ class Compiler:
         set is the same and every decision over it is cheaper.
         """
         kind, complemented, names = FAMILIES[family]
-        typed = self._typed[-1] if self._typed else None
+        typed = self.confined
         if typed is not None and typed <= names:
             return refined if isinstance(refined, Validator) else Validator(refined)
         if self._escaped:
@@ -1232,6 +1237,20 @@ class Compiler:
         # A refinement that is the whole kind leaves every value, which the union with the
         # kind's complement folds to and the one with the bare kind's does not.
         return guard(kind if refined == kind else complemented, refined)
+
+    @property
+    def confined(self) -> frozenset[str] | None:
+        """The types the schema being compiled confines the instance to, or None for every one.
+
+        They are the ones its ``type`` names, or the ones the schema around it does where it
+        is applied in place and names none. ``allOf``, ``anyOf``, ``oneOf`` and ``not`` apply a
+        subschema to the instance itself, and each is a Boolean operation, so within the types
+        ``T`` its set is the one its subschemas' sets within ``T`` make: ``T & (B | C)`` is ``T
+        & ((T & B) | (T & C))`` and ``T & ~B`` is ``T & ~(T & B)``. A subschema read so
+        (`compile`) leaves the other half of each guard out, as `guard` does under a ``type``
+        of its own, and a union of records is one valgebra dispatches on and decides.
+        """
+        return self._typed[-1] if self._typed else None
 
     def reworded(self, failure: Mapping[str, object]) -> dict[str, object]:
         r"""Return a failure valgebra reports, each pattern it names in the schema's text.
@@ -1261,8 +1280,12 @@ class Compiler:
             out["message"] = message.replace(span, f"expected {named}, got ")
         return out
 
-    def compile(self, schema: object) -> Validator[Any]:
+    def compile(self, schema: object, among: frozenset[str] | None = None) -> Validator[Any]:
         """Return the set of JSON values ``schema`` admits.
+
+        ``among`` names the types the caller confines the value to, as a schema's ``type``
+        confines its ``anyOf``'s: the set returned agrees with ``schema``'s on every value of
+        those, and the caller meets it with a set that holds no other (`confined`).
 
         A schema object of the document reads its references against the base URI it sits
         under, the nearest ``$id`` around it resolved as `resolve` resolves one (draft 2020-12,
@@ -1289,7 +1312,7 @@ class Compiler:
         if len(self._bases) == 1:
             parts, met = self._placed_parts(schema)
         elif isinstance(schema, dict) and schema is not self.root:
-            parts, met = self._compile_object(schema)
+            parts, met = self._compile_object(schema, among)
         else:
             parts, met = self._parts(schema)
         try:
@@ -1297,32 +1320,41 @@ class Compiler:
         except ValueError as exc:
             raise _past_valgebras_limit(exc) from exc
 
-    def compile_body(self, schema: object) -> Validator[Any]:
+    def compile_body(self, schema: object, among: frozenset[str] | None = None) -> Validator[Any]:
         """Return a set that agrees with ``schema``'s on every JSON value, to complement.
 
         It is the meet of the schema's keywords without the universe `compile` meets it with.
         Every complement the compiler writes is met with a set inside the universe, where
         ``~(P & JSON)`` and ``~P`` agree, and valgebra's set reading declines the complement
         of a meet holding the recursive universe where it decides the bare one. A schema
-        object of the document is read under its base URI, as `compile` reads one.
+        object of the document is read under its base URI, as `compile` reads one, and
+        ``among`` is `compile`'s.
         """
-        parts, _ = self._parts(schema) if len(self._bases) > 1 else self._placed_parts(schema)
+        if len(self._bases) > 1:
+            parts, _ = self._parts(schema, among)
+        else:
+            parts, _ = self._placed_parts(schema)
         try:
             return _body(parts)
         except ValueError as exc:
             raise _past_valgebras_limit(exc) from exc
 
-    def compile_with_body(self, schema: object) -> tuple[Validator[Any], Validator[Any]]:
+    def compile_with_body(
+        self, schema: object, among: frozenset[str] | None = None
+    ) -> tuple[Validator[Any], Validator[Any]]:
         """Return ``schema``'s set and its body (`compile_body`), read in one pass.
 
         A branch of a ``oneOf`` and the condition of an ``if`` are used whole and
         complemented both; a pass for each would compile a ``oneOf`` nested ``d`` levels
         down ``2**d`` times. A schema object of the document is read under its base URI, as
-        `compile` reads one.
+        `compile` reads one, and ``among`` is `compile`'s.
         """
         if isinstance(schema, dict) and (built := self._at_once(schema)) is not None:
             return built, built
-        parts, met = self._parts(schema) if len(self._bases) > 1 else self._placed_parts(schema)
+        if len(self._bases) > 1:
+            parts, met = self._parts(schema, among)
+        else:
+            parts, met = self._placed_parts(schema)
         try:
             whole = _whole(parts, met=met)
             # With no universe to meet, the two are one meet, built once.
@@ -1368,7 +1400,9 @@ class Compiler:
         finally:
             self._typed.pop()
 
-    def _parts(self, schema: object) -> tuple[list[object], bool]:
+    def _parts(
+        self, schema: object, among: frozenset[str] | None = None
+    ) -> tuple[list[object], bool]:
         """Return the sets of ``schema``'s keywords, and whether a guard reaches past JSON."""
         if schema is True:
             return [], False
@@ -1380,7 +1414,7 @@ class Compiler:
         if schema is self.root and not self._root_read:
             self._read_root(schema)
         try:
-            return self._compile_object(schema)
+            return self._compile_object(schema, among)
         except _DynamicScope:
             # `below` walks again itself, its readings carrying the scope each path entered.
             if self._typed or self._walking:
@@ -1439,7 +1473,9 @@ class Compiler:
         if not self._indexed:
             self._index(self.root)
 
-    def _compile_object(self, schema: dict[Any, Any]) -> tuple[list[object], bool]:
+    def _compile_object(
+        self, schema: dict[Any, Any], among: frozenset[str] | None = None
+    ) -> tuple[list[object], bool]:
         self.compiled += 1
         read = _checked(schema)
         self._shaped[id(schema)] = schema
@@ -1450,9 +1486,9 @@ class Compiler:
             msg = f"the schema nests past {MAX_SCHEMA_DEPTH} levels, valgebra's depth limit"
             raise Unsupported(msg)
         named = schema.get("type")
-        typed = _NAMED_ALONE[named] if isinstance(named, str) else frozenset(named or ()) or None
+        own = _NAMED_ALONE[named] if isinstance(named, str) else frozenset(named or ()) or None
         parts: list[object] = []
-        self._typed.append(typed)
+        self._typed.append(among if own is None else own)
         self._escaped.append(False)
         base = _within(self._bases[-1], schema) if "$id" in schema else self._bases[-1]
         self._bases.append(base)
@@ -1478,8 +1514,8 @@ class Compiler:
         # there alone, and only where no `type`, `enum` or `const` pins the kind: anywhere
         # else the meet is the same set, with a recursive term every question about it
         # would carry.
-        if typed is not None:
-            return _implied(self, parts, schema, typed), False
+        if own is not None:
+            return _implied(self, parts, schema, own), False
         return parts, escaped and "enum" not in schema and "const" not in schema
 
     def _keywords(self, schema: dict[str, Any], read: Iterable[str], parts: list[object]) -> None:
@@ -1526,7 +1562,7 @@ class Compiler:
         largest = 0
         for schema in schemas:
             before = self.compiled
-            built.append(self.compile(schema))
+            built.append(self.compile(schema, self.confined))
             if (size := self.compiled - before) > largest:
                 largest = size
                 built.insert(0, built.pop())
@@ -4066,7 +4102,10 @@ def _dependent(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
             for _, key, names in _dependent_names_of(s)
             if names
         ),
-        *(implies(has(_field(key)), c.compile(sub)) for _, key, sub in _dependent_schemas_of(s)),
+        *(
+            implies(has(_field(key)), c.compile(sub, _OBJECT_ALONE))
+            for _, key, sub in _dependent_schemas_of(s)
+        ),
     ]
     return c.guard("object", intersection(OBJECT, *rules))
 
@@ -4077,7 +4116,7 @@ def _all_of(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
 
 
 def _any_of(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
-    built = union(*(c.compile(sub) for sub in s["anyOf"]))
+    built = union(*(c.compile(sub, c.confined) for sub in s["anyOf"]))
     return JSON if _complementary(c, s["anyOf"]) else built
 
 
@@ -4108,13 +4147,17 @@ def _one_of(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
     if c.by_predicate:
         return _one_of_by_count(c, s["oneOf"])
     branches = s["oneOf"]
-    compiled = [c.compile_with_body(sub) for sub in branches]
+    among = c.confined
+    compiled = [c.compile_with_body(sub, among) for sub in branches]
     wholes = [whole for whole, _ in compiled]
     if len(branches) == 1:
         return wholes[0]
     if _plainly_apart(branches):
         return union(*wholes)
     told = [c.outline(sub, c.base) for sub in branches]
+    if among is not None:
+        # A value the branches share outside `type` is in none of the set.
+        told = [one.beside(_of_types(*among)) for one in told]
     if len(branches) > _FEW and c.apart(told):
         return union(*wholes)
     if c.share_no_key(told):
@@ -4172,7 +4215,7 @@ def _in_one_at_most(parts: _Sets) -> Callable[[Any], bool]:
 
 
 def _not(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
-    return intersection(JSON, complement(c.compile_body(s["not"])))
+    return intersection(JSON, complement(c.compile_body(s["not"], c.confined)))
 
 
 def _if(c: Compiler, s: dict[str, Any]) -> Validator[Any]:

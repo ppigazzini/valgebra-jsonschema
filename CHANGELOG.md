@@ -11,6 +11,14 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 - The least valgebra is 0.0.42, whose relations search for a value of one schema outside the other.
   Of 6312 questions between a real schema and the same schema edited once, 6 are undecided where 26
   are on 0.0.41, and the other 20 are refuted.
+- A branch of `allOf`, `anyOf` or `oneOf`, and the schema of `not`, is read under the `type` of the
+  schema holding it where it names none, and a schema of `dependentSchemas` as one of objects. The
+  values admitted are the same. `{"type": "object", "oneOf": […]}` over twenty branches told by a
+  `const` is a union of records, as it is with `type` in each branch: an object is admitted in 3,640
+  instructions where 0.0.17 takes 57,600, and refused in 2,520 where it takes 28,000; the schema
+  compiles in 3.17 million where it takes 9.86; and the object schema whose tag is an `enum` of the
+  twenty is `subset` of it, where it is `undecided` on 0.0.17. A value `not` refuses is reported as
+  `expected not dict`, where the report named `not (dict or not dict)`.
 
 ## [0.0.17] - 2026-12-19
 

@@ -37,12 +37,16 @@ an instance is valid where every keyword holds (Attouche et al. 2024, §4.5). So
 compiles to the guarded set `complement(kind) | refined`, `{"minimum": 3}` admits `"a"`, and a
 schema object compiles to the meet of its keywords and the universe of what `json.loads`
 returns. On that universe the translation is exact for the keywords it accepts, which is what
-lets valgebra decide inclusion, equivalence and emptiness between two compiled schemas.
+lets valgebra decide inclusion, equivalence and emptiness between two compiled schemas. `allOf`,
+`anyOf`, `oneOf` and `not` apply a schema to the instance itself and combine the answers as Boolean
+operations (Attouche et al. 2024, §4.3), so beside a `type` naming the kinds `T` a subschema `B` may
+be compiled to any set agreeing with it on `T`: `T & (B | C)` is `T & ((T & B) | (T & C))`, and
+`T & ~B` is `T & ~(T & B)`.
 **[LOAD-BEARING: keyword-wise-semantics]**
 
 IMPLEMENTED-BY: schema.py
 
-HELD-BY: test_an_assertion_passes_every_other_kind, test_a_type_list_keeps_the_guard_of_each_other_kind, test_the_universe_is_refuted_below_a_keyword_of_one_kind, test_a_format_alone_admits_only_json_values, test_a_number_lies_within_every_bound_the_object_writes, test_an_integral_step_agrees_with_exact_arithmetic, test_membership_agrees_with_the_jsonschema_package_on_random_schemas, test_every_case_the_compiler_accepts_gets_the_specified_verdict
+HELD-BY: test_an_assertion_passes_every_other_kind, test_a_type_list_keeps_the_guard_of_each_other_kind, test_the_universe_is_refuted_below_a_keyword_of_one_kind, test_a_format_alone_admits_only_json_values, test_a_number_lies_within_every_bound_the_object_writes, test_an_integral_step_agrees_with_exact_arithmetic, test_a_schema_applied_under_a_type_is_its_meet_with_the_type, test_membership_agrees_with_the_jsonschema_package_on_random_schemas, test_every_case_the_compiler_accepts_gets_the_specified_verdict
 
 ## Keywords read together
 

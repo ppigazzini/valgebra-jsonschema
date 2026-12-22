@@ -89,6 +89,28 @@ def test_membership_agrees_with_the_jsonschema_package_on_random_schemas(seed):
             assert compiled.is_valid(value) == reference.is_valid(value), (schema, value)
 
 
+@pytest.mark.parametrize("keyword", ["allOf", "anyOf", "oneOf", "not", "if"])
+def test_a_schema_applied_under_a_type_is_its_meet_with_the_type(keyword):
+    # The one compile reads each subschema under `type`, the other reads none so.
+    rng = random.Random(keyword)
+    for _ in range(60):
+        named = {"type": rng.sample(["null", "integer", "string", "array", "object"], 2)}
+        if rng.random() < 0.7:
+            named = {"type": rng.choice(["integer", "number", "string", "array", "object"])}
+        if keyword == "not":
+            applied = {"not": _schema(rng)}
+        elif keyword == "if":
+            applied = {"if": _schema(rng, 1), "then": _schema(rng, 1), "else": _schema(rng, 1)}
+        else:
+            applied = {keyword: [_schema(rng) for _ in range(rng.randrange(1, 6))]}
+        together = compile_schema({**named, **applied})
+        apart = intersection(compile_schema(named), compile_schema(applied))
+        for value in [_value(rng) for _ in range(60)]:
+            assert together.is_valid(value) == apart.is_valid(value), (named, applied, value)
+        assert together.relation_to(apart) != "not_subset", (named, applied)
+        assert apart.relation_to(together) != "not_subset", (named, applied)
+
+
 @pytest.mark.parametrize("seed", range(10))
 def test_every_inclusion_and_emptiness_valgebra_proves_holds_on_every_drawn_value(seed):
     rng = random.Random(f"proof:{seed}")

@@ -119,7 +119,8 @@ Closing the objects tells them apart too, where no two name a key alike: `"addit
 false` on eight objects of one optional key each is checked in 3,600 instructions.
 
 **State `type` beside a keyword.** `{"minimum": 0}` admits every string, and a check reads that
-too: 1,800 instructions, where 1,400 with `"type": "integer"`. Beside `items`, the `type` tells
+too: 1,800 instructions, where 1,400 with `"type": "integer"`. Beside `allOf`, `anyOf`, `oneOf` and
+`not`, one `type` serves every branch that names none. Beside `items`, the `type` tells
 `uniqueItems` which repeats a list may hold, which every `oneOf` around it reads.
 
 **Write a schema in draft 2020-12.** An older document is written again in it before it compiles:
@@ -179,6 +180,13 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
   the universe, so no item is read to learn that a value is an array (`FAMILIES`,
   `Compiler.guard`, `test_a_keyword_admitting_every_value_compiles_to_the_universe`).
   `{"minItems": 1}` over 100,000 records takes a ninth of the time.
+- **A branch is read under the `type` around it.** A branch of `properties` that names no `type`
+  admits every value that is no object, and a union of such branches is no union of records for
+  valgebra to dispatch on. Beside a `type` those values are in no set the schema admits, so the
+  branch leaves them out (`Compiler.confined`, `TestABranchUnderTheTypeAroundIt`). `"type":
+  "object"` beside a `oneOf` of twenty branches told by a `const` admits an object in 3,640
+  instructions and refuses one in 2,520, where the branches read alone take 57,600 and 28,000, and
+  compiles in 3.17 million, where those take 9.86.
 - **A kind another set implies is not met again.** `items` compiles to a list whose every item is a
   JSON value, so the `array` a `type` names adds nothing to it, and an item is read once
   (`_implied`, `test_a_schema_of_one_kind_lies_inside_the_kind`).

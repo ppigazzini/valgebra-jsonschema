@@ -21,18 +21,23 @@ a caller may edit the document, or the mappings given beside it, afterward.
 An assertion keyword constrains one kind and passes every other kind: `{"minimum": 3}`
 admits `"a"`. Each such keyword compiles to `complement(kind) | refined`, and a schema
 object to the meet of its keywords. Where `type` already confines the instance to the
-keyword's kind, the guard's other half is empty after the meet and is left out. Where `type`
-names arrays alone, `items` and `prefixItems` compile to lists whose every item is a compiled
-subschema, and where it names objects alone, `properties`, `patternProperties`, `required` and
-`additionalProperties` to a record whose every value is one: each lies inside the JSON arrays
-or objects, so the kind's own set is left out of the meet too, and a walk reads each value
-once. `{"type": "array", "items": {"type": "string"}}` is `list[str]`; `patternProperties`
-read by a predicate is one over every `dict`, and keeps the kind. An array's
-kind in a guard is the bare `list`, and an object's the bare `dict`: every compiled set is
-met with the JSON values, inside which the bare kind and the JSON one agree, and valgebra
-decides the complement of the bare kind where it declines that of the recursive one. The
-walk reads whether an array or an object lies outside the kind from its type alone, rather
-than from its items.
+keyword's kind, the guard's other half is empty after the meet and is left out. Where
+`type` names arrays alone, `items` and `prefixItems` compile to lists whose every item is
+a compiled subschema, and where it names objects alone, `properties`, `patternProperties`,
+`required` and `additionalProperties` to a record whose every value is one: each lies
+inside the JSON arrays or objects, so the kind's own set is left out of the meet too, and
+a walk reads each value once. `{"type": "array", "items": {"type": "string"}}` is
+`list[str]`; `patternProperties` read by a predicate is one over every `dict`, and keeps
+the kind. A subschema of `allOf`, `anyOf`, `oneOf` or `not` that names no `type` reads the
+one of the schema holding it, since each of the four is a Boolean operation: a value
+outside `type` is in no set the whole schema admits, so a branch may hold any of those
+(`Compiler.confined`). `{"type": "object", "oneOf": […]}` over branches of `properties` is
+a union of records, as it is with `type` written in each branch. An array's kind in a
+guard is the bare `list`, and an object's the bare `dict`: every compiled set is met with
+the JSON values, inside which the bare kind and the JSON one agree, and valgebra decides
+the complement of the bare kind where it declines that of the recursive one. The walk
+reads whether an array or an object lies outside the kind from its type alone, rather than
+from its items.
 
 A schema whose guard reaches past the JSON values is met with them, and only where it is
 used as itself. Where `not`, `oneOf`, `if` and `contains` complement a schema, the

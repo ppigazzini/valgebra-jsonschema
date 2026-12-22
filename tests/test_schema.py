@@ -18,7 +18,16 @@ from typing import Annotated, Any, ClassVar
 import jsonschema
 import pytest
 from annotated_types import MinLen
-from valgebra import Regex, ValidationError, Validator, complement, intersection, nothing, union
+from valgebra import (
+    Regex,
+    ValidationError,
+    Validator,
+    anything,
+    complement,
+    intersection,
+    nothing,
+    union,
+)
 
 from valgebra_jsonschema import (
     Interval,
@@ -32,7 +41,7 @@ from valgebra_jsonschema import (
     spellings,
 )
 from valgebra_jsonschema import schema as schema_module
-from valgebra_jsonschema._valgebra import Asked, _meets
+from valgebra_jsonschema._valgebra import Asked, _meets, implies
 from valgebra_jsonschema.errors import Unsupported
 from valgebra_jsonschema.schema import (
     ANNOTATIONS,
@@ -495,6 +504,17 @@ class TestUnevaluated:
         every = compile_schema({"contains": _INT, "items": _INT})
         assert some.relation_to(every) == "not_subset"
         assert every.relation_to(some) == "subset"
+
+    @pytest.mark.parametrize(
+        ("family", "kind", "bare"), [("array", ARRAY, list), ("object", OBJECT, dict)]
+    )
+    def test_a_guard_complements_the_bare_kind_and_folds_over_the_whole_one(
+        self, family, kind, bare
+    ):
+        # A value is outside `~list` with none of its items read, and outside `~[JSON]` with all.
+        refined = Validator(Annotated[bare, MinLen(1)])
+        assert Compiler({}).guard(family, refined) == union(complement(bare), refined)
+        assert Compiler({}).guard(family, kind) == anything
 
     @pytest.mark.parametrize("schema", [{"contains": _INT}, {"type": "array", "contains": _INT}])
     def test_a_list_holding_a_value_that_is_no_json_value_is_outside_a_contains(self, schema):
@@ -1853,11 +1873,25 @@ def test_unique_items_leaves_out_one_repeated_pair_of_each_kind_its_items_name(s
     assert not any(left_out.is_valid([v] * n) for v in values for n in (0, 1, 3))
 
 
-def test_a_condition_is_complemented_without_the_universe():
-    # Every number under 2 passes the `else`, and every other value the `then`. With the universe
-    # in the condition's complement, valgebra leaves the question undecided.
+def test_a_condition_is_complemented_without_the_universe(monkeypatch):
+    # Every number under 2 passes the `else`, and every other value the `then`.
     schema = {"if": {"minimum": 2}, "then": True, "else": {"minProperties": 2}}
     assert compile_schema(True).relation_to(compile_schema(schema)) == "subset"
+    # The two sets of a condition agree on every JSON value, so sets that agree on none tell
+    # which of them the conditional is met with and which it complements.
+    whole, body = Validator(int), Validator(str)
+    compiler = Compiler({})
+    monkeypatch.setattr(Compiler, "compile_with_body", lambda *_: (whole, body))
+    met = schema_module._if(compiler, {"if": {}, "else": False})
+    assert [met.is_valid(value) for value in (1, "a", None)] == [True, False, False]
+    complemented = schema_module._if(compiler, {"if": {}, "then": False})
+    assert [complemented.is_valid(value) for value in (1, "a", None)] == [True, False, True]
+
+
+def test_a_conditional_complements_its_condition_where_no_other_set_is_named():
+    alone, beside = implies(int, str), implies(int, str, complemented=bytes)
+    for value, held in (("a", (True, True)), (b"a", (True, False)), (1, (False, True))):
+        assert (alone.is_valid(value), beside.is_valid(value)) == held
 
 
 class TestACountOverItsOwnDefinition:

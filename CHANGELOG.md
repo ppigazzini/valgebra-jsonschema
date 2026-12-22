@@ -6,6 +6,12 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The least valgebra is 0.0.42, whose relations search for a value of one schema outside the other.
+  Of 6312 questions between a real schema and the same schema edited once, 6 are undecided where 26
+  are on 0.0.41, and the other 20 are refuted.
+
 ## [0.0.17] - 2026-12-19
 
 A release of a security fix and of relations decided between a schema and its edits. A part of a

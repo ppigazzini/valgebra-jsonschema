@@ -4883,6 +4883,32 @@ class TestDraft7:
         assert compiler.ignored == {"maximum", "additionalItems", "maxContains"}
         assert admits.is_valid({"speed": 9})
 
+    @pytest.mark.parametrize(
+        "around",
+        [
+            lambda sub: {"not": sub},
+            lambda sub: {"oneOf": [sub, {"type": "null"}]},
+            lambda sub: {"if": sub, "then": False},
+            lambda sub: {"contains": sub},
+            lambda sub: {"allOf": [sub, {"type": "string"}]},
+        ],
+    )
+    @pytest.mark.parametrize(
+        ("sub", "dropped"),
+        [
+            ({"$ref": "#/definitions/a", "maximum": 3}, {"maximum"}),
+            ({"type": "string", "maxContains": 1}, {"maxContains"}),
+        ],
+    )
+    def test_a_keyword_the_draft_ignores_is_recorded_below_an_applicator(
+        self, around, sub, dropped
+    ):
+        # `not`, `oneOf`, `if` and `contains` compile a schema to complement it.
+        upgraded = upgrade({"definitions": {"a": {"type": "string"}}, **around(sub)}, 7)
+        compiler = Compiler(upgraded)
+        compiler.compile(upgraded)
+        assert compiler.ignored == dropped
+
     def test_beside_an_array_of_items_only_a_later_keyword_is_ignored(self):
         # `additionalItems` beside an array of `items` asserts in draft 7 and is read as
         # 2020-12's `items`; `maxContains` beside it is still a later draft's keyword.

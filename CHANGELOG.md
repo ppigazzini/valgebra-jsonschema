@@ -20,6 +20,12 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   twenty is `subset` of it, where it is `undecided` on 0.0.17. A value `not` refuses is reported as
   `expected not dict`, where the report named `not (dict or not dict)`.
 
+### Fixed
+
+- `Compiler.ignored` names a keyword an older draft ignores wherever the schema object holding it is
+  compiled. Inside `not`, `oneOf`, `if` and `contains`, a `maximum` beside a draft-07 `$ref` was left
+  out of it.
+
 ## [0.0.17] - 2026-12-19
 
 A release of a security fix and of relations decided between a schema and its edits. A part of a

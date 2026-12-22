@@ -1302,8 +1302,7 @@ class Compiler:
         elif isinstance(schema, dict):
             # `upgrade` writes a subclass that names the keywords its draft ignores, and a
             # caller may pass a subclass of its own.
-            if type(schema) is _Dropped:
-                self.ignored |= schema.dropped
+            self._ignore(schema)
             if (built := self._at_once(schema)) is not None:
                 return built
         # A compile under way reads its subschemas under its own bases, and this frame is one
@@ -1330,6 +1329,7 @@ class Compiler:
         object of the document is read under its base URI, as `compile` reads one, and
         ``among`` is `compile`'s.
         """
+        self._ignore(schema)
         if len(self._bases) > 1:
             parts, _ = self._parts(schema, among)
         else:
@@ -1349,6 +1349,7 @@ class Compiler:
         down ``2**d`` times. A schema object of the document is read under its base URI, as
         `compile` reads one, and ``among`` is `compile`'s.
         """
+        self._ignore(schema)
         if isinstance(schema, dict) and (built := self._at_once(schema)) is not None:
             return built, built
         if len(self._bases) > 1:
@@ -1361,6 +1362,11 @@ class Compiler:
             return whole, _body(parts) if met or not parts else whole
         except ValueError as exc:
             raise _past_valgebras_limit(exc) from exc
+
+    def _ignore(self, schema: object) -> None:
+        """Record in `ignored` the keywords `upgrade` dropped from ``schema`` (`_Dropped`)."""
+        if type(schema) is _Dropped:
+            self.ignored |= schema.dropped
 
     def _at_once(self, schema: dict[Any, Any]) -> Validator[Any] | None:
         """Return the set of a schema object of one ``type`` or one ``$ref``, or None for another.
@@ -4978,8 +4984,8 @@ class _Dropped(dict[str, Any]):
     """A schema object `upgrade` wrote, and the keywords its draft ignores that it dropped.
 
     Each one asserts where draft 2020-12 reads it: a sibling of an older draft's ``$ref``, or
-    a keyword a later draft added. `Compiler.compile` records them in `Compiler.ignored` where
-    it compiles the object, as it records a keyword outside the vocabularies, so a bound the
+    a keyword a later draft added. The compiler records them in `Compiler.ignored` where it
+    compiles the object, as it records a keyword outside the vocabularies, so a bound the
     draft ignores is named where one misspelled is.
     """
 

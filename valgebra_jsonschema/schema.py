@@ -64,6 +64,7 @@ from valgebra_jsonschema._valgebra import (
     Asked,
     Regex,
     Validator,
+    anything,
     complement,
     each,
     exactly_one,
@@ -1230,13 +1231,21 @@ class Compiler:
         typed = self.confined
         if typed is not None and typed <= names:
             return refined if isinstance(refined, Validator) else Validator(refined)
-        if self._escaped:
-            self._escaped[-1] = True
+        self.escape()
         if guarded is not None:
             return guarded
         # A refinement that is the whole kind leaves every value, which the union with the
         # kind's complement folds to and the one with the bare kind's does not.
         return guard(kind if refined == kind else complemented, refined)
+
+    def escape(self) -> None:
+        """Record that a keyword of the schema being compiled holds values outside JSON.
+
+        The schema is then met with the universe, once however many keywords say so, and only
+        where no ``type``, ``enum`` or ``const`` of its own pins the kind (`_compile_object`).
+        """
+        if self._escaped:
+            self._escaped[-1] = True
 
     @property
     def confined(self) -> frozenset[str] | None:
@@ -1247,7 +1256,7 @@ class Compiler:
         subschema to the instance itself, and each is a Boolean operation, so within the types
         ``T`` its set is the one its subschemas' sets within ``T`` make: ``T & (B | C)`` is ``T
         & ((T & B) | (T & C))`` and ``T & ~B`` is ``T & ~(T & B)``. A subschema read so
-        (`compile`) leaves the other half of each guard out, as `guard` does under a ``type``
+        (`applied`) leaves the other half of each guard out, as `guard` does under a ``type``
         of its own, and a union of records is one valgebra dispatches on and decides.
         """
         return self._typed[-1] if self._typed else None
@@ -1514,9 +1523,10 @@ class Compiler:
             if entered:
                 self._scope.pop()
             escaped = self._escaped.pop()
-        # Every compiled subschema lies inside the universe, and so do the meets, unions and
-        # differences of them that `allOf`, `anyOf`, `oneOf`, `not`, `if` and `$ref` build;
-        # only a keyword's guard, `~kind | refined`, reaches past it. The universe is met
+        # Every compiled subschema lies inside the universe, and so do the sets that `oneOf`,
+        # `if` and `$ref` build of them. A keyword's guard, `~kind | refined`, reaches past it,
+        # and so do the complement that is a `not` and a branch of `allOf` or `anyOf` holding
+        # either (`escape`). The universe is met
         # there alone, and only where no `type`, `enum` or `const` pins the kind: anywhere
         # else the meet is the same set, with a recursive term every question about it
         # would carry.
@@ -1563,16 +1573,38 @@ class Compiler:
                 parts.append(part)
 
     def all_of(self, schemas: Iterable[object]) -> list[Validator[Any]]:
-        """Return the set each of ``schemas`` compiles to, the largest first (`_keywords`)."""
+        """Return the set each of ``schemas`` adds to the meet, the largest first (`_keywords`)."""
         built: list[Validator[Any]] = []
         largest = 0
         for schema in schemas:
             before = self.compiled
-            built.append(self.compile(schema, self.confined))
+            built.append(self.applied(schema))
             if (size := self.compiled - before) > largest:
                 largest = size
                 built.insert(0, built.pop())
         return built
+
+    def applied(self, schema: object) -> Validator[Any]:
+        """Return the set of a schema the one being compiled applies to the instance itself.
+
+        A branch of ``allOf`` or ``anyOf`` is such a schema. The set is the meet of its
+        keywords alone (`compile_body`), read under the types around it (`confined`): the
+        schema applying it is met with the universe, once for every one it applies, since a
+        meet with the universe distributes over their union (`escape`).
+        """
+        self._ignore(schema)
+        if isinstance(schema, dict) and (built := self._at_once(schema)) is not None:
+            if built is not JSON:
+                return built
+            self.escape()
+            return anything
+        parts, met = self._parts(schema, self.confined)
+        if met or not parts:
+            self.escape()
+        try:
+            return _body(parts)
+        except ValueError as exc:
+            raise _past_valgebras_limit(exc) from exc
 
     def named(
         self, props: Mapping[str, object], required: Collection[str]
@@ -4122,7 +4154,7 @@ def _all_of(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
 
 
 def _any_of(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
-    built = union(*(c.compile(sub, c.confined) for sub in s["anyOf"]))
+    built = union(*(c.applied(sub) for sub in s["anyOf"]))
     return JSON if _complementary(c, s["anyOf"]) else built
 
 
@@ -4221,7 +4253,9 @@ def _in_one_at_most(parts: _Sets) -> Callable[[Any], bool]:
 
 
 def _not(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
-    return intersection(JSON, complement(c.compile_body(s["not"], c.confined)))
+    built = complement(c.compile_body(s["not"], c.confined))
+    c.escape()
+    return built
 
 
 def _if(c: Compiler, s: dict[str, Any]) -> Validator[Any]:

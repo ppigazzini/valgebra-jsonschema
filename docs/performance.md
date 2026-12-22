@@ -187,6 +187,12 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
   "object"` beside a `oneOf` of twenty branches told by a `const` admits an object in 3,640
   instructions and refuses one in 2,520, where the branches read alone take 57,600 and 28,000, and
   compiles in 3.17 million, where those take 9.86.
+- **The universe is met once, and not where a sibling pins the kind.** The complement a `not` is
+  holds values outside JSON, as a guard does. The schema object holding it is met with the JSON
+  values for all of them together, and a `type`, `enum` or `const` beside it leaves that meet out
+  (`Compiler.escape`, `Compiler.applied`, `TestTheUniverseIsMetOnce`). `{"type": "object", "not":
+  {"required": ["zz"]}}` over fifty objects of a hundred integers takes 668,000 instructions, and
+  1,506,000 with the universe met in the `not`.
 - **A kind another set implies is not met again.** `items` compiles to a list whose every item is a
   JSON value, so the `array` a `type` names adds nothing to it, and an item is read once
   (`_implied`, `test_a_schema_of_one_kind_lies_inside_the_kind`).

@@ -19,6 +19,10 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   compiles in 3.17 million where it takes 9.86; and the object schema whose tag is an `enum` of the
   twenty is `subset` of it, where it is `undecided` on 0.0.17. A value `not` refuses is reported as
   `expected not dict`, where the report named `not (dict or not dict)`.
+- A `not` beside a `type`, an `enum` or a `const` no longer reads the instance a second time to learn
+  that it is JSON, and neither does a branch of an `allOf` there. `{"type": "object", "not":
+  {"required": ["zz"]}}` admits fifty objects of a hundred integers in 668,000 instructions, where
+  0.0.17 takes 1,506,000.
 
 ### Fixed
 

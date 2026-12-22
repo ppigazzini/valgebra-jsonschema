@@ -39,11 +39,15 @@ the complement of the bare kind where it declines that of the recursive one. The
 reads whether an array or an object lies outside the kind from its type alone, rather than
 from its items.
 
-A schema whose guard reaches past the JSON values is met with them, and only where it is
-used as itself. Where `not`, `oneOf`, `if` and `contains` complement a schema, the
-complement reads its keywords' meet alone (`Compiler.compile_body`): it is met with a set
-inside the JSON values, where the two agree, and valgebra decides the complement of the
-bare meet where it declines that of a meet holding the recursive universe.
+A schema whose guard reaches past the JSON values is met with them, once however many
+keywords do, and only where it is used as itself and no `type`, `enum` or `const` of its
+own pins the kind. The complement that is a `not` reaches past them too, and so does a
+branch of `allOf` or `anyOf` holding either: the schema applying it is met with them in
+its place (`Compiler.applied`), since the meet distributes over a union. Where `not`,
+`oneOf`, `if` and `contains` complement a schema, the complement reads its keywords' meet
+alone (`Compiler.compile_body`): it is met with a set inside the JSON values, where the
+two agree, and valgebra decides the complement of the bare meet where it declines that of
+a meet holding the recursive universe.
 
 | keyword | set |
 |---|---|

@@ -50,6 +50,7 @@ from valgebra_jsonschema.schema import (
     JSON,
     OBJECT,
     REFUSED,
+    STRING,
     SUPPORTED,
     Compiler,
     Keyword,
@@ -1352,6 +1353,52 @@ class TestABranchUnderTheTypeAroundIt:
         assert compiler.located(failure, 3)["keywordLocation"] == "/type"
 
 
+class TestTheUniverseIsMetOnce:
+    """A keyword that holds values outside JSON leaves the meet with them to its schema."""
+
+    KEYED: ClassVar[dict[str, Any]] = {"required": ["a"]}
+    #: A keyword of one schema object whose set reaches past the JSON values.
+    REACHING: ClassVar[list[dict[str, Any]]] = [
+        {"not": KEYED},
+        {"not": {"not": KEYED}},
+        {"anyOf": [{"not": KEYED}, {"minProperties": 3}]},
+        {"allOf": [{"not": KEYED}]},
+        {"allOf": [{"maxProperties": 2}, {"not": KEYED}]},
+        {"allOf": [{"minLength": 1}, {}]},
+        {"allOf": [{"minLength": 1}, True]},
+        {"allOf": [{"allOf": [{"minLength": 1}]}]},
+    ]
+
+    @staticmethod
+    def universes(schema: dict[str, Any]) -> int:
+        """Return how many times the schema's own meet, read outside each kind, names JSON."""
+        return str(compile_schema(schema)).replace(f"dict[str, {JSON}]", "").count(f", {JSON})")
+
+    @pytest.mark.parametrize("reaching", REACHING)
+    def test_it_is_met_once_where_nothing_pins_the_kind(self, reaching):
+        compiled = compile_schema(reaching)
+        assert self.universes(reaching) == 1
+        assert compiled.relation_to(JSON) == "subset"
+        assert not compiled.is_valid((1,))
+
+    @pytest.mark.parametrize("pin", [{"type": "object"}, {"type": ["object", "null"]}])
+    @pytest.mark.parametrize("reaching", REACHING)
+    def test_a_type_leaves_it_out(self, reaching, pin):
+        assert self.universes({**pin, **reaching}) == 0
+
+    @pytest.mark.parametrize("pin", [{"const": {"a": 1}}, {"enum": ["a", {"a": 1}]}])
+    @pytest.mark.parametrize("reaching", REACHING)
+    def test_a_listed_value_leaves_it_out(self, reaching, pin):
+        assert self.universes({**pin, **reaching}) == 0
+        assert not compile_schema({**pin, **reaching}).is_valid(("a",))
+
+    @pytest.mark.parametrize("keyword", ["allOf", "anyOf"])
+    @pytest.mark.parametrize("branch", [True, {}, {"title": "any"}])
+    def test_a_branch_of_every_value_is_every_json_value(self, keyword, branch):
+        assert compile_schema({keyword: [branch]}) == JSON
+        assert compile_schema({"type": "string", keyword: [branch]}) == STRING
+
+
 class TestUniverse:
     def test_a_type_list_keeps_the_guard_of_each_other_kind(self):
         # The guard is left out only where `type` confines the value to the keyword's kind.
@@ -2065,12 +2112,17 @@ def test_a_schema_past_valgebras_nesting_limit_is_refused_not_raised():
 
 def test_a_meet_past_valgebras_node_limit_is_refused_though_each_keyword_is_within_it():
     # Each keyword's set is built; their meet spans 103,079 nodes, past valgebra's 100,000,
-    # and is refused as the schema's whether read whole, as a body, or as both.
+    # and is refused as the schema's whether read whole, as a body, as both, or as a branch.
     schema = {"prefixItems": [True] * 320, "not": {"prefixItems": [True] * 319}}
     compiler = Compiler(schema)
     for keyword in ("prefixItems", "not"):
         compiler.compile({keyword: schema[keyword]})
-    for read in (compiler.compile, compiler.compile_body, compiler.compile_with_body):
+    for read in (
+        compiler.compile,
+        compiler.compile_body,
+        compiler.compile_with_body,
+        compiler.applied,
+    ):
         with pytest.raises(Unsupported, match="valgebra refuses the schema: schema is too large"):
             read(schema)
 
@@ -2254,8 +2306,8 @@ def test_the_largest_operand_is_handed_to_valgebra_first():
     compiler = Compiler({})
     assert compiler.all_of([small, big, other]) == [
         compile_schema(big),
-        compiler.compile(small),
-        compiler.compile(other),
+        compiler.applied(small),
+        compiler.applied(other),
     ]
     record, size = compiler.named({"a": small, "b": big, "c": other, "d": big}, ["b"])
     assert list(record) == ["b", "a?", "c?", "d?"]
@@ -2271,9 +2323,9 @@ def test_the_largest_operand_is_handed_to_valgebra_first():
         alone = [compiler._parts({keyword: schema[keyword]})[0][0] for keyword in order]
         assert parts[: len(alone)] == alone
     assert compiler.all_of([True, small, other]) == [
-        compiler.compile(small),
-        JSON,
-        compiler.compile(other),
+        compiler.applied(small),
+        anything,
+        compiler.applied(other),
     ]
 
 
@@ -4687,7 +4739,7 @@ class TestAPartInsideAFixpoint:
         keywords = {"x-one": Keyword("number", lambda number, _: number == 1)}
         for root, registered in (
             *((root, {}) for root in (keyed, held, own, scoped)),
-            (self.tree({}), keywords),
+            (self.tree({"const": 1}), keywords),
         ):
             sets = [Compiler(root, keywords=registered).compile(root) for _ in range(2)]
             assert not self.one_set(*sets)

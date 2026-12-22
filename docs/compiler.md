@@ -304,7 +304,7 @@ settles is decided:
 
 | keyword | inside, whatever the predicate says | outside |
 |---|---|---|
-| `uniqueItems` | a list of one item or none | a list holding one value twice: one that an `enum` in `items` lists, or a value of each kind its `type` names, or of every kind |
+| `uniqueItems` | a list of one item or none | a list holding one value twice: one that `items` lists, or a value of each kind its `type` names, or of every kind; and a list drawn from the scalars `items` lists, 64 at most, longer than they are many |
 | `minContains` n | n items or more, each in the subschema | fewer than n items, or none of them in the subschema |
 | `maxContains` n | n items or fewer, or none of them in the subschema | more than n items, each in the subschema |
 | `multipleOf` a fraction `p/q` | a multiple of `p` | any other integral number, and `1/2q` |

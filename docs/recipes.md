@@ -127,8 +127,9 @@ assert check(ORDER_V1, ORDER_V2, "response") == 1  # an old client refuses "refu
 assert check(ORDER_V1, ORDER_V3, "request") == 1  # an old client sends no currency
 assert check(ORDER_V1, ORDER_V3, "response") == 0
 assert check({"type": "array"}, {"type": "array", "uniqueItems": True}, "request") == 1
-FLAGS = {"type": "array", "items": {"type": "boolean"}, "uniqueItems": True}
-assert check(FLAGS, {"type": "array", "maxItems": 2}, "request") == 2
+RANK = {"type": "integer", "minimum": 1, "maximum": 2}
+RANKS = {"type": "array", "items": RANK, "uniqueItems": True}
+assert check(RANKS, {"type": "array", "maxItems": 2}, "request") == 2
 ```
 
 `ORDER_V3` holds as a response because the first version is open: it admits a `currency` of any
@@ -136,9 +137,10 @@ value already, so every new response is one an old client reads.
 
 **Undecided is not compatible.** `uniqueItems` is an
 [opaque keyword](compiler.md#opaque-keywords), exact on membership, and a relation that
-looks inside one answers `undecided`. An array of distinct booleans holds two at most, so the last
-change breaks no client, and the relation, which counts no booleans, does not prove it. That an
-array may repeat an item is no such question, and the change before is a break. The exit status keeps the two apart, so a gate passing on
+looks inside one answers `undecided`. An array of distinct integers from 1 to 2 holds two at most,
+so the last change breaks no client, and the relation, which counts only values a schema lists, does
+not prove it. That an array may repeat an item is no such question, and the change before is a
+break. The exit status keeps the two apart, so a gate passing on
 0 alone passes no change it could not decide; a test asserting a compatibility compares with
 `"subset"`, never with `!= "not_subset"`. A proof is about the schemas, not about data stored
 under the old one, which

@@ -2012,8 +2012,14 @@ def test_the_key_of_an_object_of_plain_values_asks_no_key_of_one(monkeypatch):
         ({"items": {"type": "string"}}, [""]),
         ({"items": {"type": ["string", "null"]}}, ["", None]),
         ({"items": {"enum": ["x", "y"]}}, ["x"]),
+        ({"items": {"enum": ["x", None], "type": "null"}}, [None]),
+        ({"items": {"const": "y"}}, ["y"]),
+        ({"items": {"enum": [[], "x"]}}, [[]]),
+        ({"items": {"type": "string", "pattern": "^(y|x)$"}}, ["y"]),
+        ({"items": {"type": ["boolean", "null"]}}, [False]),
         ({"prefixItems": [{"type": "null"}], "items": {"type": "string"}}, None),
         ({"items": {"minimum": 1}}, None),
+        ({"items": {"enum": []}}, None),
         ({}, None),
     ],
 )
@@ -2022,8 +2028,73 @@ def test_unique_items_leaves_out_one_repeated_pair_of_each_kind_its_items_name(s
     values = ["", None, False, 0, [], {}, "x", "y"]
     left_out = _repeating(Compiler(schema), schema)
     pairs = [v for v in values if left_out.is_valid([v, v])]
+    # A pair is longer than one value.
     assert pairs == (values[:6] if repeated is None else repeated)
-    assert not any(left_out.is_valid([v] * n) for v in values for n in (0, 1, 3))
+    assert not any(left_out.is_valid([v] * n) for v in values for n in (0, 1))
+
+
+@pytest.mark.parametrize(
+    ("items", "count"),
+    [
+        ({"enum": ["x", "y"]}, 2),
+        ({"enum": [1, 1.0, True]}, 2),
+        ({"enum": ["x", 1, None], "type": ["string", "null"]}, 2),
+        ({"const": "x"}, 1),
+        ({"type": "boolean"}, 2),
+        ({"type": "null"}, 1),
+        ({"type": ["null", "boolean"]}, 3),
+        ({"$ref": "#/$defs/x"}, 2),
+        ({"enum": [f"v{n}" for n in range(64)]}, 64),
+    ],
+)
+def test_unique_items_drawn_from_a_few_values_are_no_more_than_the_values(items, count):
+    schema = {"$defs": {"x": {"enum": ["x", "y"]}}, "type": "array", "items": items}
+    unique = compile_schema({**schema, "uniqueItems": True})
+    assert unique.relation_to(compile_schema({"maxItems": count})) == "subset"
+    assert unique.relation_to(compile_schema({"maxItems": count - 1})) != "subset"
+    assert compile_schema({**schema, "uniqueItems": True, "minItems": count + 1}).is_empty()
+    # The bound is a repeat, so a list of other values is refused for them alone.
+    compiler = Compiler({**schema, "uniqueItems": True})
+    with pytest.raises(ValidationError) as caught:
+        compiler.compile(compiler.root).validate([[n] for n in range(count + 1)])
+    assert {failure["path"] for failure in caught.value.errors} == {(n,) for n in range(count + 1)}
+
+
+@pytest.mark.parametrize(
+    "items",
+    [
+        {"enum": [f"v{n}" for n in range(65)]},
+        {"enum": [[1], "x"]},
+        {"type": "integer", "minimum": 1, "maximum": 2},
+    ],
+)
+def test_unique_items_drawn_from_other_values_are_not_counted(items):
+    # Past 64 values each would be written a second time, and an array or an object is a set.
+    unique = {"type": "array", "items": items, "uniqueItems": True}
+    assert compile_schema(unique).relation_to(compile_schema({"maxItems": 65})) == "undecided"
+
+
+def test_unique_items_drawn_from_a_boolean_are_counted_beside_those_of_its_number():
+    # Python equates `true` and 1, so what is kept for one list of values is not the other's.
+    for one, other in ((1, True), (0, False)):
+        for value in (one, other):
+            unique = compile_schema({"items": {"enum": [value, "z"]}, "uniqueItems": True})
+            assert intersection(unique, ARRAY).relation_to(compile_schema({"maxItems": 2})) == (
+                "subset"
+            )
+
+
+def test_unique_items_drawn_from_a_few_values_hold_every_list_that_repeats_none():
+    values = [None, True, False, 0, 1, 1.0, -0.0, "", "a"]
+    rng = random.Random(48)
+    for _ in range(200):
+        listed = rng.sample(values, rng.randrange(1, 5))
+        compiled = compile_schema({"items": {"enum": listed}, "uniqueItems": True})
+        for _ in range(30):
+            drawn = [rng.choice(values) for _ in range(rng.randrange(6))]
+            keys = [json_key(v) for v in drawn]
+            inside = {json_key(v) for v in listed}.issuperset(keys)
+            assert compiled.is_valid(drawn) == (inside and len(set(keys)) == len(keys))
 
 
 def test_a_condition_is_complemented_without_the_universe(monkeypatch):

@@ -3261,6 +3261,11 @@ def _any_of_kinds(names: tuple[str, ...]) -> Validator[Any]:
 def _enum(_c: Compiler, s: dict[str, Any]) -> Validator[Any]:
     listed = s["enum"]
     _within_budget(listed, union=len(listed) > 1, what=f"its enum of {len(listed)} values")
+    return _one_among(listed)
+
+
+def _one_among(listed: Sequence[object]) -> Validator[Any]:
+    """Return the JSON values equal to one of ``listed``."""
     if listed and all(type(v) is str for v in listed):
         return _strings_set(tuple(listed))
     # valgebra's union of none is `nothing`.
@@ -4058,20 +4063,59 @@ def _repeating(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
 
     A set of lists is refuted to lie inside ``uniqueItems`` by a list it holds that repeats an
     item, and the predicate names none: leaving these out of the set is what names them, and
-    changes no member. An ``enum`` repeats a value it lists, a ``type`` one value of each kind
-    it names, and any other ``items`` one of every kind. A list of a kind ``items`` refuses is
-    outside the schema without this, and each one left out is a part of the set that every
-    relation reads, and every ``oneOf`` around it.
+    changes no member. Where ``items`` lists its values one of them is repeated, a ``type``
+    repeats one value of each kind it names, and any other ``items`` one of every kind. A list
+    of a kind ``items`` refuses is outside the schema without this, and each one left out is a
+    part of the set that every relation reads, and every ``oneOf`` around it.
+
+    Of ``k`` values listed, any list of more than ``k`` holds one twice, by the pigeonhole
+    principle, so those are left out too: no array of three unique items is drawn from two
+    strings, and a relation reads it.
     """
     items = None if "prefixItems" in s else c.past_references(s.get("items"))
     if isinstance(items, dict):
         # Read here before `compile` reaches it.
         _checked(items)
-        if items.get("enum"):
-            return _twice(items["enum"][0])
+        if listed := _drawn_from(items):
+            if len(listed) > _COUNTED or not _LEAVES.issuperset(map(type, listed)):
+                return _twice(listed[0])
+            # A boolean equals a number in Python, so each value is kept beside its type.
+            return _repeating_one_of(tuple([(type(value), value) for value in listed]))
         if (named := items.get("type")) is not None:
             return _twice_each(frozenset([named] if isinstance(named, str) else named))
     return _twice_each(frozenset(_OF_A_KIND))
+
+
+#: The values of the types that hold a few, by the type.
+_ALL_OF_TYPE: Mapping[str, list[Any]] = {"null": [None], "boolean": [False, True]}
+
+
+def _drawn_from(items: Mapping[str, Any]) -> list[Any]:
+    """Return the values the text of ``items`` lists, every one it admits among them, or none.
+
+    A ``type`` beside them leaves out those of another kind, and one of ``null`` and
+    ``boolean`` alone lists every value it has.
+    """
+    kinds = _kinds_named(items)
+    if (listed := _spelled_out(items)) is not None:
+        return [value for value in listed if _kinds_of([value]) <= kinds]
+    if kinds <= _ALL_OF_TYPE.keys():
+        return [value for name in sorted(kinds) for value in _ALL_OF_TYPE[name]]
+    return []
+
+
+#: The most values ``items`` lists for the lists drawn from them to be counted, where each is a
+#: scalar. Each is written a second time, and few arrays of unique items are drawn from more.
+_COUNTED = 64
+
+
+@functools.lru_cache(maxsize=4096)
+def _repeating_one_of(typed: tuple[tuple[type, Any], ...]) -> Validator[Any]:
+    """Return the pair of the first value of ``typed``, and the lists of more than all of them."""
+    listed = [value for _, value in typed]
+    count = len(set(map(json_key, listed)))
+    longer = intersection(each(_one_among(listed)), Annotated[list[Any], MinLen(count + 1)])
+    return union(_twice(listed[0]), longer)
 
 
 @functools.cache

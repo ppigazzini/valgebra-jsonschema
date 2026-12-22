@@ -134,8 +134,9 @@ flowchart TD
 `uniqueItems` needs equality across items, which no set of valgebra's spells, so it is a
 predicate: a value's membership is exact, and a relation that must look inside it is undecided.
 The predicate stands beside what a set does say, here that a list holding one value twice is
-outside. So an array of integers is refuted to have distinct items, and whether an array of
-distinct booleans holds two at most, which takes counting them, is undecided:
+outside, and one longer than the values its items list. So an array of integers is refuted to
+have distinct items, an array of distinct booleans is proved to hold two at most, and whether one
+of distinct integers from 1 to 2 does, which takes counting the integers of a range, is undecided:
 
 ```python
 from valgebra_jsonschema import compile_schema
@@ -147,7 +148,11 @@ assert unique.relation_to(arrays) == "subset"
 assert arrays.relation_to(unique) == "not_subset"
 
 flags = compile_schema({"type": "array", "items": {"type": "boolean"}, "uniqueItems": True})
-assert flags.relation_to(compile_schema({"maxItems": 2})) == "undecided"
+assert flags.relation_to(compile_schema({"maxItems": 2})) == "subset"
+
+ranks = {"type": "array", "items": {"type": "integer", "minimum": 1, "maximum": 2}}
+ranked = compile_schema({**ranks, "uniqueItems": True})
+assert ranked.relation_to(compile_schema({"maxItems": 2})) == "undecided"
 ```
 
 A keyword the specification's vocabularies do not hold, a vendor's `x-` extension, asserts

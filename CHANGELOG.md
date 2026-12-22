@@ -23,6 +23,10 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   that it is JSON, and neither does a branch of an `allOf` there. `{"type": "object", "not":
   {"required": ["zz"]}}` admits fifty objects of a hundred integers in 668,000 instructions, where
   0.0.17 takes 1,506,000.
+- Relations count the unique items drawn from a few values: `uniqueItems` beside an `items` of an
+  `enum`, a `const`, `boolean` or `null` holds a list no longer than the values are many. An array of
+  three unique items drawn from two strings is proved empty, and one of unique booleans lies inside
+  `{"maxItems": 2}`; 0.0.17 leaves both undecided. The values admitted and the reports are the same.
 
 ### Fixed
 

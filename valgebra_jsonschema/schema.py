@@ -1264,10 +1264,10 @@ class Compiler:
     def reworded(self, failure: Mapping[str, object]) -> dict[str, object]:
         r"""Return a failure valgebra reports, each pattern it names in the schema's text.
 
-        valgebra matches a ``pattern`` in its own dialect, unanchored and its classes written
-        out, and names the text it was given: ``a string matching
-        '(?s:.*)(?:^[\x{61}-\x{66}]{2}$)(?s:.*)'``. Where this compiler wrote that text for
-        one schema text alone (`patterns`), the failure's ``expected`` names the schema's,
+        valgebra matches a ``pattern`` in its own dialect, its anchors read (`patterns.search`)
+        and its classes written out, and names the text it was given: ``a string matching
+        '[\x{61}-\x{66}]{2}'`` for ``^[a-f]{2}$``. Where this compiler wrote that text for one
+        schema text alone (`patterns`), the failure's ``expected`` names the schema's,
         ``a string matching '^[a-f]{2}$'``, and so does its ``message``, where the expected
         set's span occurs once. A text two patterns translate to, as ``\d`` and ``[0-9]``
         do, and a part a lookaround is read as are named as valgebra gave them, and so is

@@ -43,6 +43,7 @@ from valgebra_jsonschema import (
 from valgebra_jsonschema import schema as schema_module
 from valgebra_jsonschema._valgebra import Asked, _meets, implies
 from valgebra_jsonschema.errors import Unsupported
+from valgebra_jsonschema.patterns import ecma
 from valgebra_jsonschema.schema import (
     ANNOTATIONS,
     ARRAY,
@@ -4416,6 +4417,52 @@ def _failed(schema: object, value: object) -> tuple[Compiler, dict[str, object]]
     return compiler, failure
 
 
+class TestPatternText:
+    @pytest.mark.parametrize(
+        ("pattern", "text"),
+        [
+            ("^ab$", "ab"),
+            ("^ab", "ab(?s:.*)"),
+            ("ab$", "(?s:.*)ab"),
+            ("ab", "(?s:.*)ab(?s:.*)"),
+            ("^$", ""),
+            ("^", "(?s:.*)"),
+            ("$^", "(?s:.*)$^(?s:.*)"),
+            # An anchor inside a group, or one of a class or an escape, opens or closes no text.
+            ("(^a)$", "(?s:.*)(^a)"),
+            ("[$]", r"(?s:.*)[\x{24}](?s:.*)"),
+            (r"^a\$", r"a\x{24}(?s:.*)"),
+            # A bar inside a group, a class or an escape is within the anchors.
+            ("^(a|b)$", "(a|b)"),
+            (r"^[|]\|(?:(a)|b)$", r"[\x{7C}]\x{7C}(?:(a)|b)"),
+            # An anchor binds one alternative where the text alternates outside every group.
+            ("^a|b$", "(?s:.*)(?:^a|b$)(?s:.*)"),
+            ("^(a)|(b)$", "(?s:.*)(?:^(a)|(b)$)(?s:.*)"),
+            ("^((a)|b)|c$", "(?s:.*)(?:^((a)|b)|c$)(?s:.*)"),
+        ],
+    )
+    def test_a_pattern_between_its_anchors_is_matched_whole(self, pattern, text):
+        compiler = Compiler({"type": "string", "pattern": pattern})
+        found = compiler.compile(compiler.root)
+        assert compiler.patterns == {text: {pattern}}
+        # ECMA-262's `test` searches: the strings the pattern is found in, its anchors as written.
+        searched = Validator(Annotated[str, Regex(f"(?s:.*)(?:{ecma(pattern)})(?s:.*)")])
+        assert found.relation_to(searched) == searched.relation_to(found) == "subset"
+
+    def test_an_anchor_holds_at_the_ends_of_the_text_and_no_line_s(self):
+        for pattern in ("^a$", "^a", "a$"):
+            admits = compile_schema({"type": "string", "pattern": pattern}).is_valid
+            assert admits("a")
+            assert admits("a\nb") == (not pattern.endswith("$"))
+            assert admits("b\na") == (not pattern.startswith("^"))
+            assert not admits("\nb")
+
+    def test_a_lookahead_leaves_the_rest_between_its_anchors(self):
+        # `^(?!A)B$` is the strings `^B$` finds a match in, less those `A` starts.
+        ahead = compile_schema({"type": "string", "pattern": "^(?!ab)[a-z]+$"})
+        assert "Regex('[\\\\x{61}-\\\\x{7A}]+')" in repr(ahead)
+
+
 class TestPatternWording:
     def test_a_pattern_spelling_a_lookahead_in_a_class_is_named_in_the_schemas_text(self):
         # `[(?=]` holds the three characters, no lookahead: one text valgebra matches whole.
@@ -4481,13 +4528,14 @@ class TestPatternWording:
         assert compiler.reworded(failure) == failure
 
     def test_a_literal_holding_the_text_valgebra_was_given_keeps_it(self):
-        body = "(?s:.*)(?:^a$)(?s:.*)"
-        schema = {"type": "string", "anyOf": [{"pattern": "^a$"}, {"const": body}]}
+        body = "a+(?s:.*)"
+        schema = {"type": "string", "anyOf": [{"pattern": "^a+"}, {"const": body}]}
         compiler, failure = _failed(schema, "b")
+        assert compiler.patterns == {body: {"^a+"}}
         named = compiler.reworded(failure)["expected"]
         assert isinstance(named, str)
         assert f"the literal {body!r}" in named
-        assert "a string matching '^a$'" in named
+        assert "a string matching '^a+'" in named
 
     def test_the_value_is_never_renamed(self):
         schema = {"type": "string", "pattern": "^a$"}
@@ -5982,7 +6030,7 @@ class TestKeys:
         # A failure is named by the schema's own text of a pattern, read back from here.
         compiler = Compiler({"patternProperties": {"^x": _INT}}, by_clauses=False)
         compiler.compile(compiler.root)
-        assert compiler.patterns == {"(?s:.*)(?:^x)(?s:.*)": {"^x"}}
+        assert compiler.patterns == {"x(?s:.*)": {"^x"}}
 
 
 def _either(words: list[str]) -> str:

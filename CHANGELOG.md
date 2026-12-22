@@ -27,6 +27,12 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   `enum`, a `const`, `boolean` or `null` holds a list no longer than the values are many. An array of
   three unique items drawn from two strings is proved empty, and one of unique booleans lies inside
   `{"maxItems": 2}`; 0.0.17 leaves both undecided. The values admitted and the reports are the same.
+- A pattern anchored at an end is written for valgebra with no text around it there, so the first
+  question a relation asks of it takes fewer instructions: whether `^pcl_[0-9]+$` admits a string at
+  all 33,000, where 0.0.17 takes 1,426,000, and whether it lies inside `^(?:pcl|abc)_[0-9]*$` 701,000,
+  where it takes 2,955,000. The values admitted are the same. A failure valgebra words itself names
+  the shorter text, `a string matching '[\x{61}-\x{66}]{2}'` for `^[a-f]{2}$`, and
+  `Compiler.reworded` names the schema's as before.
 
 ### Fixed
 

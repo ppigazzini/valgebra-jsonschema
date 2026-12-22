@@ -56,7 +56,7 @@ a meet holding the recursive universe.
 | `minimum`, `maximum`, `exclusive*` | bound refinements on `int` and `float`, the bounds of one object read as one interval a kind; an integral float bound is its integer, so `0` and `0.0` build one bound and word an error alike |
 | `multipleOf` | an integral step up to `2**53`, and a step in halves, is valgebra's `MultipleOf`; the integral multiples of any other fraction `p/q` are the multiples of `p`, and the rest are opaque, checked in exact rational arithmetic, as are the multiples of a step past `2**53`, which no float equals |
 | `minLength`, `maxLength` | length refinements, in code points |
-| `pattern` | `p` becomes `(?s:.*)(?:p')(?s:.*)`, where `p'` is `p` read by ECMA-262's grammar under the `u` flag and written back with every literal a code point, every class a list of code point ranges and General_Category or Script property escapes, `\d`, `\w`, `\s` and their negations the ASCII and ECMA-262 ranges they denote, `.` every code point but the four line terminators, and `\b`, `\B` boundaries of ASCII word characters: ECMA-262 searches, valgebra's `Regex` matches the whole string, and the two dialects read those constructs differently. An escape of punctuation, a lone `]` or `}` and a `{` that opens no count are the character, but for `{,`, which Python's `re` reads as a count from zero; it and any other construct invalid under `u` are refused. Lookaheads opening a pattern, `^(?!A)(?=C)B`, are the strings `^B` finds a match in where no match of `A` starts the string and one of `C` does, where `B` alternates at no top level; `^((?!A).)*$` is the strings with no line terminator where `A` occurs nowhere, where `A` matches no empty string and asserts no position. Any other lookaround is outside valgebra's dialect |
+| `pattern` | `p` becomes `(?s:.*)(?:p')(?s:.*)`, and `^p$` becomes `p'` alone, an anchor taking the place of the text on its side where `p` alternates outside no group; `p'` is `p` read by ECMA-262's grammar under the `u` flag and written back with every literal a code point, every class a list of code point ranges and General_Category or Script property escapes, `\d`, `\w`, `\s` and their negations the ASCII and ECMA-262 ranges they denote, `.` every code point but the four line terminators, and `\b`, `\B` boundaries of ASCII word characters: ECMA-262 searches, valgebra's `Regex` matches the whole string, and the two dialects read those constructs differently. An escape of punctuation, a lone `]` or `}` and a `{` that opens no count are the character, but for `{,`, which Python's `re` reads as a count from zero; it and any other construct invalid under `u` are refused. Lookaheads opening a pattern, `^(?!A)(?=C)B`, are the strings `^B` finds a match in where no match of `A` starts the string and one of `C` does, where `B` alternates at no top level; `^((?!A).)*$` is the strings with no line terminator where `A` occurs nowhere, where `A` matches no empty string and asserts no position. Any other lookaround is outside valgebra's dialect |
 | `prefixItems`, `items` | the union of the shorter fixed prefixes and the prefix followed by a repeated tail |
 | `minItems`, `maxItems`, `min/maxProperties` | length refinements |
 | `contains`, `minContains`, `maxContains` | arrays not all of whose elements lie outside the subschema, and for `maxContains` of zero, all of them; a `minContains` of zero with no `maxContains` asserts nothing, and a count past those is [opaque](#opaque-keywords) |
@@ -246,9 +246,10 @@ assert Compiler(none).properties() == {}
 
 ## A failure in the schema's text
 
-valgebra matches a `pattern` in its own dialect: the compiler writes it unanchored, as
-ECMA-262's `test` searches, and each class atom as a code point, so a failure names that text,
-`a string matching '(?s:.*)(?:^[\\x{61}-\\x{66}]{2}$)(?s:.*)'` for `^[a-f]{2}$`.
+valgebra matches a `pattern` in its own dialect, whole: the compiler writes what it is searched
+for in, as ECMA-262's `test` searches, and each class atom as a code point, so a failure names that
+text, `a string matching '[\\x{61}-\\x{66}]{2}'` for `^[a-f]{2}$` and
+`a string matching '(?s:.*)ab(?s:.*)'` for `ab`.
 `Compiler.reworded` returns a failure with each pattern this compiler wrote named in the schema's
 text, in `expected` and in `message`; `Compiler.patterns` holds the texts.
 

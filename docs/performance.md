@@ -207,6 +207,14 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
   here. 100,000 letters take 777,000
   (`test_a_pattern_re_backtracks_on_is_matched_in_time_linear_in_the_text`).
 
+- **A pattern between its anchors is matched as itself, not searched for.** `^p$` finds a match in
+  the strings `p` matches whole, so no text of any kind is written on either side of it
+  (`patterns._found`, `test_a_pattern_between_its_anchors_is_matched_whole`). valgebra matches a
+  string alike, and answers the first question a pattern is asked from fewer states: whether
+  `^pcl_[0-9]+$` admits a string at all takes 33,000 instructions, and 1,426,000 with the search
+  written around it; `^[a-z0-9]{1,63}$` 32,000, and 4,477,000. 1,834 of the 2,471 patterns
+  JSONSchemaBench names are anchored at both ends, and 182 at one.
+
 ### Compiling a schema
 
 - **What is built from text alone is kept for the process**: a string, a number, a pattern, its

@@ -2,10 +2,10 @@ r"""Read ECMA-262 patterns as the strings they find a match in, in valgebra's re
 
 JSON Schema's ``pattern`` and ``patternProperties`` hold ECMA-262 regular expressions, which
 ``test`` reads unanchored, where valgebra's ``Regex`` matches the whole string. `search` returns
-the strings a pattern finds a match in, ``(?s:.*)(?:p)(?s:.*)``, after `ecma` reads ``p`` by
-ECMA-262's grammar under the ``u`` flag and writes it back with nothing valgebra's engine reads
-otherwise. Two shapes of lookahead, which the engine holds none of, are read as the sets they
-denote.
+the strings a pattern finds a match in, ``(?s:.*)(?:p)(?s:.*)``, or ``p`` alone between its anchors
+(`_found`), after `ecma` reads ``p`` by ECMA-262's grammar under the ``u`` flag and writes it back
+with nothing valgebra's engine reads otherwise. Two shapes of lookahead, which the engine holds
+none of, are read as the sets they denote.
 
 The module reads the pattern language and nothing else: it knows no keyword, and the compiler
 reaches it through `search` alone. A construct it cannot read with ECMA-262's meaning raises
@@ -15,6 +15,7 @@ reaches it through `search` alone. A construct it cannot read with ECMA-262's me
 from __future__ import annotations
 
 import functools
+import itertools
 import re
 from collections.abc import Mapping
 from typing import Annotated, Any, TypeAlias
@@ -357,7 +358,7 @@ def search(pattern: str, written: dict[str, set[str]] | None = None) -> Validato
         if (split := _lookaheads(pattern)) is not None:
             looks, rest = split
             return intersection(
-                _regex(f"(?s:.*)(?:{ecma(rest)})(?s:.*)"),
+                _regex(_found(ecma(rest))),
                 *(
                     _regex(f"(?:{ecma(a)})(?s:.*)")
                     if positive
@@ -374,10 +375,28 @@ def search(pattern: str, written: dict[str, set[str]] | None = None) -> Validato
 
 def _one_text(pattern: str, written: dict[str, set[str]] | None) -> Validator[Any]:
     """Return the strings ``pattern`` finds a match in, its text recorded in ``written``."""
-    body = f"(?s:.*)(?:{_ecma(pattern)})(?s:.*)"
+    body = _found(_ecma(pattern))
     if written is not None:
         written.setdefault(body, set()).add(pattern)
     return _regex(body)
+
+
+def _found(text: str) -> str:
+    """Return the text that matches whole the strings ``text``, written by `ecma`, is found in.
+
+    Without the ``m`` flag ``^`` holds at a string's start alone and ``$`` at its end (ECMA-262,
+    section 22.2.2.4), so a match of ``^p$`` is the whole string, and the strings it is found in
+    are those ``p`` matches whole. valgebra answers a first question of ``p`` in a fortieth of
+    the instructions the search around it takes, or fewer. An anchor binds one alternative
+    alone where the text alternates outside every group, so that text is searched for as it
+    stands. `ecma` writes each bar, parenthesis and anchor that is a character as a code point.
+    """
+    nested = (part.count("(") - part.count(")") for part in text.split("|")[:-1])
+    if 0 in itertools.accumulate(nested):
+        return f"(?s:.*)(?:{text})(?s:.*)"
+    before = "" if text.startswith("^") else "(?s:.*)"
+    after = "" if text.endswith("$") else "(?s:.*)"
+    return f"{before}{text.removeprefix('^').removesuffix('$')}{after}"
 
 
 @functools.lru_cache(maxsize=4096)

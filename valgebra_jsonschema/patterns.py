@@ -375,7 +375,7 @@ def search(pattern: str, written: dict[str, set[str]] | None = None) -> Validato
 
 def _one_text(pattern: str, written: dict[str, set[str]] | None) -> Validator[Any]:
     """Return the strings ``pattern`` finds a match in, its text recorded in ``written``."""
-    body = _found(_ecma(pattern))
+    body = _text(pattern)
     if written is not None:
         written.setdefault(body, set()).add(pattern)
     return _regex(body)
@@ -400,15 +400,15 @@ def _found(text: str) -> str:
 
 
 @functools.lru_cache(maxsize=4096)
-def _ecma(pattern: str) -> str:
-    """Return `ecma` of ``pattern``, kept while it is among the last 4096 asked.
+def _text(pattern: str) -> str:
+    """Return the text that matches whole the strings ``pattern`` is found in.
 
-    `ecma` reads a pattern a token at a time in Python, and a document names one pattern at
-    many keys: compiling every fourth schema of the corpus study once, in one process,
-    translates 10,295 patterns, 773 of them distinct. A pattern refused is asked again, and
-    refused again.
+    It is kept while it is among the last 4096 asked: `ecma` and `_found` read a pattern in
+    Python, a token and an alternative at a time, and a document names one pattern at many
+    keys. Compiling every fourth schema of the corpus study once, in one process, asks for
+    10,295 texts, 773 of them distinct. A pattern refused is asked again, and refused again.
     """
-    return ecma(pattern)
+    return _found(ecma(pattern))
 
 
 class _OutsideDialectError(Exception):

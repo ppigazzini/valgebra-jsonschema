@@ -53,20 +53,16 @@ for each test (`COVERAGE_CORE=ctrace`, `--cov-context=test`), and `tools/mutatio
 hands mutmut the tests that executed a line of a function the shard sweeps. A test that runs no
 line of a function calls no mutant of it, so it could not catch one.
 
-**A cache hides what it keeps from the sweep.** mutmut runs the chosen tests once in its own
-process and forks each mutant's run from it, so a cache those tests filled answers in the mutant's
-run before the mutated code is reached. `_ecma` keeps each pattern's translation by its text: a
-pattern that only `compile_schema` asks for is translated before any mutant exists, and under none.
-A function behind a cache is held by tests that call it directly, as the tables of
-`TestEcmaDialect` in `tests/test_schema.py` call `ecma`, and a survivor in one is read against
-those tests before it is argued as equivalent. `_SHARED` keeps the callable of a part a fixpoint
-leaves open by the text it is read from, and `typing` keeps that callable alive past the test that
-made it, so a set compiled again at membership is compiled by the getter of the first compile:
-every test reads a table of its own (`tests/conftest.py`), and a mutant's run compiles its own
-sets. No test empties a cache the run shares: mutmut hands the clean run its tests as a set, in an
-order each process draws anew, so a mutant reached only through an emptied cache would be caught or
-survive by where the emptying fell in that order. A test of the cache reads a fresh one of the same
-kind around the function it keeps.
+**Every test starts with the package's caches empty** (`tests/conftest.py`), as a run of that
+test alone does. mutmut runs the chosen tests once in its own process and forks each mutant's run
+from it, so a cache those tests filled answers in the mutant's run before the mutated code is
+reached, and a function only a cached one calls runs under no mutant: each of its mutants survives
+every test. mutmut hands the clean run its tests as a set, in an order each process draws anew, so
+the caches are emptied before every test and not by one of them, where what a mutant's run finds
+would turn on that order. `_SHARED` keeps the callable of a part a fixpoint leaves open by the text
+it is read from, and `typing` keeps that callable alive past the test that made it, so a set
+compiled again at membership is compiled by the getter of the first compile: every test reads a
+table of its own, and a mutant's run compiles its own sets.
 
 **A push sweeps what it changes.** `mutants plan` lists the functions the diff changes against
 the base `tools/change_base.py` names (`tools/code_changes.py`), and the four `mutants K` shards

@@ -112,24 +112,18 @@ class TestSemantics:
 
     def test_a_pattern_named_at_many_keys_is_translated_once(self, monkeypatch):
         """A pattern's translation is kept by its text: one a document names at three keys is
-        read once, and one `ecma` refuses is read, and refused, each time it is asked."""
+        read once, its anchors with it, and one `ecma` refuses is read, and refused, each time
+        it is asked."""
         read: list[str] = []
-        translate = patterns.ecma
-
-        def counted(pattern):
-            read.append(pattern)
-            return translate(pattern)
-
-        monkeypatch.setattr(patterns, "ecma", counted)
-        # A cache of the same kind around `_ecma`'s own function, empty: the one every other
-        # test and each mutant's run reads stays as it was filled.
-        kept = patterns._ecma
-        fresh = functools.lru_cache(**kept.cache_parameters())(kept.__wrapped__)
-        monkeypatch.setattr(patterns, "_ecma", fresh)
+        anchored: list[str] = []
+        translate, found = patterns.ecma, patterns._found
+        monkeypatch.setattr(patterns, "ecma", lambda p: (read.append(p), translate(p))[1])
+        monkeypatch.setattr(patterns, "_found", lambda t: (anchored.append(t), found(t))[1])
         pattern = "^b[0-9]{2}$"
         named = {"properties": {k: {"type": "string", "pattern": pattern} for k in "xyz"}}
         s = compile_schema(named)
         assert read == [pattern]
+        assert anchored == [translate(pattern)]
         assert s.is_valid({"x": "b12", "z": "b34"})
         assert not s.is_valid({"y": "b1"})
         for _ in range(2):

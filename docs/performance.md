@@ -222,7 +222,7 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
 - **What is built from text alone is kept for the process**: a string, a number, a pattern, its
   translation, a format's language, a reference joined to a base. Each is a least-recently-used
   cache of 4,096 entries around a function of that text (`_literal_set`, `_number_set`,
-  `patterns._regex`, `patterns._ecma`, `_language`, `_joined`,
+  `patterns._regex`, `patterns._text`, `_language`, `_joined`,
   `test_a_pattern_named_at_many_keys_is_translated_once`). A number's cache is typed, since `1`
   and `1.0` hash alike. JSONSchemaBench names 17,958 patterns, 2,369 of them distinct.
 - **A set a schema repeats is built once**: the lists that repeat an item, once for each kind of

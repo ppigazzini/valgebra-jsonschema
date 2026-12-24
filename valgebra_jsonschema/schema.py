@@ -2627,11 +2627,11 @@ class Compiler:
                 if "$id" in node and node is not self.root:
                     base = _within(base, node)
                 for key, value in node.items():
-                    if key in _ONE or key in _ONE_BESIDE:
+                    if key in _ONE or key == "contentSchema":
                         pending.append((value, base))
                     elif key in _MAP and isinstance(value, dict):
                         pending += [(v, base) for v in value.values()]
-                    elif (key in _MANY or key == "prefixItems") and isinstance(value, list):
+                    elif key in _LISTS and isinstance(value, list):
                         pending += [(v, base) for v in value]
             self._around = around
         return self._around
@@ -2663,7 +2663,7 @@ class Compiler:
                 placed[id(node)] = (base, pointer)
                 for key, value in node.items():
                     at = f"{pointer}/{_escaped(key)}"
-                    if schema and (key in _ONE or key in _ONE_BESIDE):
+                    if schema and (key in _ONE or key == "contentSchema"):
                         pending.append((value, base, at, True))
                     elif schema and key in _MAP and isinstance(value, dict):
                         pending += [
@@ -3262,9 +3262,9 @@ def _within(base: str, schema: object) -> str:
 def _subschemas(schema: dict[str, Any]) -> Iterator[object]:
     """Yield the subschemas a schema object's keywords hold."""
     for key, value in schema.items():
-        if key in _ONE or key == "items":
+        if key in _ONE:
             yield value
-        elif (key in _MANY or key == "prefixItems") and isinstance(value, list):
+        elif key in _LISTS and isinstance(value, list):
             yield from value
         elif key in _MAP and isinstance(value, dict):
             yield from value.values()
@@ -4605,6 +4605,32 @@ def _is_anchor(value: object) -> bool:
     return isinstance(value, str) and _ANCHOR.fullmatch(value) is not None
 
 
+#: The keywords holding one subschema that applies to a value, in every draft that knows them.
+#: ``contentSchema``, an annotation, applies to none, and an older draft's ``additionalItems``
+#: is read beside the ``items`` it qualifies.
+_ONE = frozenset(
+    {
+        *("not", "if", "then", "else", "additionalProperties", "propertyNames", "contains"),
+        *("items", "unevaluatedItems", "unevaluatedProperties"),
+    }
+)
+#: The keywords holding a list of subschemas.
+_LISTS = frozenset({"allOf", "anyOf", "oneOf", "prefixItems"})
+#: The keywords holding a map of subschemas.
+_MAP = frozenset(
+    {
+        *("properties", "patternProperties", "definitions", "$defs", "dependentSchemas"),
+        "dependencies",
+    }
+)
+#: What each keyword holding subschemas holds, as `Compiler.at` steps into it: a map of them, a
+#: list, or one; a keyword missing holds a value, which no step enters.
+_HOLDS: Mapping[str, str] = {
+    **dict.fromkeys(_ONE | {"contentSchema"}, "schema"),
+    **dict.fromkeys(_LISTS, "list"),
+    **dict.fromkeys(_MAP, "map"),
+}
+
 #: What each keyword's value must be for the draft 2020-12 meta-schema to admit it. A count
 #: is checked where it is read (`_count`), a subschema where it is compiled.
 _SHAPES: Mapping[str, Callable[[object], bool]] = {
@@ -4622,18 +4648,8 @@ _SHAPES: Mapping[str, Callable[[object], bool]] = {
     "$dynamicAnchor": lambda v: isinstance(v, _RecursiveAnchor) or _is_anchor(v),
     "$anchor": _is_anchor,
     "uniqueItems": lambda v: isinstance(v, bool),
-    "items": _is_schema,
-    "contains": _is_schema,
-    "not": _is_schema,
-    "if": _is_schema,
-    "then": _is_schema,
-    "else": _is_schema,
-    "additionalProperties": _is_schema,
-    "propertyNames": _is_schema,
-    "prefixItems": _are_schemas,
-    "allOf": _are_schemas,
-    "anyOf": _are_schemas,
-    "oneOf": _are_schemas,
+    **dict.fromkeys(_ONE, _is_schema),
+    **dict.fromkeys(_LISTS, _are_schemas),
     "properties": lambda v: isinstance(v, dict) and _each_is_schema(v.values()),
     "patternProperties": lambda v: isinstance(v, dict) and _each_is_schema(v.values()),
     "dependentSchemas": lambda v: isinstance(v, dict) and _each_is_schema(v.values()),
@@ -5095,7 +5111,6 @@ def _same(a: object, b: object) -> bool:
     return type(a) is type(b) and json_key(a) == json_key(b)
 
 
-_ONE = frozenset({"not", "if", "then", "else", "additionalProperties", "contains", "propertyNames"})
 #: The codes valgebra's walk and parser write for a failure no schema makes (its error model,
 #: "The set of codes"): a value nested past the walk's bound, one holding itself, one changed
 #: while the walk read it, a document the parser refused. `Compiler.located` names no keyword
@@ -5103,28 +5118,9 @@ _ONE = frozenset({"not", "if", "then", "else", "additionalProperties", "contains
 _NO_KEYWORD = frozenset(
     {"recursion_limit", "recursion_loop", "mutated_during_validation", "json_invalid"}
 )
-#: The keywords holding one subschema beside those `_ONE` names: draft 2020-12's ``items``,
-#: the two ``unevaluated`` keywords and ``contentSchema``.
-_ONE_BESIDE = frozenset({"items", "unevaluatedItems", "unevaluatedProperties", "contentSchema"})
 #: The characters a URI fragment holds as written (RFC 3986, section 3.5): any other is
 #: percent-encoded, as a JSON Pointer in a fragment is (RFC 6901, section 6).
 _FRAGMENT = "/?:@!$&'()*+,;=-._~"
-_MANY = frozenset({"allOf", "anyOf", "oneOf"})
-#: The keywords holding a list of subschemas.
-_LISTS = _MANY | {"prefixItems"}
-_MAP = frozenset(
-    {
-        *("properties", "patternProperties", "definitions", "$defs", "dependentSchemas"),
-        "dependencies",
-    }
-)
-#: What each keyword holding subschemas holds, as `Compiler.at` steps into it: a map of them, a
-#: list, or one; a keyword missing holds a value, which no step enters.
-_HOLDS: Mapping[str, str] = {
-    **dict.fromkeys(_ONE | _ONE_BESIDE, "schema"),
-    **dict.fromkeys(_MANY | {"prefixItems"}, "list"),
-    **dict.fromkeys(_MAP, "map"),
-}
 #: Keywords drafts after 07 added. No older draft knows them, so in an older schema they
 #: are annotations, and `upgrade` drops them rather than let draft 2020-12 assert them.
 #: ``$defs`` stays: it asserts nothing in either draft, and a pointer may name it.
@@ -5164,7 +5160,7 @@ _RECURSION = frozenset({"$recursiveAnchor", "$recursiveRef"})
 #: The keywords `_upgrade` writes anew: the dialect, an older ``$id``, the keywords whose
 #: meaning changed, the recursion keywords and every keyword holding subschemas. Any other is
 #: copied as it stands.
-_REWRITTEN = _ONE | _MANY | _MAP | {"$schema", "$id", "items"} | _RECURSION
+_REWRITTEN = _ONE | _LISTS | _MAP | {"$schema", "$id"} | _RECURSION
 #: The keywords `_upgrade_draft4` reads.
 _DRAFT4 = frozenset({"id", "exclusiveMinimum", "exclusiveMaximum"})
 #: The keywords of each older draft that `_upgrade` rewrites or drops.
@@ -5245,7 +5241,7 @@ def _rewrite(
         out |= _upgrade_dependencies(value, draft)
     elif key in _ONE:
         out[key] = _upgrade(value, draft)
-    elif key in _MANY and isinstance(value, list):
+    elif key in _LISTS and isinstance(value, list):
         out[key] = [_upgrade(v, draft) for v in value]
     elif key in _MAP and isinstance(value, dict):
         out[key] = {k: _upgrade(v, draft) for k, v in value.items()}
@@ -5348,9 +5344,6 @@ _READ_BY: Mapping[int | None, frozenset[str]] = {
 }
 #: The keywords drafts 7, 6 and 4 read in a schema object holding a ``$ref``.
 _READ_BESIDE_REF = ANNOTATIONS | {"$ref"}
-#: The keywords holding one subschema that applies to a value, in any draft: `contentSchema`,
-#: an annotation, applies to none.
-_APPLIED = (_ONE | _ONE_BESIDE | {"additionalItems"}) - ANNOTATIONS
 
 
 def ignored_keywords(schema: object, keywords: Collection[str] = ()) -> list[tuple[str, str]]:
@@ -5395,7 +5388,7 @@ def ignored_keywords(schema: object, keywords: Collection[str] = ()) -> list[tup
                 inside += [(f"{at}/{_escaped(name)}", sub) for name, sub in value.items()]
             elif isinstance(value, list) and (keyword in _LISTS or keyword == "items"):
                 inside += [(f"{at}/{i}", sub) for i, sub in enumerate(value)]
-            elif keyword in _APPLIED:
+            elif keyword in _ONE or keyword == "additionalItems":
                 inside.append((at, value))
         # The last pushed is read first: the keywords come in the document's order.
         pending += reversed(inside)

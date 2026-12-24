@@ -17,6 +17,17 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   keyword no draft defines, as OpenAPI's `components` holds, is read by a call of its own, where
   `Compiler.ignored` holds the names in one a reference reaches.
 
+### Fixed
+
+- A schema under `unevaluatedProperties` or `unevaluatedItems` is read in the draft of a draft 2019-09
+  document, as one under any other keyword is: `{"unevaluatedProperties": {"prefixItems": [{"type":
+  "integer"}]}}` admits `{"a": ["x"]}`, since that draft does not define `prefixItems`, where 0.0.18
+  refuses it, and an `items` array or a `$recursiveRef` there, which 0.0.18 refuses to compile, is read.
+  A `$ref` to an `$anchor` or an `$id` under either keyword finds it, in draft 2020-12 as well, where
+  0.0.18 raises `Unsupported`. An embedded resource holding a schema of another dialect under either is
+  refused, as under any other keyword. A value of either that is no schema is refused by its own name,
+  where 0.0.18 names `additionalProperties` or none.
+
 ## [0.0.18] - 2026-12-24
 
 A release of cheaper checks, and of a choice of strings read as one set however it is written. The

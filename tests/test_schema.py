@@ -6888,6 +6888,17 @@ class TestLocated:
         located = self._located_dict(schema, {"p": "ab"})
         assert located["absoluteKeywordLocation"] == "http://e/a#/$defs/s/maxLength"
 
+    def test_a_reference_into_a_content_schema_is_located_from_the_resource_it_starts(self):
+        # `contentSchema` holds a schema, though one that applies to no value of the document.
+        schema = {
+            "$id": "http://e/r",
+            "contentSchema": {"$id": "http://e/a", "$defs": {"s": {"maxLength": 1}}},
+            "properties": {"p": {"$ref": "#/contentSchema/$defs/s"}},
+        }
+        located = self._located_dict(schema, {"p": "ab"})
+        assert located["absoluteKeywordLocation"] == "http://e/a#/$defs/s/maxLength"
+        assert Compiler(schema).at("/contentSchema/$defs/s/maxLength") == {"maxLength": 1}
+
     def test_a_location_inside_an_embedded_resource_is_located_from_its_root(self):
         # No reference leads into `pos`: the walk passes its `$id`, and the pointer starts there.
         schema = {

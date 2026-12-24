@@ -6,6 +6,17 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- `ignored_keywords(schema)` lists each keyword a document's draft ignores with its location, a JSON
+  Pointer from the root of the document as written: `[("maxLenght", "/properties/name/maxLenght")]`.
+  It reads the text and compiles nothing, so a keyword in a definition no reference names is listed
+  too, and `ignored_keywords(schema, keywords)` leaves out the ones the caller registers. It replaces
+  `Compiler.ignored`, which on 0.0.18 holds the names of the compiled schema objects' alone, so a
+  caller of that set reads `{keyword for keyword, _ in ignored_keywords(schema)}`. A schema below a
+  keyword no draft defines, as OpenAPI's `components` holds, is read by a call of its own, where
+  `Compiler.ignored` holds the names in one a reference reaches.
+
 ## [0.0.18] - 2026-12-24
 
 A release of cheaper checks, and of a choice of strings read as one set however it is written. The

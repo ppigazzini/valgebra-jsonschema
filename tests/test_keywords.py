@@ -30,13 +30,12 @@ def test_a_registered_keyword_asserts_on_its_kind_and_is_recorded_as_opaque() ->
     assert reading.is_valid([0.5, 0.5, 0.5, 0.5])
     assert not reading.is_valid([0, 0, 0, 5])
     assert "x-robot-unit-quaternion" in compiler.opaque
-    assert "x-robot-unit-quaternion" not in compiler.ignored
 
 
-def test_an_unregistered_keyword_is_an_annotation_recorded_as_ignored() -> None:
+def test_an_unregistered_keyword_is_an_annotation() -> None:
     compiler, reading = compile_with_fallbacks(QUATERNION, QUATERNION)
     assert reading.is_valid([0, 0, 0, 5])
-    assert "x-robot-unit-quaternion" in compiler.ignored
+    assert "x-robot-unit-quaternion" not in compiler.opaque
 
 
 def test_a_relation_reading_inside_a_registered_keyword_is_undecided() -> None:

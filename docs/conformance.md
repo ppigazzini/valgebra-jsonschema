@@ -93,7 +93,7 @@ the dynamic anchor with no name `upgrade` writes for `$recursiveAnchor: true` on
 root, the correspondence the draft 2020-12 release notes give.
 
 A keyword outside the vocabularies is an annotation, as draft 2020-12 says to treat it,
-and `Compiler.ignored` records it: `x-label` or OpenAPI's `nullable` assert nothing. A keyword
+and `ignored_keywords` lists it: `x-label` or OpenAPI's `nullable` assert nothing. A keyword
 a caller registers, `keywords={name: Keyword(kind, holds)}`, asserts instead, the explicit
 agreement section 6.5 asks before one is supported, and a document naming its own meta-schema,
 supplied among `documents`, is read through that meta-schema's `$vocabulary`: a vocabulary

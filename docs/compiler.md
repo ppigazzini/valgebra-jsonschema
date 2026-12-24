@@ -120,10 +120,9 @@ A schema whose `$schema` names draft 2019-09, draft-07, draft-06 or draft-04 is 
 drafts ignore, but for `definitions` and `$defs`; and a keyword the draft does not know is
 dropped, since it reads it as an annotation: `prefixItems`, `minContains` or
 `dependentRequired` written into any of them, `if`, `then` and `else` in draft-06, and
-`const`, `contains` and `propertyNames` in draft-04 too. A keyword dropped that draft 2020-12
-reads as an assertion, `maximum` beside a `$ref` or `prefixItems` among them, is recorded in
-`Compiler.ignored` where its schema object is compiled, as a keyword outside the vocabularies
-is. Draft-04 also writes
+`const`, `contains` and `propertyNames` in draft-04 too. `ignored_keywords`
+[lists each keyword dropped](#refused-and-ignored), at its place in the document given.
+Draft-04 also writes
 `exclusiveMinimum` and `exclusiveMaximum` as flags on `minimum` and `maximum`, and `$id`
 as `id`; both are rewritten. An older `$id` whose fragment is a plain name, `#foo`, names its
 schema object as `$anchor` does, and is rewritten to one. Only keywords that hold subschemas
@@ -332,8 +331,45 @@ settles is decided:
 two of one resource set, a supplied document in a dialect not read where a reference names it,
 an embedded `$id` whose resource declares another `$schema`, a draft other than 2020-12,
 2019-09, 07, 06 and 04 or a meta-schema read [as above](#registered-keywords), a draft 2019-09 `$recursiveAnchor: true` on a schema object starting no
-resource, and a property name holding a lone surrogate. A keyword outside the vocabularies is an
-annotation, as draft 2020-12 says, and `Compiler.ignored` records it.
+resource, and a property name holding a lone surrogate.
+
+A keyword the document's draft does not define is an annotation, as draft 2020-12 says, and
+`ignored_keywords(schema)` lists each one with its location, the JSON Pointer (RFC 6901) from the
+document's root to the keyword. It reads the document as its author wrote it, in the draft its
+`$schema` names, so a location is a place in that text and not in the one `upgrade` returns:
+
+```python
+from valgebra_jsonschema import ignored_keywords
+
+schema = {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "definitions": {"speed": {"type": "number"}},
+    "properties": {
+        "speed": {"$ref": "#/definitions/speed", "maximum": 0.5},
+        "path": {"type": "array", "items": [{"type": "string", "maxLenght": 9}]},
+    },
+}
+assert ignored_keywords(schema) == [
+    ("maximum", "/properties/speed/maximum"),
+    ("maxLenght", "/properties/path/items/0/maxLenght"),
+]
+```
+
+| listed | in |
+|---|---|
+| a keyword the draft's meta-schema does not define, a later draft's `prefixItems` or `if` among them | every draft |
+| each sibling of a `$ref` | drafts 07, 06 and 04 |
+| `additionalItems` beside no `items` array | every draft; `compile_schema` refuses it beside `prefixItems` |
+
+An annotation the vocabularies define, a `title` or a `format`, asserts nothing by its definition and
+is not listed, nor is a registered keyword named in the second argument,
+`ignored_keywords(schema, keywords)`. A `then` or an `else` beside no `if`, and a `minContains` or a
+`maxContains` beside no `contains`, has no effect either (draft 2020-12, sections 10.2.2.2 and
+10.2.2.3, and the validation vocabulary, sections 6.4.4 and 6.4.5) and is not listed: the draft
+defines it. Nor is draft-04's `$id`, which the compiler reads as that draft's `id`. Every schema object a
+keyword holds is read, one in `$defs` that no reference names among them, and none below a keyword
+listed. OpenAPI's `components` is such a keyword, so a schema inside it is asked by a call of its own,
+and so is a document supplied in `documents`.
 
 ## Registered keywords
 

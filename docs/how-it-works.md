@@ -130,7 +130,7 @@ assert compile_schema({"type": "integer"}).is_valid(2.0)
 ```mermaid
 flowchart TD
     keyword["a keyword of a schema object"] --> asserts{"does it assert?"}
-    asserts -->|"no: an annotation, or<br/>outside the vocabularies"| nothing["nothing asserted; one outside<br/>the vocabularies is recorded<br/>in Compiler.ignored"]
+    asserts -->|"no: an annotation, or<br/>outside the vocabularies"| nothing["nothing asserted; one outside<br/>the vocabularies is listed<br/>by ignored_keywords"]
     asserts -->|yes| reads{"what does valgebra<br/>spell it as?"}
     reads -->|"a set"| exact["exact: membership,<br/>and relations through it decided"]
     reads -->|"only a predicate"| opaque["opaque: membership exact,<br/>a relation looking inside it undecided;<br/>recorded in Compiler.opaque"]
@@ -165,12 +165,13 @@ A keyword the specification's vocabularies do not hold, a vendor's `x-` extensio
 nothing, and a reference to a document the compiler does not hold is refused:
 
 ```python
-from valgebra_jsonschema import Compiler, Unsupported, compile_schema
+from valgebra_jsonschema import Compiler, Unsupported, compile_schema, ignored_keywords
 
 schema = {"type": "array", "uniqueItems": True, "x-vendor": 1}
 compiler = Compiler(schema)
 compiler.compile(schema)
-assert (compiler.opaque, compiler.ignored) == ({"uniqueItems"}, {"x-vendor"})
+assert compiler.opaque == {"uniqueItems"}
+assert ignored_keywords(schema) == [("x-vendor", "/x-vendor")]
 
 try:
     compile_schema({"$ref": "https://example.com/other.json"})

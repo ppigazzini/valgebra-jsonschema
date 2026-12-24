@@ -409,13 +409,18 @@ schema from elsewhere compiles with formats as annotations or not at all.
 
 ## What a schema asserts
 
-A keyword outside the vocabularies is an annotation, as draft 2020-12 says, so a misspelled one
-asserts nothing and admits every value. `compile_with_fallbacks` returns the compiler beside the
-set, and the compiler records each keyword it read as an annotation in `ignored` and each it
-read as an opaque predicate in `opaque`; `compile_schema` refuses a keyword it does not read:
+A keyword outside the vocabularies is an annotation, as draft 2020-12 says, so a misspelled bound
+bounds nothing. `ignored_keywords` lists each with its place in the schema, a JSON Pointer.
+`compile_with_fallbacks` returns the compiler beside the set, and the compiler records in `opaque`
+each keyword it read as an opaque predicate; `compile_schema` refuses a keyword it does not read:
 
 ```python
-from valgebra_jsonschema import Unsupported, compile_schema, compile_with_fallbacks
+from valgebra_jsonschema import (
+    Unsupported,
+    compile_schema,
+    compile_with_fallbacks,
+    ignored_keywords,
+)
 
 PROFILE = {
     "type": "object",
@@ -425,7 +430,7 @@ PROFILE = {
     },
 }
 compiler, profiles = compile_with_fallbacks(PROFILE, PROFILE)
-assert compiler.ignored == {"maxLenght"}
+assert ignored_keywords(PROFILE) == [("maxLenght", "/properties/name/maxLenght")]
 assert compiler.opaque == {"uniqueItems"}
 assert profiles.is_valid({"name": "a" * 50})  # the misspelled bound bounds nothing
 
@@ -438,15 +443,15 @@ except Unsupported as error:
 assert refused
 ```
 
-A schema's author reads `ignored` for a keyword meant to assert, and `opaque` for the keywords a
+A schema's author reads the list for a keyword meant to assert, and `opaque` for the keywords a
 relation through the schema answers `undecided` across. `additionalItems` beside `prefixItems`
 is refused rather than read as an annotation, since its author meant the items past the prefix,
 which draft 2020-12 constrains by `items`; alone it constrains nothing in any draft, and is
-recorded in `ignored`.
+listed.
 
 **`compile_with_fallbacks` reads draft 2020-12.** It compiles the document as given, so an older
 one goes through `upgrade(document, older(document))` first, which `compile_schema` does itself.
-`ignored` then also holds each keyword the draft ignores that 2020-12 would assert: a `maximum`
-beside a draft-07 `$ref` caps nothing there, as the draft says, and is named.
-A `$defs` entry no reference names is never compiled, so a keyword in it is neither recorded nor
-checked.
+`ignored_keywords` reads the document before that, and lists each keyword its draft ignores: a
+`maximum` beside a draft-07 `$ref` caps nothing there, as the draft says.
+A `$defs` entry no reference names is never compiled, so its keywords are listed where the draft
+ignores them, and otherwise not checked.

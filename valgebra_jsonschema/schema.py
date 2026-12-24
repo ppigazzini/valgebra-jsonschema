@@ -827,7 +827,6 @@ class Compiler:
         "by_predicate_read",
         "compiled",
         "documents",
-        "ignored",
         "keywords",
         "nesting_read",
         "opaque",
@@ -875,10 +874,6 @@ class Compiler:
         #: The keywords a schema object may hold and be one kind whole (`_at_once`).
         self._beside_a_kind = _KIND_AND_FORMAT if self.assert_format is False else _KIND_ALONE
         self.opaque: set[str] = set()
-        #: Keywords outside draft 2020-12's vocabularies, which it says to treat as
-        #: annotations, and those an older draft ignores that `upgrade` dropped (`_Dropped`):
-        #: they assert nothing, and each one met is recorded here.
-        self.ignored: set[str] = set()
         #: The schema's texts of each pattern compiled whole, and the strings of each ``const``
         #: and ``enum``, by the text valgebra was given for it, which a failure names; `reworded`
         #: names the failure by what the schema writes.
@@ -1377,18 +1372,12 @@ class Compiler:
         embedded resource reads that resource's ``$defs``, not the root's. Any other object
         reads from the root's base.
         """
-        # Most schemas are plain objects, and the one test of their type passes them.
-        if type(schema) is dict:
+        # Most schemas are objects, asked first.
+        if isinstance(schema, dict):
             if (built := self._at_once(schema)) is not None:
                 return built
         elif schema is True:
             return JSON
-        elif isinstance(schema, dict):
-            # `upgrade` writes a subclass that names the keywords its draft ignores, and a
-            # caller may pass a subclass of its own.
-            self._ignore(schema)
-            if (built := self._at_once(schema)) is not None:
-                return built
         # A compile under way reads its subschemas under its own bases, and this frame is one
         # of each level a deep schema nests: only a call starting one asks where it sits, and a
         # schema object inside one asks nothing `_parts` answers.
@@ -1413,7 +1402,6 @@ class Compiler:
         object of the document is read under its base URI, as `compile` reads one, and
         ``among`` is `compile`'s.
         """
-        self._ignore(schema)
         if len(self._bases) > 1:
             parts, _ = self._parts(schema, among)
         else:
@@ -1433,7 +1421,6 @@ class Compiler:
         document is read under its base URI, as `compile` reads one, and ``among`` is
         `compile`'s.
         """
-        self._ignore(schema)
         if isinstance(schema, dict) and (built := self._at_once(schema)) is not None:
             return built, built
         if len(self._bases) > 1:
@@ -1446,11 +1433,6 @@ class Compiler:
             return whole, _body(parts) if met or not parts else whole
         except ValueError as exc:
             raise _past_valgebras_limit(exc) from exc
-
-    def _ignore(self, schema: object) -> None:
-        """Record in `ignored` the keywords `upgrade` dropped from ``schema`` (`_Dropped`)."""
-        if type(schema) is _Dropped:
-            self.ignored |= schema.dropped
 
     def _at_once(self, schema: dict[Any, Any]) -> Validator[Any] | None:
         """Return the set of a schema object of one ``type`` or one ``$ref``, or None for another.
@@ -1635,7 +1617,7 @@ class Compiler:
                         "keyword 'additionalItems' beside 'prefixItems': draft 2020-12 has 'items'"
                     )
                     raise Unsupported(msg)
-                self.ignored.add(keyword)
+                # An annotation, as `ignored_keywords` lists it.
                 continue
             if keyword == "$id" and self._inert(schema):
                 continue
@@ -1667,7 +1649,6 @@ class Compiler:
         schema applying it is met with the universe, once for every one it applies, since a
         meet with the universe distributes over their union (`escape`).
         """
-        self._ignore(schema)
         if isinstance(schema, dict) and (built := self._at_once(schema)) is not None:
             if built is not JSON:
                 return built
@@ -2344,7 +2325,7 @@ class Compiler:
             for target, (_, built, size) in self._alike.items():
                 again._done[target], again._sizes[target] = built, size
         again._exact = self._exact
-        again.opaque, again.ignored = set(self.opaque), set(self.ignored)
+        again.opaque = set(self.opaque)
         again.patterns = {text: set(named) for text, named in self.patterns.items()}
         return again
 
@@ -5210,9 +5191,8 @@ def upgrade(schema: object, draft: int = 7) -> object:
     as draft 2020-12's ``$anchor`` does, and is written as one; any other fragment names
     nothing a reference resolves to. Only the keywords that hold subschemas are descended
     into: a property named ``items`` is a name, not a keyword. A keyword holding a value of
-    the wrong shape is copied as it is, for the compiler's shape check to name. A schema
-    object a keyword was dropped from that draft 2020-12 would read as an assertion carries
-    its name, and a compiler records it in `Compiler.ignored` where it compiles the object.
+    the wrong shape is copied as it is, for the compiler's shape check to name.
+    `ignored_keywords` lists what is dropped, read from the document given.
 
     Draft 2019-09 differs less: a ``$ref`` keeps its siblings, ``dependencies`` is left for the
     compiler to read, and the array ``items`` is the one change of meaning, beside its
@@ -5237,47 +5217,17 @@ def _upgrade(schema: object, draft: int, *, resource: bool = False) -> object:
         schema = _upgrade_draft4(schema)
     out: dict[str, Any] = {}
     unknown = _UNKNOWN[draft]
-    dropped: list[str] | None = None
     for key, value in schema.items():
         # `_upgrade_items` reads `additionalItems` beside the `items` it qualifies; alone, it
         # says nothing.
         if key in unknown or key == "additionalItems":
-            if key in unknown or not isinstance(schema.get("items"), list):
-                dropped = dropped or []
-                dropped.append(key)
             continue
         if key in _REWRITTEN:
             _rewrite(out, schema, key, draft, resource=resource)
         else:
             # Most keywords hold a value whose meaning no draft changed.
             out[key] = value
-    # Most objects drop nothing, and are returned as built.
-    return out if dropped is None else _kept(out, dropped)
-
-
-class _Dropped(dict[str, Any]):
-    """A schema object `upgrade` wrote, and the keywords its draft ignores that it dropped.
-
-    Each one asserts where draft 2020-12 reads it: a sibling of an older draft's ``$ref``, or
-    a keyword a later draft added. The compiler records them in `Compiler.ignored` where it
-    compiles the object, as it records a keyword outside the vocabularies, so a bound the
-    draft ignores is named where one misspelled is.
-    """
-
-    __slots__ = ("dropped",)
-
-    def __init__(self, kept: dict[str, Any], dropped: frozenset[str]) -> None:
-        super().__init__(kept)
-        self.dropped = dropped
-
-
-def _kept(out: dict[str, Any], dropped: Iterable[str]) -> dict[str, Any]:
-    """Return ``out``, carrying the keywords of ``dropped`` that are no annotation."""
-    # Most are annotations beside a `$ref`. The test reads each of the few against the many
-    # names, where a difference from them would read every name.
-    if ANNOTATIONS.issuperset(dropped):
-        return out
-    return _Dropped(out, frozenset(dropped) - ANNOTATIONS)
+    return out
 
 
 def _rewrite(
@@ -5329,15 +5279,7 @@ def _upgrade_ref(schema: dict[str, Any], draft: int) -> dict[str, Any]:
     for key in ("definitions", "$defs"):
         if isinstance(schema.get(key), dict):
             out[key] = {k: _upgrade(v, draft) for k, v in schema[key].items()}
-    # Most references stand alone, or beside the definitions kept, and most others beside
-    # annotations alone.
-    if len(schema) == len(out) or _BESIDE_REF.issuperset(schema):
-        return out
-    return _kept(out, [key for key in schema if key not in out])
-
-
-#: The keywords of a reference an older draft reads, and those that assert nothing beside it.
-_BESIDE_REF = ANNOTATIONS | {"$ref"}
+    return out
 
 
 def _upgrade_draft4(schema: dict[str, Any]) -> dict[str, Any]:
@@ -5391,6 +5333,73 @@ def _upgrade_dependencies(value: object, draft: int) -> dict[str, Any]:
         else:
             out.setdefault("dependentSchemas", {})[name] = _upgrade(dep, draft)
     return out
+
+
+#: The keywords each draft's meta-schema defines, beside `ANNOTATIONS`, by the name `older` gives
+#: the draft: None is draft 2020-12's. ``additionalItems`` is read beside an ``items`` array alone.
+_READ_BY: Mapping[int | None, frozenset[str]] = {
+    None: SUPPORTED | REFUSED | ANNOTATIONS,
+    **{
+        draft: ((SUPPORTED | REFUSED) - unknown)
+        | ANNOTATIONS
+        | (_DRAFT4 if draft == DRAFT4 else frozenset())
+        for draft, unknown in _UNKNOWN.items()
+    },
+}
+#: The keywords drafts 7, 6 and 4 read in a schema object holding a ``$ref``.
+_READ_BESIDE_REF = ANNOTATIONS | {"$ref"}
+#: The keywords holding one subschema that applies to a value, in any draft: `contentSchema`,
+#: an annotation, applies to none.
+_APPLIED = (_ONE | _ONE_BESIDE | {"additionalItems"}) - ANNOTATIONS
+
+
+def ignored_keywords(schema: object, keywords: Collection[str] = ()) -> list[tuple[str, str]]:
+    """Return each keyword of a document that its draft ignores, with its location.
+
+    A keyword a draft does not define is read as an annotation (draft 2020-12, section 6.5),
+    so a misspelled bound bounds nothing, and the schema without it is the same set. Listed
+    are the keywords the draft's meta-schema does not define, a later draft's among them, each
+    sibling of a ``$ref`` in drafts 7, 6 and 4, and an ``additionalItems`` beside no ``items``
+    array. One of `ANNOTATIONS` asserts nothing by its definition and is not listed, and
+    neither is one ``keywords`` names, which the caller registers, but beside such a ``$ref``.
+
+    The document is the author's, as written before `upgrade`, and the draft the one its
+    ``$schema`` names, or draft 2020-12 where `older` names none. A location is the JSON
+    Pointer (RFC 6901) from its root to the keyword, which is its last token, in a pair as
+    `Compiler.keywords_failed` returns one. Each schema object a keyword holds is read, one
+    in ``$defs`` that no reference names among them, and none below a keyword listed: a
+    reference's target in OpenAPI's ``components`` is asked by a call of its own, and so is a
+    document supplied beside this one.
+    """
+    _check_nesting(schema)
+    draft = older(schema)
+    read = _READ_BY[draft].union(keywords)
+    overriding = draft not in (None, DRAFT2019)
+    found: list[tuple[str, str]] = []
+    pending = [("", schema)]
+    while pending:
+        location, node = pending.pop()
+        if not isinstance(node, dict):
+            continue
+        known = read
+        if overriding and "$ref" in node:
+            known = _READ_BESIDE_REF
+        elif draft is not None and isinstance(node.get("items"), list):
+            known = read | {"additionalItems"}
+        inside: list[tuple[str, object]] = []
+        for keyword, value in node.items():
+            at = f"{location}/{_escaped(keyword)}"
+            if keyword not in known:
+                found.append((keyword, at))
+            elif keyword in _MAP and isinstance(value, dict):
+                inside += [(f"{at}/{_escaped(name)}", sub) for name, sub in value.items()]
+            elif isinstance(value, list) and (keyword in _LISTS or keyword == "items"):
+                inside += [(f"{at}/{i}", sub) for i, sub in enumerate(value)]
+            elif keyword in _APPLIED:
+                inside.append((at, value))
+        # The last pushed is read first: the keywords come in the document's order.
+        pending += reversed(inside)
+    return found
 
 
 #: How deep a document may nest arrays and objects: twice the schema depth the compiler

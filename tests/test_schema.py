@@ -3024,11 +3024,9 @@ def test_an_older_schema_whose_meaning_no_draft_changed_is_the_same_object():
         assert upgrade(unchanged, draft) is unchanged
 
 
-def test_an_anchor_and_an_annotation_are_neither_compiled_nor_recorded_as_ignored():
-    compiler = Compiler({"$anchor": "a", "$dynamicAnchor": "b", "title": "t", "minimum": 0})
-    s = compiler.compile(compiler.root)
-    assert compiler.ignored == set()
-    assert not s.is_valid(-1)
+def test_an_anchor_and_an_annotation_leave_the_keywords_beside_them_as_they_are():
+    s = compile_schema({"$anchor": "a", "$dynamicAnchor": "b", "title": "t", "minimum": 0})
+    assert s == compile_schema({"minimum": 0})
 
 
 @pytest.mark.parametrize(
@@ -5363,10 +5361,7 @@ class TestKeywordsOfAnOlderDraft:
     @pytest.mark.parametrize("beside", [{}, {"items": {"type": "integer"}}])
     def test_additional_items_beside_no_prefix_is_an_annotation(self, beside):
         # Every draft ignores it there: it constrains the items past an `items` array.
-        schema = {**beside, "additionalItems": False}
-        compiler = Compiler(schema)
-        s = compiler.compile(schema)
-        assert compiler.ignored == {"additionalItems"}
+        s = compile_schema({**beside, "additionalItems": False})
         assert s.is_valid([1, 2])
         assert s.relation_to(compile_schema(beside)) == "subset"
 
@@ -5404,31 +5399,10 @@ class TestDraft7:
         )
         assert s.is_valid({"x": 5})
 
-    @pytest.mark.parametrize("draft", ["04", "06", "07"])
-    def test_a_keyword_the_draft_ignores_is_recorded_as_ignored(self, draft: str):
-        # Each keyword `upgrade` drops that would assert in draft 2020-12 is recorded where
-        # the object holding it is compiled, as one outside the vocabularies is: a sibling of
-        # a `$ref`, a keyword a later draft added, and `additionalItems` beside no array. An
-        # annotation beside a `$ref` is not, nor a keyword in a definition never compiled.
-        schema = {
-            "$schema": f"http://json-schema.org/draft-{draft}/schema#",
-            "definitions": {
-                "speed": {"type": "number"},
-                "unread": {"$ref": "#/definitions/speed", "minimum": 1},
-            },
-            "properties": {
-                "speed": {"$ref": "#/definitions/speed", "maximum": 0.5, "description": "m/s"},
-                "path": {"items": {}, "additionalItems": False, "maxContains": 1},
-            },
-        }
-        upgraded = upgrade(schema, int(draft))
-        compiler, admits = compile_with_fallbacks(upgraded, upgraded, nesting_read=True)
-        assert compiler.ignored == {"maximum", "additionalItems", "maxContains"}
-        assert admits.is_valid({"speed": 9})
-
     @pytest.mark.parametrize(
         "around",
         [
+            lambda sub: sub,
             lambda sub: {"not": sub},
             lambda sub: {"oneOf": [sub, {"type": "null"}]},
             lambda sub: {"if": sub, "then": False},
@@ -5437,37 +5411,19 @@ class TestDraft7:
         ],
     )
     @pytest.mark.parametrize(
-        ("sub", "dropped"),
+        ("sub", "read"),
         [
-            ({"$ref": "#/definitions/a", "maximum": 3}, {"maximum"}),
-            ({"type": "string", "maxContains": 1}, {"maxContains"}),
+            ({"$ref": "#/definitions/a", "maximum": 3}, {"$ref": "#/definitions/a"}),
+            ({"type": "string", "maxContains": 1}, {"type": "string"}),
+            (
+                {"items": [{"type": "integer"}], "additionalItems": False, "maxContains": 1},
+                {"prefixItems": [{"type": "integer"}], "items": False},
+            ),
         ],
     )
-    def test_a_keyword_the_draft_ignores_is_recorded_below_an_applicator(
-        self, around, sub, dropped
-    ):
-        # `not`, `oneOf`, `if` and `contains` compile a schema to complement it.
-        upgraded = upgrade({"definitions": {"a": {"type": "string"}}, **around(sub)}, 7)
-        compiler = Compiler(upgraded)
-        compiler.compile(upgraded)
-        assert compiler.ignored == dropped
-
-    def test_beside_an_array_of_items_only_a_later_keyword_is_ignored(self):
-        # `additionalItems` beside an array of `items` asserts in draft 7 and is read as
-        # 2020-12's `items`; `maxContains` beside it is still a later draft's keyword.
-        upgraded = upgrade(
-            {"items": [{"type": "integer"}], "additionalItems": False, "maxContains": 1}, 7
-        )
-        compiler, admits = compile_with_fallbacks(upgraded, upgraded, nesting_read=True)
-        assert compiler.ignored == {"maxContains"}
-        assert admits.is_valid([1])
-        assert not admits.is_valid([1, 2])
-
-    def test_an_object_that_dropped_only_annotations_is_a_plain_dict(self):
-        # Only a keyword that asserts in 2020-12 is carried; the rest is JSON as `upgrade` wrote it.
-        upgraded = upgrade({"properties": {"a": {"$ref": "#", "title": "a"}}}, 7)
-        assert isinstance(upgraded, dict)
-        assert type(upgraded["properties"]["a"]) is dict
+    def test_a_keyword_the_draft_ignores_is_dropped_below_an_applicator(self, around, sub, read):
+        definitions = {"definitions": {"a": {"type": "string"}}}
+        assert upgrade({**definitions, **around(sub)}, 7) == {**definitions, **around(read)}
 
     def test_a_property_named_like_a_keyword_is_a_name(self):
         s = compile_schema(
@@ -5685,12 +5641,10 @@ class TestRecursiveReferences:
         assert compile_schema(unset).is_valid({"a": 1})
 
 
-def test_an_unknown_keyword_is_an_annotation_and_recorded():
-    compiler = Compiler({"type": "string", "x-label": "id", "nullable": True})
-    s = compiler.compile({"type": "string", "x-label": "id", "nullable": True})
+def test_an_unknown_keyword_is_an_annotation():
+    s = compile_schema({"type": "string", "x-label": "id", "nullable": True})
     assert s.is_valid("a")
     assert not s.is_valid(None)
-    assert compiler.ignored == {"x-label", "nullable"}
 
 
 def test_a_nullable_number_keeps_its_non_integral_part():
@@ -5999,7 +5953,6 @@ class TestPastTheLimit:
             assert again._exact is first._exact
             s, fresh = again.compile(root), anew.compile(root)
             assert again.opaque == anew.opaque
-            assert again.ignored == anew.ignored == {"x-note"}
             assert again.patterns == anew.patterns
             assert again.compiled == anew.compiled
             if not options["by_predicate"]:

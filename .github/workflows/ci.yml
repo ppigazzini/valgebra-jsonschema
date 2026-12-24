@@ -274,7 +274,7 @@ jobs:
         run: |
           set -euo pipefail
           if git describe --tags --abbrev=0 --match 'v*' > /dev/null 2>&1; then
-            uvx griffe==2.4.1 check valgebra_jsonschema -f github
+            uvx griffe==2.5.0 check valgebra_jsonschema -f github
           else
             echo "no release tag yet: nothing to compare"
           fi

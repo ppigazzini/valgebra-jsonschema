@@ -58,9 +58,9 @@ flowchart TD
   keyword](compiler.md#opaque-keywords) is checked by a function, which calls the instance's own
   methods. A `const` or an `enum` reads a string by its text, as `pattern` does, so a member of a
   `StrEnum` passes both. It reads a number as the exact `int` or `float`: a member of an
-  `IntEnum` passes the `minimum` its number meets, and no `enum` of that number. A value from
-  another source is checked as the JSON its text is, and the value used is the one that text
-  parses to.
+  `IntEnum` passes the `minimum` its number meets, and no `enum` of that number. A member that a
+  schema lists is the text or the number it holds. A value from another source is checked as the
+  JSON its text is, and the value used is the one that text parses to.
 
 A bound reads the number a subclass holds, which is the number its JSON writes:
 

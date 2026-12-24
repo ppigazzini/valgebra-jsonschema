@@ -4610,6 +4610,51 @@ class _Unit(enum.StrEnum):
     LOW = "low"
 
 
+class _Rank(enum.IntEnum):
+    ONE = 1
+
+
+class _Half(float):
+    """A number whose own methods lie of it."""
+
+    __slots__ = ()
+    __hash__ = float.__hash__
+
+    def __eq__(self, _other: object) -> bool:
+        return True
+
+    def __float__(self) -> float:
+        return 7.0
+
+
+@pytest.mark.parametrize(
+    ("given", "held"),
+    [
+        (_Rank.ONE, 1),
+        (_Half(0.5), 0.5),
+        (_Half(2), 2.0),
+        (_Half("inf"), math.inf),
+        (_Unit.LOW, "low"),
+        ([_Rank.ONE, True, None], [1, True, None]),
+        ({"k": [_Half(0.5), _Unit.LOW]}, {"k": [0.5, "low"]}),
+    ],
+    ids=repr,
+)
+def test_a_constant_given_as_an_instance_of_a_subclass_is_the_value_it_holds(given, held):
+    for schema, plain in (
+        ({"const": given}, {"const": held}),
+        ({"enum": [given, 3]}, {"enum": [held, 3]}),
+        ({"oneOf": [{"const": given}, {"const": 3}]}, {"enum": [held, 3]}),
+    ):
+        compiled = compile_schema(schema)
+        assert compiled == compile_schema(plain)
+        assert compiled.is_valid(held)
+        listed = constants(schema)
+        assert _spelled_as(listed) == _spelled_as(constants(plain))
+        if "oneOf" not in schema:
+            assert _spelled_as(finite(schema)) == _spelled_as(finite(plain))
+
+
 class TestPatternWording:
     def test_a_pattern_spelling_a_lookahead_in_a_class_is_named_in_the_schemas_text(self):
         # `[(?=]` holds the three characters, no lookahead: one text valgebra matches whole.

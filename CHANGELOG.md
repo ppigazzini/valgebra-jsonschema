@@ -56,6 +56,9 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 - A `const` or an `enum` admits an instance of a subclass of `str`, such as a member of a `StrEnum`, by
   the text it holds, as `type`, `pattern` and `minLength` do, where 0.0.17 refuses it. A constant given
   as such a member is its text too: `{"const": Color.RED}` admits `"red"`.
+- A number a `const` or an `enum` lists as an instance of a subclass, such as a member of an `IntEnum`,
+  is the number it holds: `{"const": Priority.LOW}` admits `1`, and `constants` and `finite` list `1`,
+  where 0.0.17 refuses every `1` and lists the member.
 - `Compiler.ignored` names a keyword an older draft ignores wherever the schema object holding it is
   compiled. Inside `not`, `oneOf`, `if` and `contains`, a `maximum` beside a draft-07 `$ref` was left
   out of it.

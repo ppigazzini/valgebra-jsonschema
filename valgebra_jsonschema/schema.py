@@ -264,7 +264,7 @@ def _constant(value: object, written: Written | None = None) -> Validator[Any]:
     if isinstance(value, (int, float)):
         if isinstance(value, float) and math.isnan(value):
             return nothing
-        return _number_set(value)
+        return _number_set(_as_json(value))
     if isinstance(value, list):
         return fixed([_constant(v, written) for v in value])
     if isinstance(value, dict):
@@ -3359,7 +3359,7 @@ def _strings_set(values: tuple[str, ...], written: Written | None = None) -> Val
     """
     if any(type(v) is not str for v in values):
         # The text a subclass's instance holds, whatever its own methods answer.
-        values = tuple(str.__str__(v) for v in values)
+        values = tuple(map(_as_json, values))
     text, held = _of_words(values)
     if written is not None and text is not None:
         written.setdefault(text, set()).add(tuple(dict.fromkeys(values)))
@@ -4074,6 +4074,7 @@ def constants(schema: object) -> list[Any] | None:
     membership relates such a schema to any other, predicates included: every leaf answers a
     value's spellings alike, and the compiler's predicates answer from the value alone. A
     draft-04 ``const`` is an annotation, so the document `upgrade` returns is the one to read.
+    A member of an `IntEnum` or a `StrEnum` is listed as the number or the text it holds.
     """
     if not isinstance(schema, dict):
         return [] if schema is False else None
@@ -4084,11 +4085,11 @@ def constants(schema: object) -> list[Any] | None:
     (key,) = spelled
     listed = schema[key]
     if key == "const":
-        found: list[Any] | None = [listed]
+        found: list[Any] | None = [_as_json(listed)]
     elif not isinstance(listed, list):
         return None
     elif key == "enum":
-        found = list(listed)
+        found = [_as_json(value) for value in listed]
     else:
         found = _in_branches([constants(b) for b in listed], exactly_one=key == "oneOf")
     if found is None or "type" not in schema:
@@ -4102,6 +4103,21 @@ def constants(schema: object) -> list[Any] | None:
     if not names or not all(isinstance(name, str) and name in KINDS for name in names):
         return None
     return [value for value in found if any(KINDS[name].is_valid(value) for name in names)]
+
+
+def _as_json(value: Any) -> Any:
+    """Return the JSON value ``value`` holds, an instance of a subclass as its base holds it."""
+    if isinstance(value, str):
+        return str.__str__(value)
+    if isinstance(value, int):
+        return value if isinstance(value, bool) else int.__int__(value)
+    if isinstance(value, float):
+        return float.__float__(value)
+    if isinstance(value, list):
+        return [_as_json(v) for v in value]
+    if isinstance(value, dict):
+        return {key: _as_json(v) for key, v in value.items()}
+    return value
 
 
 def _in_branches(branches: list[list[Any] | None], *, exactly_one: bool) -> list[Any] | None:
@@ -4797,7 +4813,7 @@ def finite(schema: object, root: object = None, depth: int = 0) -> list[Any] | N
         listed = known[0]
     if any(isinstance(value, (list, dict)) for value in listed):
         return None
-    spelled = [v for value in listed for v in _spelled(value)]
+    spelled = [v for value in listed for v in _spelled(_as_json(value))]
     compiled = Compiler(root if root is not None else schema).compile(schema)
     out: list[Any] = []
     for value in spelled:

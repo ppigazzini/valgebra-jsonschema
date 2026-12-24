@@ -428,7 +428,7 @@ def _counted(declared):
 
 @pytest.mark.parametrize(
     ("declared", "undecided"),
-    [("nothing", 0), ("optional", 0), ("required", 0), ("both", 0), ("pattern", 152)],
+    [("nothing", 0), ("optional", 0), ("required", 0), ("both", 0), ("pattern", 9)],
 )
 def test_schemas_counting_properties_relate_as_the_objects_they_hold(declared, undecided):
     # python-jsonschema is the oracle: an object of the pool in the one and outside the other

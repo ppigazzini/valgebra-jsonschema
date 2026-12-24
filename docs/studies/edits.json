@@ -8,8 +8,8 @@
    "edit": "property added",
    "questions": 2870,
    "proven": 1434,
-   "refuted": 1435,
-   "undecided": 1,
+   "refuted": 1436,
+   "undecided": 0,
    "second_decided": 2802,
    "second_alone": 0,
    "contradicted": 0
@@ -18,8 +18,8 @@
    "edit": "requirement dropped",
    "questions": 2130,
    "proven": 1067,
-   "refuted": 1061,
-   "undecided": 2,
+   "refuted": 1062,
+   "undecided": 1,
    "second_decided": 2106,
    "second_alone": 0,
    "contradicted": 0
@@ -27,19 +27,19 @@
   {
    "edit": "enum widened",
    "questions": 896,
-   "proven": 454,
-   "refuted": 440,
-   "undecided": 2,
+   "proven": 455,
+   "refuted": 441,
+   "undecided": 0,
    "second_decided": 888,
-   "second_alone": 1,
+   "second_alone": 0,
    "contradicted": 0
   },
   {
    "edit": "maxLength raised",
    "questions": 256,
    "proven": 131,
-   "refuted": 124,
-   "undecided": 1,
+   "refuted": 125,
+   "undecided": 0,
    "second_decided": 189,
    "second_alone": 0,
    "contradicted": 0

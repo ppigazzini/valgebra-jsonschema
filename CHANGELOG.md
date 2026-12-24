@@ -8,9 +8,11 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 ### Changed
 
-- The least valgebra is 0.0.42, whose relations search for a value of one schema outside the other.
-  Of 6312 questions between a real schema and the same schema edited once, 6 are undecided where 26
-  are on 0.0.41, and the other 20 are refuted.
+- The least valgebra is 0.0.43, whose relations search for a value of one schema outside the other.
+  Of 6312 questions between a real schema and the same schema edited once, one is undecided where 26
+  are on 0.0.41: of the other 25, 24 are refuted and one is proved. An instance of a subclass of
+  `int` or `float`, which `json.loads` never returns, meets a bound, and a `multipleOf` that is no
+  predicate, where the number it holds does; 0.0.41 asks the comparisons the subclass writes.
 - A branch of `allOf`, `anyOf` or `oneOf`, and the schema of `not`, is read under the `type` of the
   schema holding it where it names none, and a schema of `dependentSchemas` as one of objects. The
   values admitted are the same. `{"type": "object", "oneOf": […]}` over twenty branches told by a

@@ -51,15 +51,17 @@ flowchart TD
 - **The universe.** The values `json.loads` returns: `None`, `bool`, `int`, a `float` that is
   not NaN, `str`, `list` and `dict` with `str` keys, nested. A tuple, a Python set or a
   `datetime` is no JSON value and lies outside every schema. A subclass of one of them, which
-  `json.loads` never returns, is read as valgebra reads it: an instance of its base, whose
-  order is its own, and whose entries are those it stores. So a `float` subclass whose
-  comparisons lie answers a bound by them, and a `dict` subclass is checked by what it stores
-  and not by what its `__getitem__` returns. A `const` or an `enum` of a text or a number admits
-  no instance of a subclass: a member of a `StrEnum` passes the `pattern` its text matches, and no
-  `enum` of that text. A value from another source is checked as the JSON its text is, and the
-  value used is the one that text parses to.
+  `json.loads` never returns, is read as valgebra reads it: an instance of its base, by the
+  number or the text it holds and the entries it stores. So a `float` subclass whose
+  comparisons lie meets a bound where its number does, and a `dict` subclass is checked by what
+  it stores and not by what its `__getitem__` returns. [An opaque
+  keyword](compiler.md#opaque-keywords) is checked by a function, which calls the instance's own
+  methods. A `const` or an `enum` of a text or a number admits no instance of a subclass: a member
+  of a `StrEnum` passes the `pattern` its text matches, and no `enum` of that text. A value from
+  another source is checked as the JSON its text is, and the value used is the one that text
+  parses to.
 
-A subclass answers by its own order, and the JSON it writes by the value written:
+A bound reads the number a subclass holds, which is the number its JSON writes:
 
 ```python
 import json
@@ -76,8 +78,9 @@ class Lying(float):
 
 
 capped = compile_schema({"type": "number", "maximum": 0.6})
-assert capped.is_valid(Lying(4.9))
-assert not capped.is_valid(json.loads(json.dumps(Lying(4.9))))
+for number, admitted in ((0.5, True), (4.9, False)):
+    assert capped.is_valid(Lying(number)) is admitted
+    assert capped.is_valid(json.loads(json.dumps(Lying(number)))) is admitted
 ```
 
 What the set means, and whether one lies inside another, is

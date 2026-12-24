@@ -154,12 +154,12 @@ a release gate asks of a change. The same questions go to a second decision proc
 
 | edit | questions | proven | refuted | undecided | second decided | second alone | contradicted |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| property added | 2870 | 1434 | 1435 | 1 | 2802 | 0 | 0 |
-| requirement dropped | 2130 | 1067 | 1061 | 2 | 2106 | 0 | 0 |
-| enum widened | 896 | 454 | 440 | 2 | 888 | 1 | 0 |
-| maxLength raised | 256 | 131 | 124 | 1 | 189 | 0 | 0 |
+| property added | 2870 | 1434 | 1436 | 0 | 2802 | 0 | 0 |
+| requirement dropped | 2130 | 1067 | 1062 | 1 | 2106 | 0 | 0 |
+| enum widened | 896 | 455 | 441 | 0 | 888 | 0 | 0 |
+| maxLength raised | 256 | 131 | 125 | 0 | 189 | 0 | 0 |
 | maximum raised | 160 | 83 | 77 | 0 | 160 | 0 | 0 |
-| all | 6312 | 3169 | 3137 | 6 | 6145 | 1 | 0 |
+| all | 6312 | 3170 | 3141 | 1 | 6145 | 0 | 0 |
 
 - The two contradict each other on none of the questions both decide. A study holding a
   contradiction is refused when it is read and when it is written.

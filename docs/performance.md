@@ -9,9 +9,10 @@ is valgebra's walk of one value, in Rust, and calls Python only for a keyword re
 [a predicate](compiler.md#opaque-keywords). So a program spends little by compiling each schema
 once, and a schema is cheap to check where no keyword of it is a predicate.
 
-The counts here are instructions, read on CPython 3.15 with valgebra 0.0.41. They move with the
-interpreter and the release, so read them against each other. The
-[release notes](changelog.md) give what a version changed.
+The counts here are instructions, read on CPython 3.15: the tables on valgebra 0.0.43, and the two
+counts of a technique on one valgebra, 0.0.41 or later. They move with the interpreter and the
+release, so read them against each other. The [release notes](changelog.md) give what a version
+changed.
 
 ## Counting a call
 
@@ -45,8 +46,8 @@ is every 29th of them by path, 327 documents with `cityjson` left out, each comp
 
 ## Spending less
 
-**Compile once and hold the set.** Compiling an object of two properties costs 106,000
-instructions and checking a value against it 2,400. A process compiles at its start, at module
+**Compile once and hold the set.** Compiling an object of two properties costs 109,000
+instructions and checking a value against it 1,700. A process compiles at its start, at module
 level or behind `functools.cache`.
 
 **Ask one `Compiler` every question about one document.** It keeps what it read: where each
@@ -55,7 +56,7 @@ reference points, the sets built, the pairs of branches compared, the parts of a
 bounded by the document, whatever values are asked about: a location through a recursion is walked
 again each time. Reading what eight keys hold with `below` takes 372,000 instructions on one compiler
 and 474,000 on a new one for each key, and naming with `located` the keyword a `filter` of two
-branches fails takes 442,000 on one compiler and 1,038,000 on a new one for each value.
+branches fails takes 304,000 on one compiler and 713,000 on a new one for each value.
 A compiler answers one thread at a time, since a question compiles on stacks it holds: a server
 answering in a pool of threads keeps one compiler a thread, in a `threading.local`, or a lock
 around one.
@@ -64,12 +65,12 @@ around one.
 
 | Schema | Value | Instructions a check |
 |---|---|---:|
-| `{"type": "number", "multipleOf": 2}` | `6` | 1,600 |
-| `{"type": "number", "multipleOf": 0.5}` | `6.5` | 3,100 |
-| `{"type": "number", "multipleOf": 0.01}` | `6` | 2,200 |
-| `{"type": "number", "multipleOf": 0.01}` | `6.25` | 10,800 |
-| an array, `contains` integers | `[1, "a", 2]` | 1,800 |
-| the same, `"minContains": 2` | `[1, 2, 3]` | 3,200 |
+| `{"type": "number", "multipleOf": 2}` | `6` | 1,700 |
+| `{"type": "number", "multipleOf": 0.5}` | `6.5` | 3,200 |
+| `{"type": "number", "multipleOf": 0.01}` | `6` | 2,300 |
+| `{"type": "number", "multipleOf": 0.01}` | `6.25` | 11,100 |
+| an array, `contains` integers | `[1, "a", 2]` | 1,900 |
+| the same, `"minContains": 2` | `[1, 2, 3]` | 3,300 |
 | the same, `"minContains": 2` | `[1, "a", 2]` | 8,400 |
 
 - A step that is an integer, or a half of one as `0.5` and `2.5`, is a set. Another fraction is
@@ -99,12 +100,12 @@ different texts, where `a` and `b` found anywhere both match `ab`.
 | An object of the ten keys `a0` to `j9`, each holding a string | Instructions a check |
 |---|---:|
 | ten names in `properties` | 3,000 |
-| one pattern, `^a` | 13,000 |
-| five patterns, `^a` to `^e`, one value schema | 43,600 |
-| five patterns, `^a` to `^e`, four value schemas | 45,800 |
-| five patterns, `a` to `e`, four value schemas | 87,100 |
-| 400 patterns, `^x000` to `^x399`, one value schema | 2,427,000 |
-| 400 patterns, `^x000` to `^x399`, four value schemas | 2,439,000 |
+| one pattern, `^a` | 12,300 |
+| five patterns, `^a` to `^e`, one value schema | 38,700 |
+| five patterns, `^a` to `^e`, four value schemas | 41,600 |
+| five patterns, `a` to `e`, four value schemas | 93,500 |
+| 400 patterns, `^x000` to `^x399`, one value schema | 2,425,000 |
+| 400 patterns, `^x000` to `^x399`, four value schemas | 2,443,000 |
 
 **Tell the branches of a `oneOf` apart by a required `const`.** The schema's text then shows them
 disjoint, and a check goes to the one the value names. Where the branches cannot overlap, `anyOf`
@@ -113,20 +114,20 @@ meet.
 
 | Eight object branches of one or two keys | Instructions to compile | To check |
 |---|---:|---:|
-| `anyOf`, a required `const` in each | 920,000 | 2,400 |
-| `oneOf`, a required `const` in each | 1,252,000 | 2,400 |
-| `oneOf`, a required key of its own in each | 2,062,000 | 6,000 |
+| `anyOf`, a required `const` in each | 952,000 | 2,500 |
+| `oneOf`, a required `const` in each | 1,300,000 | 2,500 |
+| `oneOf`, a required key of its own in each | 2,223,000 | 5,900 |
 
 Closing the objects tells them apart too, where no two name a key alike: `"additionalProperties":
-false` on eight objects of one optional key each is checked in 3,600 instructions.
+false` on eight objects of one optional key each is checked in 3,300 instructions.
 
 **State `type` beside a keyword.** `{"minimum": 0}` admits every string, and a check reads that
-too: 1,800 instructions, where 1,400 with `"type": "integer"`. Beside `allOf`, `anyOf`, `oneOf` and
+too: 1,900 instructions, where 1,600 with `"type": "integer"`. Beside `allOf`, `anyOf`, `oneOf` and
 `not`, one `type` serves every branch that names none. Beside `items`, the `type` tells
 `uniqueItems` which repeats a list may hold, which every `oneOf` around it reads.
 
 **Write a schema in draft 2020-12.** An older document is written again in it before it compiles:
-125,000 instructions for the object above in draft-07, where 106,000.
+128,000 instructions for the object above in draft-07, where 109,000.
 
 ## How the speed is made
 
@@ -186,15 +187,15 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
   admits every value that is no object, and a union of such branches is no union of records for
   valgebra to dispatch on. Beside a `type` those values are in no set the schema admits, so the
   branch leaves them out (`Compiler.confined`, `TestABranchUnderTheTypeAroundIt`). `"type":
-  "object"` beside a `oneOf` of twenty branches told by a `const` admits an object in 3,640
-  instructions and refuses one in 2,520, where the branches read alone take 57,600 and 28,000, and
-  compiles in 3.17 million, where those take 9.86.
+  "object"` beside a `oneOf` of twenty branches told by a `const` admits an object in 3,200
+  instructions and refuses one in 2,000, where the branches read alone take 56,800 and 28,100, and
+  compiles in 3.45 million, where those take 9.86.
 - **The universe is met once, and not where a sibling pins the kind.** The complement a `not` is
   holds values outside JSON, as a guard does. The schema object holding it is met with the JSON
   values for all of them together, and a `type`, `enum` or `const` beside it leaves that meet out
   (`Compiler.escape`, `Compiler.applied`, `TestTheUniverseIsMetOnce`). `{"type": "object", "not":
-  {"required": ["zz"]}}` over fifty objects of a hundred integers takes 668,000 instructions, and
-  1,506,000 with the universe met in the `not`.
+  {"required": ["zz"]}}` over fifty objects of a hundred integer keys takes 738,000 instructions,
+  and 2,096,000 with the universe met in the `not`.
 - **An `if` with no `else` is a union of two sets**, `~if | then`, and one with no `then` is `if | else`
   (`implies`, `test_a_branch_left_out_leaves_one_union`). Its three schemas are read as the branches of
   an `anyOf` are, under the `type` around them and with the universe met once (`TestAConditional`).
@@ -229,8 +230,8 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
   the strings `p` matches whole, so no text of any kind is written on either side of it
   (`patterns._found`, `test_a_pattern_between_its_anchors_is_matched_whole`). valgebra matches a
   string alike, and answers the first question a pattern is asked from fewer states: whether
-  `^pcl_[0-9]+$` admits a string at all takes 33,000 instructions, and 1,426,000 with the search
-  written around it; `^[a-z0-9]{1,63}$` 32,000, and 4,477,000. 1,834 of the 2,471 patterns
+  `^pcl_[0-9]+$` admits a string at all takes 23,000 instructions, and 1,410,000 with the search
+  written around it; `^[a-z0-9]{1,63}$` 22,000, and 4,474,000. 1,834 of the 2,471 patterns
   JSONSchemaBench names are anchored at both ends, and 182 at one.
 
 ### Compiling a schema

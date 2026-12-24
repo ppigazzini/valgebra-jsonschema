@@ -13,18 +13,20 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   are on 0.0.41: of the other 25, 24 are refuted and one is proved. An instance of a subclass of
   `int` or `float`, which `json.loads` never returns, meets a bound, and a `multipleOf` that is no
   predicate, where the number it holds does; 0.0.41 asks the comparisons the subclass writes.
+  valgebra 0.0.43 has no `Validator.open`, which 0.0.17 calls: beside it 0.0.17 raises
+  `AttributeError` for a `dependentRequired`, a `dependentSchemas` or a required key ending in `?`.
 - A branch of `allOf`, `anyOf` or `oneOf`, and the schema of `not`, is read under the `type` of the
   schema holding it where it names none, and a schema of `dependentSchemas` as one of objects. The
   values admitted are the same. `{"type": "object", "oneOf": […]}` over twenty branches told by a
-  `const` is a union of records, as it is with `type` in each branch: an object is admitted in 3,640
-  instructions where 0.0.17 takes 57,600, and refused in 2,520 where it takes 28,000; the schema
-  compiles in 3.17 million where it takes 9.86; and the object schema whose tag is an `enum` of the
+  `const` is a union of records, as it is with `type` in each branch: an object is admitted in 3,200
+  instructions where 0.0.17 takes 56,800, and refused in 2,000 where it takes 28,100; the schema
+  compiles in 3.45 million where it takes 9.86; and the object schema whose tag is an `enum` of the
   twenty is `subset` of it, where it is `undecided` on 0.0.17. A value `not` refuses is reported as
   `expected not dict`, where the report named `not (dict or not dict)`.
 - A `not` beside a `type`, an `enum` or a `const` no longer reads the instance a second time to learn
   that it is JSON, and neither does a branch of an `allOf` there. `{"type": "object", "not":
-  {"required": ["zz"]}}` admits fifty objects of a hundred integers in 668,000 instructions, where
-  0.0.17 takes 1,506,000.
+  {"required": ["zz"]}}` admits fifty objects of a hundred integer keys in 738,000 instructions, where
+  0.0.17 takes 2,096,000.
 - Relations count the unique items drawn from a few values: `uniqueItems` beside an `items` of an
   `enum`, a `const`, `boolean` or `null` holds a list no longer than the values are many. An array of
   three unique items drawn from two strings is proved empty, and one of unique booleans lies inside
@@ -35,11 +37,10 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   reports are the same.
 - A pattern anchored at an end is written for valgebra with no text around it there, so the first
   question a relation asks of it takes fewer instructions: whether `^pcl_[0-9]+$` admits a string at
-  all 33,000, where 0.0.17 takes 1,426,000, and whether it lies inside `^(?:pcl|abc)_[0-9]*$` 701,000,
-  where it takes 2,955,000. The values admitted are the same. A failure valgebra words itself names
+  all 23,000, where 0.0.17 takes 1,410,000, and whether it lies inside `^(?:pcl|abc)_[0-9]*$` 692,000,
+  where it takes 2,951,000. The values admitted are the same. A failure valgebra words itself names
   the shorter text, `a string matching '[\x{61}-\x{66}]{2}'` for `^[a-f]{2}$`, and
   `Compiler.reworded` names the schema's as before.
-
 - The schemas of an `if`, a `then` and an `else` are read under the `type` of the schema holding them,
   and an `if` with one branch is a union of two sets. `{"type": "object", "allOf": […]}` over eight
   conditionals, each a `kind` told by a `const` and the key it requires, admits an object in 20,400
@@ -56,7 +57,10 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   `Compiler.reworded` names the strings, `one of: the literal 'celsius', the literal 'fahrenheit'`,
   and `Compiler.patterns` holds the strings listed beside the schema's patterns. The strings a schema
   admits are the same. A check of a `const` takes 1,150 instructions, where 0.0.17 takes 890, and one
-  of an `enum` beside `"type": "string"` 1,070, where it takes 1,050.
+  of an `enum` beside `"type": "string"` 1,070, where it takes 1,050; an `enum` of two strings
+  compiles in 65,000, where it takes 56,000. An object that a string `enum` of one property refuses,
+  beside a string with a `minLength` and a bounded integer, is refused in 3,070, where it takes 1,450:
+  valgebra reads a property of literals before the others, and one of a pattern in its place.
 - The lengths and the pattern of a schema object are one refinement of their kind, and a `type` the
   rest of the object implies is left out: a string is admitted by a `type`, a `minLength`, a
   `maxLength` and a `pattern` in 1,280 instructions, where 0.0.17 takes 1,680, and an array of three
@@ -82,7 +86,7 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   `keywords_failed` compiled the parts of the document they ask a value of again for each failure, and
   the compiler kept each one: 100,000 refusals of `{"id": "a", "n": -1}` by a schema of two properties
   held 26.8 MB more, and hold none. Each part is compiled once, so the keyword a value of a `filter`
-  of two branches fails is named in 442,000 instructions, where 0.0.17 takes 637,000.
+  of two branches fails is named in 304,000 instructions, where 0.0.17 takes 885,000.
 
 ## [0.0.17] - 2026-12-19
 

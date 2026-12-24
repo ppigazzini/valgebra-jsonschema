@@ -18,7 +18,7 @@ from typing import Annotated, Any, ClassVar
 
 import jsonschema
 import pytest
-from annotated_types import MinLen
+from annotated_types import MaxLen, MinLen
 from valgebra import (
     Regex,
     ValidationError,
@@ -1661,6 +1661,70 @@ class TestUniverse:
         assert compile_schema({"type": "array", "minItems": 1}) == intersection(
             ARRAY, Annotated[list[Any], MinLen(1)]
         )
+
+    def test_the_keywords_of_a_kind_are_one_refinement_of_it(self):
+        text = {"minLength": 2, "maxLength": 3, "pattern": "^[a-c]*$"}
+        markers = [MinLen(2), MaxLen(3), Regex(r"[\x{61}-\x{63}]*")]
+        strings = Validator(Annotated[str, *markers])
+        assert compile_schema({"type": "string", **text}) == strings
+        # Without a `type` they are guarded once.
+        assert compile_schema(text) == intersection(union(complement(str), strings), JSON)
+        lengths = Annotated[list[Any], MinLen(1), MaxLen(2)]
+        assert compile_schema({"type": "array", "minItems": 1, "maxItems": 2}) == intersection(
+            ARRAY, lengths
+        )
+        sizes = Annotated[dict[str, Any], MinLen(1), MaxLen(2)]
+        bounded = {"type": "object", "minProperties": 1, "maxProperties": 2}
+        assert compile_schema(bounded) == intersection(OBJECT, sizes)
+        # The keys a schema of names admits are such strings.
+        keyed = compile_schema({"type": "object", "propertyNames": text})
+        assert keyed == intersection(OBJECT, Validator({strings: JSON}))
+
+    @pytest.mark.parametrize(
+        ("schema", "alone"),
+        [
+            ({"type": "string", "minLength": 1}, Annotated[str, MinLen(1)]),
+            ({"type": "string", "minLength": 0}, Annotated[str, MinLen(0)]),
+            ({"type": "string", "const": "a"}, Annotated[str, Regex("a")]),
+            ({"type": ["string"], "enum": ["a", "b"]}, Annotated[str, Regex("a|b")]),
+            ({"type": ["string", "null"], "enum": ["a", None]}, None | Annotated[str, Regex("a")]),
+            (
+                {"type": "string", "oneOf": [{"const": "a", "title": "A"}, {"const": "b"}]},
+                Annotated[str, Regex("a|b")],
+            ),
+        ],
+    )
+    def test_a_kind_the_rest_implies_is_not_met(self, schema, alone):
+        assert compile_schema(schema) == Validator(alone)
+
+    @pytest.mark.parametrize(
+        ("schema", "inside", "outside"),
+        [
+            # A listed value of another kind is refused by the `type`.
+            ({"type": "string", "enum": ["a", 1]}, ["a"], [1]),
+            ({"type": "integer", "enum": [1, 1.5]}, [1, 1.0], [1.5]),
+            ({"type": "integer", "const": 2.0}, [2, 2.0], [True, 3]),
+            ({"type": "boolean", "enum": [0, 1, True]}, [True], [0, 1, False]),
+            (
+                {"type": "string", "anyOf": [{"const": "a"}, {"minLength": 2}]},
+                ["a", "ab"],
+                ["b", 1],
+            ),
+            ({"type": "string", "anyOf": [{"const": "a"}, True]}, ["a", "b"], [1]),
+            ({"type": "string", "oneOf": [{"const": "a"}, {"const": 1}]}, ["a"], [1]),
+            ({"type": "string", "anyOf": [{"enum": ["a", 1]}, {"const": "b"}]}, ["a", "b"], [1]),
+            # Of several kinds, a keyword implies the one it reads and passes the others.
+            ({"type": ["array", "null"], "items": {"type": "null"}}, [None, [None]], ["a", [1]]),
+            ({"type": ["object", "null"], "required": ["a"]}, [None, {"a": 1}], ["a", {}]),
+            # No keyword beside the `type` reads its kind.
+            ({"type": "string", "minItems": 1}, ["", "a"], [[1], 1]),
+            ({"type": "string", "format": "date"}, ["x"], [1]),
+        ],
+    )
+    def test_a_kind_the_rest_does_not_imply_is_met(self, schema, inside, outside):
+        compiled = compile_schema(schema)
+        assert all(compiled.is_valid(value) for value in inside)
+        assert not any(compiled.is_valid(value) for value in outside)
 
     @pytest.mark.parametrize("schema", [{"minimum": 3}, {"maxLength": 2}, {"required": ["a"]}])
     def test_a_schema_without_a_type_lies_inside_the_universe(self, schema):
@@ -6553,6 +6617,44 @@ class TestLocated:
             (named["path"], named.get("keyword"), named.get("keywordLocation"))
             for named in (compiler.located(failure, value) for failure in refused.value.errors)
         ]
+
+    @pytest.mark.parametrize(
+        ("schema", "value", "named"),
+        [
+            (
+                {"type": "string", "pattern": "^[a-z]*$", "minLength": 2},
+                "A",
+                {"too_short": "minLength", "string_pattern_mismatch": "pattern"},
+            ),
+            (
+                {"type": "string", "maxLength": 2, "pattern": "^[a-z]*$", "title": "t"},
+                "ABC",
+                {"too_long": "maxLength", "string_pattern_mismatch": "pattern"},
+            ),
+            ({"type": "string", "enum": ["ab"], "minLength": 2}, "x", {"too_short": "minLength"}),
+            (
+                {"type": "object", "properties": {"a": {"type": "null"}}, "minProperties": 2},
+                {"b": 1},
+                {"too_short": "minProperties"},
+            ),
+            (
+                {"type": "array", "minItems": 3, "maxItems": 1},
+                [2, 2],
+                {"too_short": "minItems", "too_long": "maxItems"},
+            ),
+            # Unguarded by a `type` the two are one failure, named by the first.
+            ({"maxLength": 2, "pattern": "^[a-z]*$"}, "ABC", {"union_error": "maxLength"}),
+        ],
+    )
+    def test_two_keywords_of_a_kind_a_value_fails_are_each_named(self, schema, value, named):
+        compiler = Compiler(schema)
+        with pytest.raises(ValidationError) as refused:
+            compiler.compile(schema).validate(value)
+        found = {
+            failure["code"]: compiler.located(failure, value)["keyword"]
+            for failure in refused.value.errors
+        }
+        assert found == named
 
     #: VJ-10's arm: a joint behind a reference, a mode one of two branches.
     ARM: ClassVar[dict[str, Any]] = {

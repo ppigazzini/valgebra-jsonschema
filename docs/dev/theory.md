@@ -29,6 +29,7 @@ table and the package to each other.
 | Baazizi et al. 2023 | M.-A. Baazizi, D. Colazzo, G. Ghelli, C. Sartiani, S. Scherzinger. Negation-closure for JSON Schema. Theoretical Computer Science 955, Article 113823, 2023 | the preprint, arXiv:2202.13434v1 | [doi:10.1016/j.tcs.2023.113823](https://doi.org/10.1016/j.tcs.2023.113823) |
 | Habib et al. 2021 | A. Habib, A. Shinnar, M. Hirzel, M. Pradel. Finding data compatibility bugs with JSON subschema checking. ISSTA 2021, 620-632 | the published article | [doi:10.1145/3460319.3464796](https://doi.org/10.1145/3460319.3464796) |
 | Frisch et al. 2008 | A. Frisch, G. Castagna, V. Benzaken. Semantic subtyping: dealing set-theoretically with function, union, intersection, and negation types. JACM 55(4), Article 19, 2008 | the published article | [doi:10.1145/1391289.1391293](https://doi.org/10.1145/1391289.1391293) |
+| Viotti and Mior 2025 | J. C. Viotti, M. J. Mior. Blaze: compiling JSON Schema for 10× faster validation. PVLDB 19(2), 279-291, 2025 | the published article | [doi:10.14778/3773749.3773764](https://doi.org/10.14778/3773749.3773764) |
 
 ## The keyword-wise semantics
 
@@ -67,6 +68,20 @@ JSON text decodes to: `{"type": "integer", "minimum": 1, "maximum": 2}` is `not_
 IMPLEMENTED-BY: schema.py::_constant, schema.py::_strings_set, schema.py::_in_any
 
 HELD-BY: test_a_list_of_strings_holds_each_text_it_lists_and_no_other, test_a_constant_given_as_an_instance_of_a_subclass_is_the_value_it_holds, test_a_pattern_few_strings_match_lies_inside_the_enum_of_them, test_a_choice_of_constants_described_one_by_one_is_the_enum_of_them, test_a_number_constant_admits_no_instance_of_a_subclass, test_a_string_that_is_no_unicode_text_is_the_constant_of_it, test_enum_compares_numbers_by_value_and_never_equals_a_boolean, test_membership_agrees_with_the_jsonschema_package_on_random_schemas
+
+**The keywords of one kind are one refinement of it, and a kind the rest implies is left out.** A
+validator that runs one instruction for a string's type and both its lengths checks faster than one
+running three (Viotti and Mior 2025, §2.5). So `minLength`, `maxLength` and `pattern` are one refinement
+of the strings, `minItems` and `maxItems` one of the arrays, `minProperties` and `maxProperties` one of
+the objects, and a value that fails two of them fails each. A set lies inside another exactly where
+their meet is the set, so a `type` whose kinds hold what the rest admits adds a check and no meaning.
+The strings under a `pattern` or a length lie in `string`, an array of `items` in `array` and an object
+of `properties` in `object`; the values an `enum`, a `const` or a choice of them lists lie in the kinds
+where each value does (Frisch et al. 2008, §4.1). **[LOAD-BEARING: one-refinement-a-kind]**
+
+IMPLEMENTED-BY: schema.py::_of_length, schema.py::_implied
+
+HELD-BY: test_the_keywords_of_a_kind_are_one_refinement_of_it, test_a_kind_the_rest_implies_is_not_met, test_the_kind_a_keyword_lies_inside_is_not_met_again, test_the_keywords_of_a_string_are_met_whatever_is_beside_them, test_two_keywords_of_a_kind_a_value_fails_are_each_named
 
 ## Keywords read together
 

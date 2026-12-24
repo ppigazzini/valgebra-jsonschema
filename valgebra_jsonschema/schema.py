@@ -366,32 +366,42 @@ def _whole(parts: list[object], *, met: bool) -> Validator[Any]:
     return _body(parts) if parts else JSON
 
 
-#: The keywords whose set lies inside `ARRAY`, or `OBJECT`, where ``type`` names that kind alone.
-_INSIDE_ARRAY = frozenset({"items", "prefixItems"})
-_INSIDE_OBJECT = frozenset({"properties", "required", "additionalProperties", "patternProperties"})
+#: The keywords whose set lies inside the kind ``type`` names, by the kinds it names: one alone.
+_INSIDE: Mapping[frozenset[str], frozenset[str]] = {
+    frozenset({"string"}): frozenset({"pattern", "minLength", "maxLength"}),
+    frozenset({"array"}): frozenset({"items", "prefixItems"}),
+    frozenset({"object"}): frozenset(
+        {"properties", "required", "additionalProperties", "patternProperties"}
+    ),
+}
+#: The keywords beside which the kinds may add nothing: the ones above, and the ones listing values.
+_IMPLYING = frozenset({"const", "enum", "anyOf", "oneOf"}).union(*_INSIDE.values())
 
 
 def _implied(
     c: Compiler, parts: list[object], schema: dict[str, Any], typed: frozenset[str]
 ) -> list[object]:
-    """Return ``parts`` without the universe's kind ``type`` adds where another part implies it.
+    """Return ``parts`` without the kinds ``type`` adds where another part lies inside them.
 
-    Where ``type`` names arrays alone, ``items`` and ``prefixItems`` compile to lists whose
-    every item is a compiled subschema, and where it names objects alone, the object group
-    compiles to a record whose every value is one: each compiled subschema lies inside the
-    universe, so that set lies inside `ARRAY` or `OBJECT`, and the meet with the kind is the
-    same set, with a walk reading every value it holds a second time. ``patternProperties``
-    read by a predicate is one over every ``dict``, which implies no kind.
+    A set lies inside another exactly where their meet is the set, so the kinds add nothing to
+    the values and a check to each of them. The strings under a ``pattern`` or a length are
+    strings. ``items`` and ``prefixItems`` compile to lists whose every item is a compiled
+    subschema, and the object group to a record whose every value is one: each compiled
+    subschema lies inside the universe, so that set lies inside `ARRAY` or `OBJECT`, whose walk
+    would read every value it holds a second time. ``patternProperties`` read by a predicate is
+    one over every ``dict``, which implies no kind. The values a schema lists lie inside the
+    kinds where each does (Frisch et al. 2008, §4.1), a kind holding every spelling of a number
+    or none.
     """
-    if typed == {"array"} and not _INSIDE_ARRAY.isdisjoint(schema):
-        return [part for part in parts if part is not ARRAY]
-    if (
-        typed == {"object"}
-        and not _INSIDE_OBJECT.isdisjoint(schema)
-        and ("patternProperties" not in schema or c.by_clauses)
-    ):
-        return [part for part in parts if part is not OBJECT]
-    return parts
+    if _IMPLYING.isdisjoint(schema):
+        return parts
+    kinds = _type(c, schema)
+    implied = not _INSIDE.get(typed, frozenset()).isdisjoint(schema) and (
+        "patternProperties" not in schema or c.by_clauses
+    )
+    if not implied and (listed := _listing(schema)) is not None:
+        implied = all(map(kinds.is_valid, listed))
+    return [part for part in parts if part is not kinds] if implied else parts
 
 
 def _body(parts: list[object]) -> Validator[Any]:
@@ -629,6 +639,17 @@ def _spelled_out(schema: Mapping[str, Any]) -> list[Any] | None:
         words = _WORDS.fullmatch(schema["pattern"])
         return (words[1] or words[2]).split("|") if words else None
     return None
+
+
+def _listing(schema: Mapping[str, Any]) -> list[Any] | None:
+    """Return the values the text of ``schema`` lists, or each branch of a choice in it, or None."""
+    if (listed := _spelled_out(schema)) is not None:
+        return listed
+    branches = schema.get("anyOf") or schema.get("oneOf")
+    if not branches:
+        return None
+    each = [_spelled_out(branch) if isinstance(branch, dict) else None for branch in branches]
+    return None if None in each else [value for values in each for value in values or ()]
 
 
 def _kinds_named(schema: Mapping[str, Any]) -> frozenset[str]:
@@ -2496,7 +2517,8 @@ class Compiler:
         """Return a failure valgebra reports, with the keyword that made it and its location.
 
         The failure gains ``keyword`` and ``keywordLocation``, the first of `keywords_failed`
-        at its ``path``, as JSON Schema's output names an error (draft 2020-12, section 12.3),
+        at its ``path`` its code is of, or the first of all, as JSON Schema's output names an
+        error (draft 2020-12, section 12.3),
         the location a JSON Pointer from the root, the empty pointer the root itself; a
         failure no keyword is found for gains neither. A failure whose code no schema makes
         gains neither without a search: a value nested past the walk's bound, one holding
@@ -2510,8 +2532,11 @@ class Compiler:
         path = failure.get("path")
         found = self.keywords_failed(instance, path if isinstance(path, tuple) else ())
         if found:
-            out["keyword"], out["keywordLocation"] = found[0]
-            walked = self._walked(found[0][1])
+            # Two keywords that fail at one place make a failure each, told by its code.
+            named = _OF_CODE.get(failure.get("code"), frozenset())
+            made = next((one for one in found if one[0] in named), found[0])
+            out["keyword"], out["keywordLocation"] = made
+            walked = self._walked(made[1])
             if walked[1] is not None:
                 out["absoluteKeywordLocation"] = walked[1]
         return out
@@ -3633,24 +3658,33 @@ def _count(s: dict[str, Any], key: str) -> int:
     return int(value)
 
 
-def _min_length(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
-    return c.guard("string", Annotated[str, MinLen(_count(s, "minLength"))])
+def _of_length(kind: Any, s: dict[str, Any], least: str, most: str) -> object:
+    """Return the values of ``kind`` no shorter than the keyword ``least``, no longer than ``most``.
+
+    Every length keyword of a schema object is a marker of the one refinement, so a value's
+    type is read once and its length once for the two, as one instruction of a validator reads
+    a string's type and both its lengths (Viotti and Mior 2025, §2.5).
+    """
+    markers: list[object] = []
+    if least in s:
+        markers.append(MinLen(_count(s, least)))
+    if most in s:
+        markers.append(MaxLen(_count(s, most)))
+    return Annotated[kind, *markers] if markers else kind
 
 
-def _max_length(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
-    return c.guard("string", Annotated[str, MaxLen(_count(s, "maxLength"))])
+def _texts(c: Compiler, s: dict[str, Any]) -> object:
+    """Return the strings the ``pattern`` and the lengths of a schema object admit."""
+    matched = search(s["pattern"], c.patterns) if "pattern" in s else str
+    return _of_length(matched, s, "minLength", "maxLength")
 
 
-def _pattern(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
-    return c.guard("string", search(s["pattern"], c.patterns))
+def _string(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
+    return c.guard("string", _texts(c, s))
 
 
-def _min_items(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
-    return c.guard("array", Annotated[list[Any], MinLen(_count(s, "minItems"))])
-
-
-def _max_items(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
-    return c.guard("array", Annotated[list[Any], MaxLen(_count(s, "maxItems"))])
+def _item_count(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
+    return c.guard("array", _of_length(list[Any], s, "minItems", "maxItems"))
 
 
 def _items(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
@@ -4021,14 +4055,7 @@ def _listed(names: list[Any]) -> dict[object, object]:
 
 def _words(c: Compiler, schema: dict[str, Any]) -> dict[object, object]:
     """Return the map keyed by the strings a ``pattern`` and the two lengths admit."""
-    parts: list[object] = [str]
-    if "pattern" in schema:
-        parts.append(search(schema["pattern"], c.patterns))
-    if schema.get("minLength") is not None:
-        parts.append(Annotated[str, MinLen(_count(schema, "minLength"))])
-    if schema.get("maxLength") is not None:
-        parts.append(Annotated[str, MaxLen(_count(schema, "maxLength"))])
-    return {intersection(*parts): JSON}
+    return {_texts(c, schema): JSON}
 
 
 def _asserts_a_format(c: Compiler, schema: object) -> bool:
@@ -4308,12 +4335,8 @@ def _unique(items: list[Any]) -> bool:
     return len(set(map(json_key, items))) == len(items)
 
 
-def _min_properties(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
-    return c.guard("object", Annotated[dict[str, Any], MinLen(_count(s, "minProperties"))])
-
-
-def _max_properties(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
-    return c.guard("object", Annotated[dict[str, Any], MaxLen(_count(s, "maxProperties"))])
+def _key_count(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
+    return c.guard("object", _of_length(dict[str, Any], s, "minProperties", "maxProperties"))
 
 
 def _dependent(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
@@ -4682,6 +4705,13 @@ _EVALUATING = (
     *("$dynamicRef", "if", "then", "else", "dependentSchemas", "dependencies"),
 )
 
+#: The keywords that make a failure of each code, where the code tells them from the others.
+_OF_CODE: Mapping[object, frozenset[str]] = {
+    "too_short": frozenset({"minLength", "minItems", "minProperties"}),
+    "too_long": frozenset({"maxLength", "maxItems", "maxProperties"}),
+    "string_pattern_mismatch": frozenset({"pattern", "const", "enum"}),
+}
+
 #: The keywords a keyword depends on, beside which it is compiled to be named.
 _BESIDE: Mapping[str, tuple[str, ...]] = {
     "items": ("prefixItems",),
@@ -4713,11 +4743,16 @@ def _escaped(token: str) -> str:
     return token.replace("~", "~0").replace("/", "~1")
 
 
-#: Keywords draft 2020-12 couples: each group compiles once, from all its members.
+#: Keywords draft 2020-12 couples, and those that refine one kind by one property of it, its
+#: order or its length: each group compiles once, from all its members.
 _GROUPS: Mapping[str, str] = {
     "maximum": "minimum",
     "exclusiveMinimum": "minimum",
     "exclusiveMaximum": "minimum",
+    "maxLength": "minLength",
+    "pattern": "minLength",
+    "maxItems": "minItems",
+    "maxProperties": "minProperties",
     "prefixItems": "items",
     "minContains": "contains",
     "maxContains": "contains",
@@ -4736,18 +4771,14 @@ _HANDLERS: dict[str, Callable[[Compiler, dict[str, Any]], Validator[Any]]] = {
     "const": _const,
     "minimum": _bounds,
     "multipleOf": _multiple_of,
-    "minLength": _min_length,
-    "maxLength": _max_length,
-    "pattern": _pattern,
+    "minLength": _string,
     "items": _items,
-    "minItems": _min_items,
-    "maxItems": _max_items,
+    "minItems": _item_count,
     "contains": _contains,
     "properties": _object,
     "propertyNames": _property_names,
     "uniqueItems": _unique_items,
-    "minProperties": _min_properties,
-    "maxProperties": _max_properties,
+    "minProperties": _key_count,
     "dependentRequired": _dependent,
     "allOf": _all_of,
     "anyOf": _any_of,

@@ -607,6 +607,29 @@ def test_a_record_told_by_a_constant_is_told_by_the_text_of_an_instance(keyword)
         assert s.is_valid({"kind": _Word(kind), "n": 1}) is held
 
 
+@pytest.mark.parametrize("seed", range(4))
+def test_the_keywords_of_a_string_are_met_whatever_is_beside_them(seed):
+    rng = random.Random(seed)
+    choices: dict[str, list[Any]] = {
+        "type": ["string", ["string"], ["string", "null"], "integer"],
+        "minLength": [0, 1, 2],
+        "maxLength": [1, 2, 5],
+        "pattern": ["^a", "b$", "^[ab]*$", "^(?!a)", "^(a|bb)$"],
+        "enum": [["a", "bb"], ["a", 1, None], [1, 1.5]],
+        "anyOf": [[{"const": "a"}, {"const": "bb"}], [{"const": 1}, {"minLength": 2}]],
+    }
+    values = ["", "a", "b", "bb", "ab", "abb", "ba\n", None, 1, 1.0, 1.5, True, [], ["a"]]
+    for _ in range(60):
+        named = rng.sample(sorted(choices), rng.randrange(2, 5))
+        schema = {keyword: rng.choice(choices[keyword]) for keyword in named}
+        whole = compile_schema(schema)
+        each = [compile_schema({keyword: held}) for keyword, held in schema.items()]
+        for value in values:
+            assert whole.is_valid(value) is all(s.is_valid(value) for s in each), (schema, value)
+        assert whole.relation_to(intersection(*each)) == "subset", schema
+        assert intersection(*each).relation_to(whole) == "subset", schema
+
+
 @pytest.mark.parametrize(
     ("base", "value", "ranged"),
     [

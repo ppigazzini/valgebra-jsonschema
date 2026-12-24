@@ -59,6 +59,7 @@ PAPERS = {
     "Baazizi et al. 2023": "JSS_Baazizi2022_NegationClosureJSONSchema",
     "Habib et al. 2021": "JSS_Habib2021_DataCompatibilityBugsJSONSubschema_ISSTA",
     "Frisch et al. 2008": "SST_Frisch2008_SemanticSubtyping_JACM",
+    "Viotti and Mior 2025": "JSS_Viotti2025_Blaze_PVLDB",
 }
 #: The maintainer's notes, which hold the papers. The name is assembled from its pieces, since
 #: `tools/check_markdown.py` refuses a tracked file that spells it.

@@ -48,8 +48,14 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   `enum`, and its text names the pattern, `expected a string matching 'celsius|fahrenheit'`;
   `Compiler.reworded` names the strings, `one of: the literal 'celsius', the literal 'fahrenheit'`,
   and `Compiler.patterns` holds the strings listed beside the schema's patterns. The strings a schema
-  admits are the same. A check of one takes 1,080 instructions, where a constant takes 830 and an `enum`
-  of eight 970 on 0.0.17.
+  admits are the same. A check of a `const` takes 1,150 instructions, where 0.0.17 takes 890, and one
+  of an `enum` beside `"type": "string"` 1,070, where it takes 1,050.
+- The lengths and the pattern of a schema object are one refinement of their kind, and a `type` the
+  rest of the object implies is left out: a string is admitted by a `type`, a `minLength`, a
+  `maxLength` and a `pattern` in 1,280 instructions, where 0.0.17 takes 1,680, and an array of three
+  strings under both lengths in 1,870, where it takes 2,330. The values admitted are the same. A value
+  that fails several of them fails each in the report, where the report named the first alone: `"A"`
+  is both `length >= 2` and `a string matching '^[a-z]+$'`.
 
 ### Fixed
 
@@ -59,6 +65,9 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 - A number a `const` or an `enum` lists as an instance of a subclass, such as a member of an `IntEnum`,
   is the number it holds: `{"const": Priority.LOW}` admits `1`, and `constants` and `finite` list `1`,
   where 0.0.17 refuses every `1` and lists the member.
+- `Compiler.located` names a failure of a length or a pattern by the keyword that made it. Of several
+  keywords of one schema object a value failed, it named the one the object writes first: beside a
+  `pattern` written before a `minLength`, a string too short was `length >= 2`, made by `pattern`.
 - `Compiler.ignored` names a keyword an older draft ignores wherever the schema object holding it is
   compiled. Inside `not`, `oneOf`, `if` and `contains`, a `maximum` beside a draft-07 `$ref` was left
   out of it.

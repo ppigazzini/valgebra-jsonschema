@@ -197,7 +197,17 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
   1,506,000 with the universe met in the `not`.
 - **A kind another set implies is not met again.** `items` compiles to a list whose every item is a
   JSON value, so the `array` a `type` names adds nothing to it, and an item is read once
-  (`_implied`, `test_a_schema_of_one_kind_lies_inside_the_kind`).
+  (`_implied`, `test_a_schema_of_one_kind_lies_inside_the_kind`). A `pattern` or a length holds
+  strings alone, and an `enum` the kinds of the values it lists, so `"type": "string"` beside either
+  adds nothing (`test_a_kind_the_rest_implies_is_not_met`): `{"type": "string", "enum": ["a", "b",
+  "c"]}` takes 1,070 instructions, and 1,210 with the kind met.
+- **The lengths of one kind are one refinement of it.** `minLength`, `maxLength` and `pattern` are
+  markers of one `Annotated[str, …]`, `minItems` and `maxItems` of one `list`, and `minProperties`
+  and `maxProperties` of one `dict`, so a value's type is read once and its length once
+  (`_of_length`, `test_the_keywords_of_a_kind_are_one_refinement_of_it`). A string under all three
+  takes 1,280 instructions beside its `type`, and 1,680 as a set for each keyword; without a `type`,
+  where each set is guarded, 1,830 and 2,730. An array of three strings between two lengths takes
+  1,870, and 2,340.
 - **The bounds on a number are one interval.** `minimum`, `maximum` and their exclusive forms are
   one group, so a number is compared with one interval a kind and not once a keyword (`_bounds`,
   `TestOrderBounds`). `50.5` between two bounds takes three quarters of the time.
@@ -234,7 +244,7 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
 - **An `enum` of strings is one pattern of them**, which valgebra looks a value up in as it does in
   a table (`_strings_set`, `patterns.words`, `test_an_enum_of_strings_is_one_pattern_of_them`).
   Eight strings compile in 320,000 instructions, and 774,000 with a pattern each; a check takes
-  1,080 either way, and as many for five hundred. The text lists them sorted, so one list of
+  1,150 either way, and as many for five hundred. The text lists them sorted, so one list of
   strings is one set whatever its order, and a set asked again is one asked before.
 - **A meet or a union of one set is that set** (`_body`, `_type`). valgebra copies a lone operand,
   and most schema objects hold one keyword. The sample compiles in 742 million instructions, and

@@ -41,18 +41,14 @@ def _held(value: Any) -> Iterator[str]:
 
 
 def _holding(draft: int | None) -> list[tuple[str, str]]:
-    """Return each keyword the draft's meta-schema gives a subschema, and how it holds it.
-
-    ``contentSchema`` describes what a string decodes to and applies to no value: it is an
-    annotation, and what it holds is read by none of the walks.
-    """
+    """Return each keyword the draft's meta-schema gives a subschema, and how it holds it."""
     uri = DRAFTS[draft]
     read: Any = REGISTRY.contents(uri)
     keywords = dict(read["properties"])
     for vocabulary in read.get("allOf", []):
         held: Any = REGISTRY.contents(f"{uri.rpartition('/')[0]}/{vocabulary['$ref']}")
         keywords |= held["properties"]
-    return sorted((k, how) for k, v in keywords.items() for how in _held(v) if k != "contentSchema")
+    return sorted((k, how) for k, v in keywords.items() for how in _held(v))
 
 
 HOLDING = [(draft, *held) for draft in DRAFTS for held in _holding(draft)]
@@ -78,7 +74,8 @@ def test_the_meta_schemas_name_the_keywords_holding_a_subschema() -> None:
     found = {draft: {k for d, k, _ in HOLDING if d == draft} for draft in DRAFTS}
     assert {len(found[draft]) for draft in (4, 6, 7)} == {11, 13, 16}
     assert found[2019] - found[7] == {
-        *("$defs", "dependentSchemas", "unevaluatedItems", "unevaluatedProperties"),
+        *("$defs", "contentSchema", "dependentSchemas", "unevaluatedItems"),
+        "unevaluatedProperties",
     }
     assert found[2019] ^ found[None] == {"additionalItems", "prefixItems"}
 
@@ -115,14 +112,19 @@ def test_an_ignored_keyword_is_listed_under_every_keyword_holding_a_schema(
 def test_a_location_and_a_dialect_are_read_under_every_keyword_holding_a_schema(
     keyword, how
 ) -> None:
-    sub = {"title": "a", "$schema": DRAFTS[7]}
+    sub = {"title": "a", "$schema": "http://example.com/dialect"}
     document = _document(None, keyword, how, sub)
     step = {"one": "", "list": "/0", "map": "/k"}[how]
     assert Compiler(document).at(f"/{keyword}{step}/title") is sub
-    # A resource embedded in a document declares its dialect, and so does a schema inside it.
+    # A resource embedded in a document declares its dialect, and so does a schema inside it that
+    # applies to a value, as one under `contentSchema` does not.
     embedded = {"$defs": {"e": {"$id": "http://example.com/e", **document}}}
+    schema = {**embedded, "$ref": "http://example.com/e"}
+    if keyword == "contentSchema":
+        assert compile_schema(schema) == compile_schema(True)
+        return
     with pytest.raises(Unsupported, match="declares another dialect"):
-        compile_schema({**embedded, "$ref": "http://example.com/e"})
+        compile_schema(schema)
 
 
 @pytest.mark.parametrize("keyword", ["unevaluatedItems", "unevaluatedProperties"])
@@ -132,12 +134,50 @@ def test_an_unevaluated_keyword_holding_no_schema_is_refused_by_its_name(keyword
         compile_schema({keyword: value})
 
 
-def test_a_content_schema_is_an_annotation_copied_as_written() -> None:
-    held = {"items": [{"type": "integer"}], "$recursiveAnchor": True}
-    document = {"$schema": DRAFTS[2019], "contentSchema": held, "unevaluatedItems": False}
-    upgraded: Any = upgrade(document, 2019)
-    assert upgraded["contentSchema"] is held
-    assert compile_schema({"contentSchema": held}).is_valid("[1]")
+@pytest.mark.parametrize("draft", [None, 2019])
+def test_a_schema_under_content_schema_asserts_nothing_and_a_reference_reads_it(draft) -> None:
+    """Section 8.5 of the validation vocabulary has the value be a schema, of the string decoded.
+
+    So it is a subschema of a known vocabulary, which core section 9.4.2 has a reference name,
+    and an identifier inside it is one, as python-jsonschema and jsonschema-rs read it.
+    """
+    pair: Any = {"prefixItems": [{"type": "integer"}]}
+    if draft is not None:
+        # Draft 2019-09 does not define `prefixItems`, so it asserts nothing there.
+        pair = {"items": pair["prefixItems"], "prefixItems": [{"type": "string"}]}
+    content = {
+        "$defs": {"pair": {"$anchor": "pair", **pair}},
+        "properties": {"e": {"$id": "http://example.com/e", **pair}},
+    }
+    schema = {"$schema": DRAFTS[draft], "contentMediaType": "application/json"}
+    assert compile_schema({**schema, "contentSchema": content}) == compile_schema(True)
+    for reference in ("#pair", "http://example.com/e", "#/contentSchema/$defs/pair"):
+        document = {**schema, "contentSchema": content, "allOf": [{"$ref": reference}]}
+        admits = compile_schema(document)
+        package = jsonschema.validators.validator_for(document)(document)
+        for value in ([1], ["a"], [], "[1]"):
+            assert admits.is_valid(value) == package.is_valid(value) == (value != ["a"]), reference
+
+
+@pytest.mark.parametrize("draft", DRAFTS)
+@pytest.mark.parametrize("value", ["text", 5, [{}], None])
+def test_a_content_schema_holding_no_schema_is_read_by_nothing(draft, value) -> None:
+    schema = {"$schema": DRAFTS[draft], "contentSchema": value, "type": "string"}
+    assert compile_schema(schema) == compile_schema({"type": "string"})
+    assert ignored_keywords(schema) == []
+
+
+@pytest.mark.parametrize(("keyword", "how"), [("contentSchema", "one"), ("$defs", "map")])
+def test_a_resource_is_asked_for_its_dialect_where_it_is_read(keyword, how) -> None:
+    """Core section 9.3.2 lets a resource inside another declare a dialect of its own."""
+    dialect = "http://example.com/dialect"
+    inner = {"$id": "http://example.com/c", "$schema": dialect, "type": "object"}
+    holds = {"one": inner, "map": {"k": inner}}[how]
+    outer = {"$id": "http://example.com/e", "type": "string", keyword: holds}
+    schema: dict[str, Any] = {"definitions": {"e": outer}, "$ref": "http://example.com/e"}
+    assert compile_schema(schema) == compile_schema({"type": "string"})
+    with pytest.raises(Unsupported, match="declares another dialect"):
+        compile_schema({**schema, "allOf": [{"$ref": "http://example.com/c"}]})
 
 
 def test_a_recursive_reference_under_an_unevaluated_keyword_names_the_root() -> None:
@@ -163,12 +203,11 @@ def _value(rng: random.Random, depth: int) -> Any:
 def _below(rng: random.Random, depth: int, *, applied: bool = False) -> Any:
     """Return a schema of the keywords draft 2019-09 and draft 2020-12 read apart, and others.
 
-    Three readings are left out, on which the jsonschema package is no oracle. ``contains``:
-    section 9.3.1.3 of the draft does not count the items it finds as evaluated, where draft
-    2020-12 and the package do. ``dependencies``: no vocabulary of the draft holds it, and the
-    package reads it as an annotation. An ``unevaluatedProperties`` in a schema ``applied`` to
-    the instance itself: it evaluates every key left (section 9.3.2.4), and the package leaves
-    them to one around it.
+    Two readings are left out, on which the jsonschema package is no oracle. ``dependencies``:
+    no vocabulary of the draft holds it, and the package reads it as an annotation. An
+    ``unevaluatedProperties`` in a schema ``applied`` to the instance itself: it evaluates every
+    key left (section 9.3.2.4), and the package leaves them to one around it. The package reads
+    ``contains`` through `_uncounted`.
     """
     if depth == 0:
         return {"type": rng.choice(["integer", "string", "array", "object"])}
@@ -183,6 +222,8 @@ def _below(rng: random.Random, depth: int, *, applied: bool = False) -> Any:
         "items": lambda: rng.choice([[below()], [below(), below()], below()]),
         "additionalItems": lambda: rng.choice([False, below()]),
         "prefixItems": lambda: [below()],
+        "contains": below,
+        "minContains": lambda: rng.choice([0, 1, 2]),
         "properties": lambda: {"a": below()},
         "allOf": lambda: [member()],
         "dependentSchemas": lambda: {"b": member()},
@@ -194,20 +235,43 @@ def _below(rng: random.Random, depth: int, *, applied: bool = False) -> Any:
     return {keyword: drawn[keyword]() for keyword in rng.sample(sorted(drawn), rng.randint(1, 3))}
 
 
+def _uncounted(schema: Any) -> Any:
+    """Return ``schema`` with each ``contains`` where the jsonschema package counts no item by it.
+
+    Section 9.3.1.3 of draft 2019-09 counts none as evaluated, and the package does, as draft
+    2020-12 has it. A schema under ``not`` evaluates nothing, and two of them assert what it does.
+    """
+    if isinstance(schema, list):
+        return [_uncounted(held) for held in schema]
+    if not isinstance(schema, dict):
+        return schema
+    read = {keyword: _uncounted(held) for keyword, held in schema.items()}
+    if "contains" in read:
+        counting = {k: read.pop(k) for k in ("contains", "minContains") if k in read}
+        read["allOf"] = [*read.get("allOf", []), {"not": {"not": counting}}]
+    return read
+
+
 @pytest.mark.parametrize("keyword", ["unevaluatedItems", "unevaluatedProperties"])
 def test_a_schema_under_an_unevaluated_keyword_is_read_in_the_documents_draft(keyword) -> None:
     rng = random.Random(f"2019:{keyword}")
     items = keyword == "unevaluatedItems"
-    admitted = refused = 0
+    around: list[Any] = [{}, {"items": [{}]}] if items else [{}, {"properties": {"a": {}}}]
+    admitted = refused = apart = 0
     for _ in range(600):
-        beside = rng.choice([{}, {"items": [{}]} if items else {"properties": {"a": {}}}])
+        found = {"contains": _below(rng, 1)} if items and rng.random() < 0.4 else {}
+        beside = {**rng.choice(around), **found}
         schema = {"$schema": DRAFTS[2019], **beside, keyword: _below(rng, 2)}
         assert older(schema) == 2019
-        admits, reference = compile_schema(schema), jsonschema.Draft201909Validator(schema)
+        admits = compile_schema(schema)
+        reference = jsonschema.Draft201909Validator(_uncounted(schema))
+        counting = jsonschema.Draft201909Validator(schema)
         for _ in range(12):
             held = _value(rng, 3), _value(rng, 3)
             value = list(held) if items else dict(zip("ab", held, strict=True))
             assert admits.is_valid(value) == reference.is_valid(value), (schema, value)
             admitted += reference.is_valid(value)
             refused += not reference.is_valid(value)
+            apart += reference.is_valid(value) != counting.is_valid(value)
     assert min(admitted, refused) > 1500, (admitted, refused)
+    assert apart > (50 if items else 0), apart

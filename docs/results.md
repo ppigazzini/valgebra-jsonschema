@@ -58,18 +58,18 @@ draft.
 | Github_trivial | 444 | 444 | 0 | 0 | 0 | 17806 | 10 |
 | Github_ultra | 164 | 164 | 0 | 0 | 0 | 6493 | 0 |
 | Glaiveai2K | 1707 | 1707 | 0 | 0 | 0 | 81060 | 0 |
-| JsonSchemaStore | 492 | 480 | 12 | 0 | 0 | 19717 | 1 |
+| JsonSchemaStore | 492 | 487 | 5 | 0 | 0 | 20047 | 1 |
 | Kubernetes | 1064 | 1064 | 0 | 0 | 0 | 44504 | 0 |
 | Snowplow | 403 | 403 | 0 | 0 | 0 | 18666 | 0 |
 | WashingtonPost | 125 | 125 | 0 | 0 | 0 | 5364 | 0 |
-| all | 9558 | 9544 | 14 | 0 | 0 | 420604 | 13 |
+| all | 9558 | 9551 | 7 | 0 | 0 | 420934 | 13 |
 
-- 9544 of the 9558 schemas compile, none crashes, none times out. Of the 14 refused, 7 hold a
-  `$ref` to nothing in the document, 5 a pattern outside valgebra's regex dialect, 4 of them a
-  lookahead past the pattern's start and 1 a backreference, 1 a reference cycle under no
-  constructor, which denotes no set, and 1 a keyword with a value its meta-schema refuses. A schema may name a draft's meta-schema, which both the
+- 9551 of the 9558 schemas compile, none crashes, none times out. Of the 7 refused, 5 hold a
+  pattern outside valgebra's regex dialect, 4 of them a lookahead past the pattern's start and 1 a
+  backreference, 1 a reference cycle under no constructor, which denotes no set, and 1 a keyword
+  with a value its meta-schema refuses. A schema may name a draft's meta-schema, which both the
   compiler and the `jsonschema` package read from the `jsonschema-specifications` package.
-- Membership differs from the package's on 13 of the 420604 values, each a reading the
+- Membership differs from the package's on 13 of the 420934 values, each a reading the
   ledger records: 11 are an integral float, `1e300` or `-0.0`, under a draft-04
   `integer`, and 2 are `"\n"` under a pattern ending in `$`, which Python's `re` matches
   before a final newline.
@@ -154,12 +154,12 @@ a release gate asks of a change. The same questions go to a second decision proc
 
 | edit | questions | proven | refuted | undecided | second decided | second alone | contradicted |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| property added | 2870 | 1434 | 1436 | 0 | 2802 | 0 | 0 |
-| requirement dropped | 2130 | 1067 | 1062 | 1 | 2106 | 0 | 0 |
-| enum widened | 896 | 455 | 441 | 0 | 888 | 0 | 0 |
+| property added | 2872 | 1435 | 1437 | 0 | 2804 | 0 | 0 |
+| requirement dropped | 2132 | 1068 | 1063 | 1 | 2108 | 0 | 0 |
+| enum widened | 898 | 456 | 442 | 0 | 890 | 0 | 0 |
 | maxLength raised | 256 | 131 | 125 | 0 | 189 | 0 | 0 |
 | maximum raised | 160 | 83 | 77 | 0 | 160 | 0 | 0 |
-| all | 6312 | 3170 | 3141 | 1 | 6145 | 0 | 0 |
+| all | 6318 | 3173 | 3144 | 1 | 6151 | 0 | 0 |
 
 - The two contradict each other on none of the questions both decide. A study holding a
   contradiction is refused when it is read and when it is written.

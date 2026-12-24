@@ -48,8 +48,7 @@ def _defined(draft: int | None) -> set[str]:
 def test_a_keyword_is_ignored_where_the_drafts_meta_schema_does_not_define_it(draft) -> None:
     defined = _defined(draft) | {"$ref"}
     names = SUPPORTED | REFUSED | {"id", "additionalItems", "x-vendor", "maxLenght"}
-    # Draft 4 writes `$id` as `id`, and the compiler reads either name there.
-    for name in sorted(names - ({"$id"} if draft == 4 else set())):
+    for name in sorted(names):
         schema = {"$schema": DRAFTS[draft], name: {}}
         listed = [] if name in defined - {"additionalItems"} else [(name, f"/{name}")]
         assert ignored_keywords(schema) == listed, name
@@ -112,7 +111,7 @@ def test_a_location_is_a_json_pointer() -> None:
     "holding",
     [
         *("additionalProperties", "propertyNames", "contains", "items", "not", "if", "then"),
-        *("else", "unevaluatedProperties", "unevaluatedItems"),
+        *("else", "unevaluatedProperties", "unevaluatedItems", "contentSchema"),
     ],
 )
 def test_a_keyword_holding_one_schema_is_read_into(holding) -> None:
@@ -143,7 +142,6 @@ def test_a_keyword_holding_a_map_of_schemas_is_read_into(holding) -> None:
         {"const": {"x-a": 1}},
         {"enum": [{"x-a": 1}]},
         {"default": {"x-a": 1}, "examples": [{"x-a": 1}]},
-        {"contentSchema": {"x-a": 1}},
         {"required": ["x-a"], "dependencies": {"a": ["x-a"]}},
         {"properties": {"x-a": True}},
     ],

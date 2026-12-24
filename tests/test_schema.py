@@ -291,9 +291,8 @@ class TestEmbeddedResources:
         assert compiled.is_valid({"a": "ab"})
         assert not compiled.is_valid({"a": "a"})
 
-    def test_an_embedded_id_declaring_another_dialect_is_refused(self):
-        draft7 = "http://json-schema.org/draft-07/schema#"
-        resource = {"$id": "http://example.com/a", "$schema": draft7}
+    def test_an_embedded_id_declaring_a_dialect_not_read_is_refused(self):
+        resource = {"$id": "http://example.com/a", "$schema": "http://example.com/dialect"}
         with pytest.raises(Unsupported, match="declares another dialect"):
             compile_schema({"properties": {"a": resource}})
 
@@ -3130,10 +3129,11 @@ def test_upgrade_reads_a_draft_04_id_as_the_id_it_is():
 
 def test_a_recursive_anchor_off_a_resource_root_is_refused_in_its_words():
     draft = "https://json-schema.org/draft/2019-09/schema"
-    schema = {"$schema": draft, "properties": {"a": {"$recursiveAnchor": True}}}
+    off_root = {"properties": {"a": {"$recursiveAnchor": True}}}
+    schema = {"$schema": draft, "$recursiveAnchor": True, **off_root}
     words = "keyword '$recursiveAnchor' on a schema object that starts no resource"
     with pytest.raises(Unsupported, match=f"^{re.escape(words)}$"):
-        upgrade(schema, schema_module.DRAFT2019)
+        compile_schema(schema)
 
 
 def test_a_union_of_one_branch_is_no_union_and_a_nested_one_is_flattened():
@@ -3232,6 +3232,49 @@ def test_a_reference_back_through_a_relative_id_is_a_fixpoint():
     assert not s.is_valid({"n": 1})
 
 
+def test_unevaluated_reading_itself_through_a_reference_is_refused_in_its_words():
+    """What a condition of the reference's target holds is compiled, so it is asked for again."""
+    held = {"$ref": "#", "unevaluatedItems": {}}
+    words = re.escape("unevaluated* beside a reference reads a schema object that holds it")
+    for schema in (
+        {"if": {"items": held}},
+        {"if": held},
+        {"anyOf": [{"items": held}, _INT]},
+        {"oneOf": [_INT, {"prefixItems": [held]}]},
+        {"contains": held},
+        {"if": {"properties": {"a": {"$ref": "#", "unevaluatedProperties": False}}}},
+    ):
+        with pytest.raises(Unsupported, match=f"^{words}$"):
+            compile_schema(schema)
+        compiler = Compiler(schema)
+        for _ in range(2):
+            with pytest.raises(Unsupported, match=f"^{words}$"):
+                compiler.compile(schema)
+        assert compiler.compile(_INT) == compile_schema(_INT)
+
+
+def test_unevaluated_met_again_inside_a_fixpoint_is_read():
+    """In either order, the reference is a fixpoint where a case compiles it, which ends there."""
+    asked = ((1, [1], [1, "a"], ["a", [1]]), ("a", [], ["a"], [1, None], [[["a"]]]))
+    held = {"contains": {"$ref": "#"}, "unevaluatedItems": {"type": "string"}}
+    for names in (("contains", "unevaluatedItems"), ("unevaluatedItems", "contains")):
+        schema = {**{name: held[name] for name in names}, "type": ["array", "integer"]}
+        package = jsonschema.Draft202012Validator(schema)
+        compiler = Compiler(schema)
+        for admits in (compile_schema(schema), compiler.compile(schema), compiler.compile(schema)):
+            for holds, values in zip((True, False), asked, strict=True):
+                for value in values:
+                    assert admits.is_valid(value) == package.is_valid(value) == holds, value
+
+
+def test_unevaluated_inside_a_case_of_another_is_read():
+    inner = {"prefixItems": [_INT], "unevaluatedItems": False}
+    s = compile_schema({"unevaluatedItems": _STR, "contains": inner})
+    assert s.is_valid([[1], "a"])
+    assert not s.is_valid([[1], [1, 1]])
+    assert not s.is_valid([[1, 1], "a"])
+
+
 def test_four_branches_of_an_any_of_beside_unevaluated_properties_are_read():
     s = compile_schema({"anyOf": [_keyed("a", 1), {}, {}, {}], "unevaluatedProperties": False})
     assert s.is_valid({"a": 1})
@@ -3251,8 +3294,8 @@ def test_upgrade_reads_draft_07_by_default():
 
 
 def test_an_embedded_resource_declaring_another_dialect_is_refused_in_its_words():
-    draft7 = "http://json-schema.org/draft-07/schema#"
-    schema = {"$defs": {"e": {"$id": "http://e/e", "$schema": draft7}}, "$ref": "#/$defs/e"}
+    dialect = "http://example.com/dialect"
+    schema = {"$defs": {"e": {"$id": "http://e/e", "$schema": dialect}}, "$ref": "#/$defs/e"}
     words = "keyword '$id' starts a resource that declares another dialect"
     with pytest.raises(Unsupported, match=f"^{re.escape(words)}$"):
         compile_schema(schema)
@@ -3409,12 +3452,43 @@ def test_an_applicator_inside_an_embedded_resource_is_asked_under_its_base():
 
 
 def test_a_dependency_written_either_way_is_decided_one_set():
-    # Each reading meets its rules with the objects of JSON values, which the relation reads
-    # beside the other's: without the meet, either inclusion is left undecided.
     required = compile_schema({"dependentRequired": {"a": ["b"]}})
     schemas = compile_schema({"dependentSchemas": {"a": {"required": ["b"]}}})
     assert required.relation_to(schemas) == "subset"
     assert schemas.relation_to(required) == "subset"
+
+
+@pytest.mark.parametrize(
+    ("dependency", "keys"),
+    [
+        ({"dependentRequired": {"b": ["d"]}}, 2),
+        ({"dependencies": {"b": ["d"]}}, 2),
+        ({"dependentSchemas": {"b": {}}}, 1),
+        ({"type": "object", "properties": {"a": _INT}, "required": ["a"]}, 2),
+        (
+            {
+                "type": "object",
+                "properties": {"a": _INT},
+                "required": ["a"],
+                "dependentRequired": {"b": ["d"]},
+            },
+            3,
+        ),
+    ],
+)
+def test_the_keys_a_dependency_asks_for_are_counted(dependency, keys):
+    """A relation counts them in the record of JSON values each reading meets its rules with.
+
+    Without that meet the first four are left undecided, and without it under a ``type`` of
+    objects alone, the last.
+    """
+    s = compile_schema(dependency)
+    for keyword in ("dependentSchemas", "dependencies"):
+        for least in range(1, keys + 1):
+            fewer = compile_schema({keyword: {"b": {"minProperties": least}}})
+            assert s.relation_to(fewer) == "subset"
+        more = compile_schema({keyword: {"b": {"minProperties": keys + 1}}})
+        assert s.relation_to(more) == "not_subset"
 
 
 def test_two_hundred_definitions_compile_in_place():
@@ -5545,9 +5619,9 @@ class TestRecursiveReferences:
         rewritten: list[str] = []
         rewrite = schema_module._rewrite
 
-        def counted(out, schema, key, draft, *, resource):
+        def counted(out, schema, key, value, draft):
             rewritten.append(key)
-            rewrite(out, schema, key, draft, resource=resource)
+            rewrite(out, schema, key, value, draft)
 
         monkeypatch.setattr(schema_module, "_rewrite", counted)
         leaf = {"type": "string", "minLength": 1, "title": "s", "enum": [{"items": [1]}]}
@@ -5636,7 +5710,7 @@ class TestRecursiveReferences:
     def test_a_recursive_anchor_starting_no_resource_is_refused(self):
         schema = {"$schema": self.D2019, "properties": {"a": {"$recursiveAnchor": True}}}
         with pytest.raises(Unsupported, match="starts no resource"):
-            compile_schema(schema)
+            compile_schema({**schema, "$recursiveAnchor": True})
         unset = {"$schema": self.D2019, "properties": {"a": {"$recursiveAnchor": False}}}
         assert compile_schema(unset).is_valid({"a": 1})
 

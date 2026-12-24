@@ -66,7 +66,7 @@ a meet holding the recursive universe.
 | `allOf`, `anyOf`, `not` | meet, union, complement within the JSON values; a branch beside its own `not` makes the meet empty and the union every value, [a predicate in it](#opaque-keywords) or none |
 | `oneOf` | each branch minus every other branch not proved disjoint from it, by what the two schemas say or else by valgebra |
 | `if`, `then`, `else` | `(if & then) | (~if & else)`, and `~if | then` or `if | else` where the other branch is left out |
-| `unevaluatedProperties`, `unevaluatedItems` | on each case of which in-place subschemas hold, the keys or items no keyword beside it nor holding subschema evaluates (draft 2020-12, section 11), read as the object group or the array of a prefix that leaves them to the subschema: an `anyOf` of more than four branches beside one, more than 64 cases, or a `$ref` reaching itself at one instance is refused |
+| `unevaluatedProperties`, `unevaluatedItems` | on each case of which in-place subschemas hold, the keys or items no keyword beside it nor holding subschema evaluates (draft 2020-12, section 11), read as the object group or the array of a prefix that leaves them to the subschema: an `anyOf` of more than four branches beside one, more than 64 cases, a `$ref` reaching itself at one instance, or one beside it whose `if`, `anyOf`, `oneOf` or `contains` holds this schema again, is refused |
 | `$ref` | resolved against the base URI it sits under, to a resource of the document and a JSON pointer or `$anchor` in it; compiled as a `recursive` fixpoint over its target |
 | `$dynamicRef`, `$dynamicAnchor` | a `$dynamicAnchor` names its schema object as an `$anchor` does; a `$dynamicRef` reads the dynamic scope only where its target sets a dynamic anchor of the fragment's name, and names the outermost schema object of the scope that sets one (draft 2020-12, sections 7.1 and 8.2.3.2). Where one schema object of every document sets that name, it is the `$ref` it resolves as; anywhere else the document compiles again keeping the scope, each schema object once per binding of the names its scope holds, and a target the scope chooses is a `recursive` fixpoint, which a reference reaching it again closes |
 
@@ -74,8 +74,8 @@ Annotations assert nothing and are skipped: `title`, `description`, `default`, `
 `deprecated`, `readOnly`, `writeOnly`, `format` (the format-annotation vocabulary is the
 default), the `content*` keywords, `$comment`, `$defs`. `$id` and `$anchor` assert nothing
 either: `$id` sets the base URI of its resource, which the references inside resolve against
-(draft 2020-12, section 8.2), and `$anchor` names its schema object within that resource. An
-embedded resource declaring another `$schema` is refused.
+(draft 2020-12, section 8.2), and `$anchor` names its schema object within that resource. A schema
+object declaring another draft by a `$schema` is [read in that draft](#a-draft-inside-another).
 
 ## `format`, on request
 
@@ -124,21 +124,63 @@ dropped, since it reads it as an annotation: `prefixItems`, `minContains` or
 [lists each keyword dropped](#refused-and-ignored), at its place in the document given.
 Draft-04 also writes
 `exclusiveMinimum` and `exclusiveMaximum` as flags on `minimum` and `maximum`, and `$id`
-as `id`; both are rewritten. An older `$id` whose fragment is a plain name, `#foo`, names its
+as `id`; both are rewritten, and an `$id` there is dropped as any keyword the draft does not
+know. An older `$id` whose fragment is a plain name, `#foo`, names its
 schema object as `$anchor` does, and is rewritten to one. Only keywords that hold subschemas
-are descended into, so a property named `items` stays a name.
+are descended into, so a property named `items` stays a name. `$defs` holds subschemas in every draft
+here, and `contentSchema` from draft 2019-09 on: they assert nothing, and a reference may name a schema in
+one. A JSON Pointer names a place in the text as written, so it still reaches a schema below a keyword
+dropped or renamed, a sibling of a `$ref` among them, and reads it in the draft of the object holding it.
 
 Draft 2019-09 differs less. A `$ref` keeps its siblings, `dependencies` asserts as in 2020-12
-([the inventory](conformance.md#the-inventory) says why), and an array `items` and its recursion
-read apart from 2020-12.
+([the inventory](conformance.md#the-inventory) says why), and an array `items`, its recursion and
+what a `contains` evaluates read apart from 2020-12. The items a `contains` finds are left to
+`unevaluatedItems`, which reads `items`, `additionalItems` and itself (draft 2019-09, section
+9.3.1.3): `{"contains": {"type": "integer"}, "unevaluatedItems": false}` admits no list there, and
+`[1]` in draft 2020-12, whose `contains` evaluates what it finds (section 11.2).
 `$recursiveAnchor: true` on the root of a resource is a `$dynamicAnchor` whose name is empty,
 and `$recursiveRef: "#"` the `$dynamicRef: "#"` that reads it, as the draft 2020-12 release
 notes say the two pairs agree: the reference names the root of the resource holding it, or,
 where that root sets the anchor, the outermost schema in the dynamic scope that sets it (draft
 2019-09, section 8.2.4.2.2). The empty name is one no draft 2020-12 anchor may spell, so it meets
 no anchor of a document. A `$recursiveAnchor: true` on a schema object starting no resource is
-refused, since 2019-09's text reads one anywhere in the scope by its resource's root and the
-release notes hold it to a root; so is a `$recursiveRef` of any other value.
+refused where it is read, since 2019-09's text reads one anywhere in the scope by its resource's root and the
+release notes hold it to a root; so is a `$recursiveRef` of any other value. Where no resource sets the
+anchor on its root, no `$recursiveRef` reads the scope, and one off a root asserts nothing.
+
+An `$anchor` is a name the document's draft admits: draft 2019-09's may hold a `:` and starts with a
+letter, and 2020-12's may start with `_` and holds no `:`. A name in the fragment of an older `$id` is
+spelled as 2019-09's.
+
+### A draft inside another
+
+A schema object inside the document may declare a draft of its own, as a bundled document's resources
+do, and is read in it, an `items` array of a draft-07 one inside a draft 2020-12 document among them:
+
+```python
+from valgebra_jsonschema import compile_schema
+
+PAIR = {
+    "$id": "https://example.com/pair",
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "items": [{"type": "integer"}, {"type": "string"}],
+}
+bundled = compile_schema({"$ref": "https://example.com/pair", "$defs": {"pair": PAIR}})
+
+assert bundled.is_valid([1, "a"])
+assert not bundled.is_valid(["a", 1])
+```
+
+`upgrade(document, None)` rewrites such schemas of a draft 2020-12 document and copies the rest as it
+stands. [The conformance page](conformance.md#the-inventory) says which text each reading follows.
+
+### What `upgrade` returns
+
+It compiles as the document it was given does, and a keyword holding what no schema of the draft may is
+refused where it is read, as anywhere. Written out as JSON and read back, it loses what draft 2020-12 has
+no words for: the name of an anchor holding a `:`, or of a `$recursiveAnchor`; that a `contains`
+evaluates nothing; what a pointer finds by a keyword dropped or renamed; and that such a refused value is
+one.
 
 ## Keys
 
@@ -329,14 +371,15 @@ settles is decided:
 `Unsupported` names the keyword: references to a document neither the one compiled nor
 `documents` holds, a reference to a URI two schema objects of one document claim or to an anchor
 two of one resource set, a supplied document in a dialect not read where a reference names it,
-an embedded `$id` whose resource declares another `$schema`, a draft other than 2020-12,
-2019-09, 07, 06 and 04 or a meta-schema read [as above](#registered-keywords), a draft 2019-09 `$recursiveAnchor: true` on a schema object starting no
-resource, and a property name holding a lone surrogate.
+a draft other than 2020-12, 2019-09, 07, 06 and 04 or a meta-schema read [as above](#registered-keywords),
+in a document or in a resource inside a draft 2020-12 one, a draft 2019-09 `$recursiveAnchor: true` on a
+schema object starting no resource where the root of one sets it too, and a property name holding a lone surrogate.
 
 A keyword the document's draft does not define is an annotation, as draft 2020-12 says, and
 `ignored_keywords(schema)` lists each one with its location, the JSON Pointer (RFC 6901) from the
 document's root to the keyword. It reads the document as its author wrote it, in the draft its
-`$schema` names, so a location is a place in that text and not in the one `upgrade` returns:
+`$schema` names, and a schema inside in the one it declares, so a location is a place in that text and
+not in the one `upgrade` returns:
 
 ```python
 from valgebra_jsonschema import ignored_keywords
@@ -359,17 +402,16 @@ assert ignored_keywords(schema) == [
 |---|---|
 | a keyword the draft's meta-schema does not define, a later draft's `prefixItems` or `if` among them | every draft |
 | each sibling of a `$ref` | drafts 07, 06 and 04 |
-| `additionalItems` beside no `items` array | every draft; `compile_schema` refuses it beside `prefixItems` |
+| `additionalItems` beside no `items` array | every draft; `compile_schema` refuses it beside `prefixItems` in a draft 2020-12 document |
 
 An annotation the vocabularies define, a `title` or a `format`, asserts nothing by its definition and
 is not listed, nor is a registered keyword named in the second argument,
 `ignored_keywords(schema, keywords)`. A `then` or an `else` beside no `if`, and a `minContains` or a
 `maxContains` beside no `contains`, has no effect either (draft 2020-12, sections 10.2.2.2 and
 10.2.2.3, and the validation vocabulary, sections 6.4.4 and 6.4.5) and is not listed: the draft
-defines it. Nor is draft-04's `$id`, which the compiler reads as that draft's `id`. Every schema object a
-keyword holds is read, one in `$defs` that no reference names among them, and none below a keyword
-listed. OpenAPI's `components` is such a keyword, so a schema inside it is asked by a call of its own,
-and so is a document supplied in `documents`.
+defines it. Every schema object a keyword holds is read, one in `$defs` or `contentSchema` that no
+reference names among them, and none below a keyword listed. OpenAPI's `components` is such a keyword, so
+a schema inside it is asked by a call of its own, and so is a document supplied in `documents`.
 
 ## Registered keywords
 

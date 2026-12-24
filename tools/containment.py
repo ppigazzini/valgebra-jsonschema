@@ -91,7 +91,7 @@ METASCHEMAS = {uri: resource.contents for uri, resource in REGISTRY.items()}
 
 def _compile(schema: object, older: int | None) -> tuple[Validator[Any], list[Any] | None]:
     """Return a schema's set and, where it spells them out, the values it admits."""
-    document = upgrade(schema, older) if older is not None else schema
+    document = upgrade(schema, older)
     return Compiler(document, documents=METASCHEMAS).compile(document), constants(document)
 
 

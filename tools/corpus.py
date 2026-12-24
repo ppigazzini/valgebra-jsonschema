@@ -153,7 +153,7 @@ def one(path: Path) -> tuple[str, str, str, int, int]:
         except Unsupported as exc:
             return subset, "refused", reason(str(exc)), 0, 0
         draft = older(schema)
-        root = upgrade(schema, draft) if draft is not None else schema
+        root = upgrade(schema, draft)
         sampler = Sampler(root, random.Random(path.name), documents=METASCHEMAS)
         drawn = sampler.draw(root, 20)
         reference = VALIDATORS.get(draft or 0, jsonschema.Draft202012Validator)(schema)

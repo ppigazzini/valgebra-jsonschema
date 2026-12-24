@@ -99,8 +99,7 @@ def one(path: Path) -> list[tuple[str, Counter[str]]]:
     """Ask both procedures the questions of each edit of one schema."""
     schema = json.loads(path.read_text(encoding="utf-8"))
     try:
-        draft = older(schema)
-        old = upgrade(schema, draft) if draft is not None else copy.deepcopy(schema)
+        old = copy.deepcopy(upgrade(schema, older(schema)))
         before = compile_schema(old, documents=METASCHEMAS)
     except Unsupported:
         return []

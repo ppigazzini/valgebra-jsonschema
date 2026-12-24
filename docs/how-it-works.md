@@ -44,7 +44,8 @@ flowchart TD
 
 - **The dialect.** A document with no `$schema` is draft 2020-12, as the Model Context Protocol
   states. `compile_schema` rewrites a draft 2019-09, 07, 06 or 04 document by `upgrade` into the
-  draft 2020-12 document with the same meaning, and refuses any other dialect.
+  draft 2020-12 document with the same meaning, a schema inside it declaring a draft of its own from
+  that one, and refuses any other dialect.
 - **References.** A `$ref` resolves against the base URI it sits under, to the document compiled
   or to one `documents` holds; none is fetched. A schema reaching itself, a tree or a linked
   list, compiles to the recursive set it denotes.

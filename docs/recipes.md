@@ -450,7 +450,8 @@ which draft 2020-12 constrains by `items`; alone it constrains nothing in any dr
 listed.
 
 **`compile_with_fallbacks` reads draft 2020-12.** It compiles the document as given, so an older
-one goes through `upgrade(document, older(document))` first, which `compile_schema` does itself.
+one, or one holding an older schema, goes through `upgrade(document, older(document))` first, which
+`compile_schema` does itself.
 `ignored_keywords` reads the document before that, and lists each keyword its draft ignores: a
 `maximum` beside a draft-07 `$ref` caps nothing there, as the draft says.
 A `$defs` entry no reference names is never compiled, so its keywords are listed where the draft

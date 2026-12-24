@@ -74,23 +74,39 @@ Every keyword of the draft 2020-12 vocabularies is in exactly one class, and
 | translated exactly | `type`, `enum`, `const`, `maximum`, `exclusiveMaximum`, `minimum`, `exclusiveMinimum`, a `multipleOf` in integers or halves up to 2^53, `minLength`, `maxLength`, `pattern`, `prefixItems`, `items`, `contains`, `minItems`, `maxItems`, `properties`, `required`, `additionalProperties`, `minProperties`, `maxProperties`, `patternProperties`, `propertyNames`, `dependentRequired`, `dependentSchemas`, `dependencies`, `allOf`, `anyOf`, `oneOf`, `not`, `if`, `then`, `else`, `$ref`, `$id`, `$anchor`, `$dynamicAnchor`, `$dynamicRef`, `unevaluatedProperties`, `unevaluatedItems` |
 | translated as an opaque predicate | `uniqueItems`, `minContains` past one, `maxContains` past zero, a `multipleOf` of any other fraction or past 2^53, `patternProperties` in a schema past valgebra's limit, a `propertyNames` reading more than words that is neither a boolean schema nor a list of names, nor a reference to one, and `oneOf` and a `$ref` to a definition that does not reach itself in a schema past valgebra's limit with keys read by predicate too |
 | annotations | `title`, `description`, `default`, `examples`, `deprecated`, `readOnly`, `writeOnly`, `format`, `contentEncoding`, `contentMediaType`, `contentSchema`, `$schema`, `$vocabulary`, `$comment`, `$defs`, `definitions` |
-| refused | `$recursiveRef`, `$recursiveAnchor` |
+| refused | `$recursiveRef`, `$recursiveAnchor`: in a draft 2020-12 document, and an annotation in a draft 2020-12 schema inside an older one |
 
 `$ref` resolves against the base URI it sits under, as draft 2020-12's section 8.2 states: `$id`
 sets the base of its resource, and the reference names a resource of the document by its URI,
-then a schema in it by a JSON pointer or by an `$anchor`. A document the caller supplies in
+then a schema in it by a JSON pointer or by an `$anchor`. One inside a `contentSchema` is named so
+too: the keyword applies its value to nothing, and that value is a schema (validation vocabulary,
+section 8.5), as section 9.4.2 asks of what a reference names. A document the caller supplies in
 `compile_schema(schema, documents={uri: document})` is a resource at its URI, read in its own
 dialect, or in the compiled document's where it declares none. The compiled document names
 its own URI, and a document supplied at that URI is not read. A URI two schema objects of one
 document claim, and an anchor two of one resource set, name neither: a reference to one is
 refused, and a document that names neither compiles. Of two documents, the one supplied at a
 URI names it, then an embedded `$id` of the document supplied last. A reference to any other
-document is refused and never fetched, and so is an embedded resource declaring another
-`$schema`. An older draft's `$id` fragment that is a plain name is the `$anchor` it names.
-`$dynamicRef` reads the dynamic scope across every document, as draft 2020-12's sections 7.1 and
-8.2.3.2 state it, and a draft 2019-09 `$recursiveRef: "#"` is the `$dynamicRef: "#"` that reads
+document is refused and never fetched. An older draft's `$id` fragment that is a plain name is the
+`$anchor` it names. `$dynamicRef` reads the dynamic scope across every document, as draft 2020-12's
+sections 7.1 and 8.2.3.2 state it, and a draft 2019-09 `$recursiveRef: "#"` is the `$dynamicRef: "#"` that reads
 the dynamic anchor with no name `upgrade` writes for `$recursiveAnchor: true` on a resource's
 root, the correspondence the draft 2020-12 release notes give.
+
+A schema inside a document that declares one of the five drafts in a `$schema` is read in that draft,
+where a keyword applies it and where a reference names it: draft 2020-12's section 9.3.2 lets an
+embedded resource declare a dialect of its own. That draft has a `$schema` stand on the root of a
+resource alone (section 8.1.1), draft 2019-09 leaves a second dialect to the implementation (its
+section 8.1.1), and draft-07 has the keyword at the root of the document alone (its section 7). Here a
+`$schema` names the draft of the schema object holding it in all of those places, beside an `$id` or
+none, as section 9.3.2 has it name a resource's and as python-jsonschema and jsonschema-rs read it. A
+draft-04 schema inside a document of a later draft is the resource its `$id` identifies (section
+9.3.1), as in every other, and its `id` names nothing. An `$id` or an `$anchor` below a keyword its
+draft does not define names nothing either, since a subschema is known by a keyword that takes one
+(section 9.4.2), and python-jsonschema refuses a reference to it too. A schema declaring another dialect
+is read in the draft around it, as both packages read it, but in a draft 2020-12 document, where an
+embedded resource declaring one is refused where it is read: section 8.1.2.1 leaves a meta-schema not
+recognized to the implementation.
 
 A keyword outside the vocabularies is an annotation, as draft 2020-12 says to treat it,
 and `ignored_keywords` lists it: `x-label` or OpenAPI's `nullable` assert nothing. A keyword
@@ -135,9 +151,12 @@ specification's next release requires.
 | `format: int64`, `uint64` under `assert_format`, on a string | an integer written in a string, as the OpenAPI Format Registry lets a 64-bit one be | not read | any string | a string's integer is the caller's to parse, and no set of strings here compares two by value |
 | a value nested past valgebra's walk | a JSON value at any depth | admitted: 300 nested lists under `true` are | refused by every schema: under `true` and `{}`, 127 lists around a number are admitted and 128 refused, `is_valid` answering `False` and `validate` raising `recursion_limit`; a `not` takes a level, so under one 126 are admitted | valgebra's walk holds itself within a bound of its own so a value cannot exhaust the stack ([its limits page](https://ppigazzini.github.io/valgebra/guides/limits/)); a schema here admits no deeper value |
 | `dependencies` in a 2020-12 or 2019-09 schema | no vocabulary's; the meta-schema defines it as the two keywords it was split into | an annotation: 14 of the 36 cases of `optional/dependencies-compatibility` fail | as `dependentRequired` and `dependentSchemas` | see the inventory |
-| `additionalItems` beside `prefixItems` | not a keyword: an annotation | an annotation | refused | see the inventory |
+| `additionalItems` beside `prefixItems`, in a draft 2020-12 document | not a keyword: an annotation | an annotation | refused | see the inventory |
 | a document supplied at the compiled document's own URI | no URI identifies two schemas, and a validator SHOULD raise an error where two claim one (section 9.1.2) | the compiled document: `referencing` registers the root at its `$id` over the registry's resource | the compiled document; the supplied one is not read | section 9.1.1 makes the root's `$id` its canonical URI, and a registry a caller passes may hold the compiled document; JSONSchemaBench's CloudFormation schema declares the draft-04 meta-schema's URI as its `$id`, the corpus study supplies that meta-schema, and the schema's 9092 references name its own definitions |
 | a URI two schema objects of one document claim, or an anchor two of one resource set | no URI identifies two schemas, and a validator SHOULD raise an error where two claim one (section 9.1.2); two anchors of one name are undefined, and an implementation MAY raise one (section 8.2.2) | one of the two: the first written of two siblings, and of two under different keywords, one that changes with Python's string hashing (`PYTHONHASHSEED`) | neither: a `$ref` or `$dynamicRef` naming it is refused | the error the specification asks for, raised where a reference meets the ambiguity: 15 JSONSchemaBench documents hold such a URI, none names it, and each compiles; the formal semantics reads a URI as naming one schema (Attouche et al. 2024, §3.1) |
+| a draft 2019-09 `unevaluatedItems` beside a `contains`, or around one in place | applied to every item no `items` or `additionalItems` evaluates (section 9.3.1.3) | not to the ones the `contains` finds, as in draft 2020-12: `[1]` is in `{"contains": {"type": "integer"}, "unevaluatedItems": false}` | as the specification: no list is | draft 2020-12 is the first whose `contains` evaluates items (section 11.2) |
+| a `$ref` by a JSON Pointer to a schema under one that declares another draft | each embedded resource is read in the dialect it declares (section 9.3.2) | in the draft of the schema holding the reference: a draft-07 document's `$ref` to `#/definitions/r/definitions/x` reads `{"prefixItems": [{"type": "integer"}]}` as draft-07 does, which admits `["a"]`, where `r` declares draft 2020-12 | in the draft `r` declares, which refuses it | the text reads one schema one way wherever it is named from, as jsonschema-rs does |
+| a draft 2020-12 `unevaluatedItems` around a schema of an older draft that writes a keyword of a later one | the inner schema is read in the dialect it declares (section 9.3.2), where the keyword is unknown | the items the keyword would evaluate in draft 2020-12 are evaluated: a draft-07 schema holding `{"unevaluatedItems": {}}` under the `allOf` of `{"unevaluatedItems": {"const": 1}}` leaves it no item, and `["a"]` is admitted | none are, and `["a"]` is refused | a keyword is read in one draft for what it asserts and for what it evaluates; jsonschema-rs reads the example as python-jsonschema does |
 | a draft 2019-09 `$recursiveRef` whose dynamic scope enters a resource without `$recursiveAnchor` between two with it | the outermost schema in the scope setting it (section 8.2.4.2.2) | the outermost of the resources setting it entered since the last one without it | the outermost schema in the scope setting it | the specification, and the draft 2020-12 release notes, whose `$dynamicRef` works the same way |
 
 ## The valgebra boundary

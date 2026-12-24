@@ -42,8 +42,9 @@ from its items.
 A schema whose guard reaches past the JSON values is met with them, once however many
 keywords do, and only where it is used as itself and no `type`, `enum` or `const` of its
 own pins the kind. The complement that is a `not` reaches past them too, and so does a
-branch of `allOf` or `anyOf` holding either: the schema applying it is met with them in
-its place (`Compiler.applied`), since the meet distributes over a union. Where `not`,
+branch of `allOf` or `anyOf`, or a `then` or an `else`, holding either: the schema applying
+it is met with them in its place (`Compiler.applied`), since the meet distributes over a
+union. Where `not`,
 `oneOf`, `if` and `contains` complement a schema, the complement reads its keywords' meet
 alone (`Compiler.compile_body`): it is met with a set inside the JSON values, where the
 two agree, and valgebra decides the complement of the bare meet where it declines that of
@@ -64,7 +65,7 @@ a meet holding the recursive universe.
 | `dependentRequired`, `dependentSchemas`, `dependencies` | "key absent, or the dependency holds"; `dependencies` holds an array of names or a subschema under each key, the two keywords it was split into |
 | `allOf`, `anyOf`, `not` | meet, union, complement within the JSON values; a branch beside its own `not` makes the meet empty and the union every value, [a predicate in it](#opaque-keywords) or none |
 | `oneOf` | each branch minus every other branch not proved disjoint from it, by what the two schemas say or else by valgebra |
-| `if`, `then`, `else` | `(if & then) | (~if & else)` |
+| `if`, `then`, `else` | `(if & then) | (~if & else)`, and `~if | then` or `if | else` where the other branch is left out |
 | `unevaluatedProperties`, `unevaluatedItems` | on each case of which in-place subschemas hold, the keys or items no keyword beside it nor holding subschema evaluates (draft 2020-12, section 11), read as the object group or the array of a prefix that leaves them to the subschema: an `anyOf` of more than four branches beside one, more than 64 cases, or a `$ref` reaching itself at one instance is refused |
 | `$ref` | resolved against the base URI it sits under, to a resource of the document and a JSON pointer or `$anchor` in it; compiled as a `recursive` fixpoint over its target |
 | `$dynamicRef`, `$dynamicAnchor` | a `$dynamicAnchor` names its schema object as an `$anchor` does; a `$dynamicRef` reads the dynamic scope only where its target sets a dynamic anchor of the fragment's name, and names the outermost schema object of the scope that sets one (draft 2020-12, sections 7.1 and 8.2.3.2). Where one schema object of every document sets that name, it is the `$ref` it resolves as; anywhere else the document compiles again keeping the scope, each schema object once per binding of the names its scope holds, and a target the scope chooses is a `recursive` fixpoint, which a reference reaching it again closes |

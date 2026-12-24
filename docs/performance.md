@@ -195,6 +195,12 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
   (`Compiler.escape`, `Compiler.applied`, `TestTheUniverseIsMetOnce`). `{"type": "object", "not":
   {"required": ["zz"]}}` over fifty objects of a hundred integers takes 668,000 instructions, and
   1,506,000 with the universe met in the `not`.
+- **An `if` with no `else` is a union of two sets**, `~if | then`, and one with no `then` is `if | else`
+  (`implies`, `test_a_branch_left_out_leaves_one_union`). Its three schemas are read as the branches of
+  an `anyOf` are, under the `type` around them and with the universe met once (`TestAConditional`).
+  An `allOf` of eight, each a `kind` told by a `const` and the key it requires, admits an object in
+  20,400 instructions and refuses one in 11,600, where each `if` written as its two halves over the
+  universe takes 37,500 and 25,900.
 - **A kind another set implies is not met again.** `items` compiles to a list whose every item is a
   JSON value, so the `array` a `type` names adds nothing to it, and an item is read once
   (`_implied`, `test_a_schema_of_one_kind_lies_inside_the_kind`). A `pattern` or a length holds

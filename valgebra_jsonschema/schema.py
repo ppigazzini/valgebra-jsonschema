@@ -69,7 +69,6 @@ from valgebra_jsonschema._valgebra import (
     each,
     exactly_one,
     fixed,
-    guard,
     has,
     implies,
     intersection,
@@ -414,8 +413,7 @@ def _body(parts: list[object]) -> Validator[Any]:
     """
     if len(parts) == 1 and isinstance(only := parts[0], Validator):
         return only
-    # valgebra's meet of none is `anything`.
-    return intersection(*parts)
+    return intersection(*parts) if parts else anything
 
 
 def _past_valgebras_limit(exc: ValueError) -> Unsupported:
@@ -1303,7 +1301,7 @@ class Compiler:
             return guarded
         # A refinement that is the whole kind leaves every value, which the union with the
         # kind's complement folds to and the one with the bare kind's does not.
-        return guard(kind if refined == kind else complemented, refined)
+        return implies(kind if refined == kind else complemented, refined)
 
     def escape(self) -> None:
         """Record that a keyword of the schema being compiled holds values outside JSON.
@@ -1430,10 +1428,10 @@ class Compiler:
     ) -> tuple[Validator[Any], Validator[Any]]:
         """Return ``schema``'s set and its body (`compile_body`), read in one pass.
 
-        A branch of a ``oneOf`` and the condition of an ``if`` are used whole and
-        complemented both; a pass for each would compile a ``oneOf`` nested ``d`` levels
-        down ``2**d`` times. A schema object of the document is read under its base URI, as
-        `compile` reads one, and ``among`` is `compile`'s.
+        A branch of a ``oneOf`` is used whole and complemented both; a pass for each would
+        compile a ``oneOf`` nested ``d`` levels down ``2**d`` times. A schema object of the
+        document is read under its base URI, as `compile` reads one, and ``among`` is
+        `compile`'s.
         """
         self._ignore(schema)
         if isinstance(schema, dict) and (built := self._at_once(schema)) is not None:
@@ -4215,7 +4213,7 @@ def _distinct_but(repeating: Validator[Any]) -> tuple[Validator[Any], Validator[
     """
     distinct = union(Annotated[list[Any], MaxLen(1)], opaque(list[Any], _unique))
     outside = complement(repeating)
-    guarded = intersection(guard(FAMILIES["array"][1], distinct), outside)
+    guarded = intersection(implies(FAMILIES["array"][1], distinct), outside)
     return intersection(distinct, outside), guarded
 
 
@@ -4494,13 +4492,15 @@ def _not(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
 def _if(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
     """Return ``(if & then) | (~if & else)`` (Attouche et al. 2022, §3.5).
 
+    The three apply to the instance itself, so each is read under the types around it, as a
+    branch of ``anyOf`` is, and the universe is met once for all of them (`Compiler.applied`).
     ``then`` and ``else`` with no ``if`` assert nothing.
     """
     if "if" not in s:
         return JSON
-    condition, body = c.compile_with_body(s["if"])
-    then, otherwise = c.compile(s.get("then", True)), c.compile(s.get("else", True))
-    return implies(condition, then, otherwise, complemented=body)
+    condition = c.compile_body(s["if"], c.confined)
+    then, otherwise = c.applied(s.get("then", True)), c.applied(s.get("else", True))
+    return implies(condition, then, otherwise)
 
 
 def _ref(c: Compiler, s: dict[str, Any]) -> Validator[Any]:

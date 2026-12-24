@@ -45,7 +45,6 @@ __all__ = [
     "each",
     "exactly_one",
     "fixed",
-    "guard",
     "has",
     "implies",
     "intersection",
@@ -59,30 +58,20 @@ __all__ = [
 NOT_BOOL = complement(bool)
 
 
-def implies(
-    condition: object,
-    then: object,
-    otherwise: object = anything,
-    *,
-    complemented: object | None = None,
-) -> Validator[Any]:
+def implies(condition: object, then: object, otherwise: object = anything) -> Validator[Any]:
     """Return ``(condition & then) | (~condition & otherwise)``: the conditional recipe.
 
-    ``complemented``, where given, is the set ``condition`` is complemented as: one that
-    agrees with it on every value ``otherwise`` holds, so the complement can leave out a meet
-    ``otherwise`` already carries.
+    Where a side is `anything` the other is not told which side it is: ``C | (~C & B)`` is
+    ``C | B``, in every Boolean algebra. The set is the same, with no complement of a set
+    beside the set. A keyword's scope is such a conditional: the values outside its kind, or
+    the refined ones.
     """
-    negated = complement(condition if complemented is None else complemented)
-    return union(intersection(condition, then), intersection(negated, otherwise))
-
-
-def guard(kind: object, refined: object) -> Validator[Any]:
-    """Return the values outside ``kind``, or the ``refined`` ones: a keyword's scope.
-
-    It is `implies` with nothing to say outside the kind, written as the union it reduces
-    to, which keeps the normal form one level shallower.
-    """
-    return union(complement(kind), refined)
+    outside = complement(condition)
+    if otherwise is anything:
+        return union(outside, then)
+    if then is anything:
+        return union(condition, otherwise)
+    return union(intersection(condition, then), intersection(outside, otherwise))
 
 
 #: The class name of the record `has` builds through a ``TypedDict``, which no set, repr or error

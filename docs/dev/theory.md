@@ -90,7 +90,8 @@ the others.** Some assertions are modified by the ones beside them and are group
 mapped to simpler operators (Attouche et al. 2022, §3.5). `additionalProperties` gives its schema to
 each key no `properties` names and no `patternProperties` matches, and each pattern gives its own to
 the keys it matches, so a key two patterns match takes both: a record a value schema, met. An `if`
-is `(if & then) | (~if & else)`. A `oneOf` is the union, over its branches, of each met with the
+is `(if & then) | (~if & else)`, and `~if | then` where no `else` is written, since `C | (~C & B)` is
+`C | B`. A `oneOf` is the union, over its branches, of each met with the
 complements of the others. A `propertyNames` refuses an object holding a key its schema refuses,
 which is a clause over the keys where the schema is words or a list of names. `dependencies`, and the
 two keywords it was split into, ask for their names or their subschema where the object holds the
@@ -102,7 +103,7 @@ valgebra, which leaves the set as it is.
 
 IMPLEMENTED-BY: schema.py::_object, schema.py::_object_by_each, schema.py::_if, schema.py::_property_names, schema.py::_dependent, schema.py::_items, _valgebra.py::exactly_one
 
-HELD-BY: test_a_required_key_outside_properties_takes_the_additional_schema, test_what_a_text_tells_of_schemas_drawn_at_random_holds_of_their_sets, test_a_one_of_is_one_set_whether_or_not_its_text_is_read, test_a_key_takes_each_schema_the_keywords_give_it_by_records_and_by_cells, test_a_one_of_whose_branches_meet_holds_a_value_in_exactly_one, test_a_one_of_whose_branches_are_disjoint_is_their_union, test_property_names_spelled_out_are_the_keys_of_a_closed_record, test_property_names_of_any_other_schema_are_checked_key_by_key, test_dependencies_assert_what_the_two_keywords_it_was_split_into_do, test_membership_agrees_with_the_jsonschema_package_on_random_schemas, test_every_case_the_compiler_accepts_gets_the_specified_verdict
+HELD-BY: test_a_required_key_outside_properties_takes_the_additional_schema, test_a_value_passes_the_branch_its_condition_picks, test_a_branch_left_out_leaves_one_union, test_what_a_text_tells_of_schemas_drawn_at_random_holds_of_their_sets, test_a_one_of_is_one_set_whether_or_not_its_text_is_read, test_a_key_takes_each_schema_the_keywords_give_it_by_records_and_by_cells, test_a_one_of_whose_branches_meet_holds_a_value_in_exactly_one, test_a_one_of_whose_branches_are_disjoint_is_their_union, test_property_names_spelled_out_are_the_keys_of_a_closed_record, test_property_names_of_any_other_schema_are_checked_key_by_key, test_dependencies_assert_what_the_two_keywords_it_was_split_into_do, test_membership_agrees_with_the_jsonschema_package_on_random_schemas, test_every_case_the_compiler_accepts_gets_the_specified_verdict
 
 **The keys are split by the patterns they match.** The characteristic pattern of a set of patterns is
 the strings every one of them matches and none of the others does (Attouche et al. 2022, Def. 8), so

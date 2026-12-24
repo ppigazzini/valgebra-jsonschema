@@ -40,6 +40,13 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   the shorter text, `a string matching '[\x{61}-\x{66}]{2}'` for `^[a-f]{2}$`, and
   `Compiler.reworded` names the schema's as before.
 
+- The schemas of an `if`, a `then` and an `else` are read under the `type` of the schema holding them,
+  and an `if` with one branch is a union of two sets. `{"type": "object", "allOf": […]}` over eight
+  conditionals, each a `kind` told by a `const` and the key it requires, admits an object in 20,400
+  instructions, where 0.0.17 takes 36,700, refuses one in 11,600, where it takes 25,200, and compiles
+  in 1.50 million, where it takes 2.03. A conditional every value passes is proved to hold them all in
+  more places: `{"if": {"const": "a"}, "then": {"minProperties": 1}}` as a property leaves the property
+  open. The values admitted are the same.
 - The strings of a `const` or an `enum` are one pattern, which matches each of them and no other text,
   so a `const` and the `pattern` of its text are one set: `{"type": "string", "pattern": "^[sml]$"}` is
   `subset` of `{"enum": ["s", "m", "l"]}`, where 0.0.17 answers `not_subset`, and the branches of an

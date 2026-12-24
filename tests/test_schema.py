@@ -42,7 +42,7 @@ from valgebra_jsonschema import (
     spellings,
 )
 from valgebra_jsonschema import schema as schema_module
-from valgebra_jsonschema._valgebra import Asked, _meets, has, implies
+from valgebra_jsonschema._valgebra import Asked, _meets, has
 from valgebra_jsonschema.errors import Unsupported
 from valgebra_jsonschema.patterns import ecma
 from valgebra_jsonschema.schema import (
@@ -2303,25 +2303,81 @@ def _kind(value: object) -> type:
     return float if type(value) is int else type(value)
 
 
-def test_a_condition_is_complemented_without_the_universe(monkeypatch):
-    # Every number under 2 passes the `else`, and every other value the `then`.
-    schema = {"if": {"minimum": 2}, "then": True, "else": {"minProperties": 2}}
-    assert compile_schema(True).relation_to(compile_schema(schema)) == "subset"
-    # The two sets of a condition agree on every JSON value, so sets that agree on none tell
-    # which of them the conditional is met with and which it complements.
-    whole, body = Validator(int), Validator(str)
-    compiler = Compiler({})
-    monkeypatch.setattr(Compiler, "compile_with_body", lambda *_: (whole, body))
-    met = schema_module._if(compiler, {"if": {}, "else": False})
-    assert [met.is_valid(value) for value in (1, "a", None)] == [True, False, False]
-    complemented = schema_module._if(compiler, {"if": {}, "then": False})
-    assert [complemented.is_valid(value) for value in (1, "a", None)] == [True, False, True]
+class TestAConditional:
+    """An ``if`` is one union, its three schemas read under the ``type`` around them."""
 
+    @pytest.mark.parametrize(
+        "schema",
+        [
+            {"if": {"minimum": 2}, "then": True, "else": {"minProperties": 2}},
+            {"if": {"minProperties": 2}, "then": {"minProperties": 1}},
+            {"if": {"type": "string"}},
+            {"if": {"minLength": 1}, "else": {"minProperties": 1}},
+        ],
+    )
+    def test_one_that_every_value_passes_is_the_universe(self, schema):
+        assert compile_schema(True).relation_to(compile_schema(schema)) == "subset"
 
-def test_a_conditional_complements_its_condition_where_no_other_set_is_named():
-    alone, beside = implies(int, str), implies(int, str, complemented=bytes)
-    for value, held in (("a", (True, True)), (b"a", (True, False)), (1, (False, True))):
-        assert (alone.is_valid(value), beside.is_valid(value)) == held
+    @pytest.mark.parametrize(
+        "schema",
+        [
+            {"if": {"type": "string"}},
+            {"if": {"const": "a"}, "then": {"minProperties": 1}},
+            {"if": {"minLength": 1}, "else": {"minProperties": 1}},
+        ],
+    )
+    def test_one_that_every_value_of_a_field_passes_leaves_the_field_open(self, schema):
+        fields = compile_schema({"type": "object", "properties": {"k": schema}})
+        assert OBJECT.relation_to(fields) == "subset"
+
+    def test_a_branch_left_out_leaves_one_union(self):
+        condition, held = Validator({"k": str, str: JSON}), Validator({"x": int, str: JSON})
+        asks = {"properties": {"k": {"type": "string"}}, "required": ["k"]}
+        wants = {"properties": {"x": {"type": "integer"}}, "required": ["x"]}
+        held = compile_schema({"type": "object", **wants})
+        assert compile_schema({"type": "object", **asks}) == condition
+        for schema, union_of_them in (
+            ({"if": asks, "then": wants}, union(complement(condition), held)),
+            ({"if": asks, "else": wants}, union(condition, held)),
+            (
+                {"if": asks, "then": wants, "else": {"maxProperties": 1}},
+                union(
+                    intersection(condition, held),
+                    intersection(complement(condition), Annotated[dict[str, Any], MaxLen(1)]),
+                ),
+            ),
+        ):
+            assert compile_schema({"type": "object", **schema}) == intersection(
+                OBJECT, union_of_them
+            )
+
+    @pytest.mark.parametrize("seed", range(4))
+    def test_a_value_passes_the_branch_its_condition_picks(self, seed):
+        rng = random.Random(seed)
+        parts: list[Any] = [
+            {"type": "string"},
+            {"const": "a"},
+            {"minimum": 1},
+            {"minLength": 2},
+            {"required": ["k"]},
+            {"properties": {"k": {"const": "a"}}, "required": ["k"]},
+            {"not": {"required": ["x"]}},
+            True,
+            False,
+        ]
+        values = [None, True, 0, 1, 1.5, "a", "ab", [], ["a"], {}, {"k": "a"}, {"k": 1, "x": 1}]
+        for _ in range(40):
+            schema = {word: rng.choice(parts) for word in ("if", "then", "else")}
+            if rng.random() < 0.5:
+                del schema[rng.choice(["then", "else"])]
+            typed = rng.choice([{}, {"type": "object"}, {"type": ["string", "null"]}])
+            asked, whole = compile_schema(schema["if"]), compile_schema({**typed, **schema})
+            kinds = compile_schema(typed)
+            for value in values:
+                picked = schema.get("then" if asked.is_valid(value) else "else", True)
+                held = kinds.is_valid(value) and compile_schema(picked).is_valid(value)
+                assert whole.is_valid(value) is held, (schema, typed, value)
+            assert not whole.is_valid((1,))
 
 
 class TestACountOverItsOwnDefinition:

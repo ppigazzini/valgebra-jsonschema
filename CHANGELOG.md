@@ -6,6 +6,17 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.0.18] - 2026-12-24
+
+A release of cheaper checks, and of a choice of strings read as one set however it is written. The
+branches of a schema and its conditionals are read under the `type` around them, and the lengths and
+the pattern of a kind in one test. The strings a `const` or an `enum` lists are one pattern, so an
+`enum`, an `anyOf` of `const`s and a `pattern` of the same texts are one set, and a member of a
+`StrEnum` is the text it holds. Of 6312 questions between a schema and its edit one is undecided,
+where 26 are on 0.0.17. It asks valgebra 0.0.43, beside which 0.0.17 fails on some schemas, so the two
+are upgraded together. Each count below is of instructions, read on CPython 3.15 beside 0.0.17 on
+valgebra 0.0.42.
+
 ### Changed
 
 - The least valgebra is 0.0.43, whose relations search for a value of one schema outside the other.
@@ -938,7 +949,8 @@ A release of the user guide, with no change to the compiler: every schema compil
   records. Of the containment test suite's 10890 questions, 7048 are proven, 3560 refuted,
   246 undecided and 36 refused.
 
-[Unreleased]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.17...HEAD
+[Unreleased]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.18...HEAD
+[0.0.18]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.17...v0.0.18
 [0.0.17]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.16...v0.0.17
 [0.0.16]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.15...v0.0.16
 [0.0.15]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.14...v0.0.15

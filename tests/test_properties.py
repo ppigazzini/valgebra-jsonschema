@@ -514,15 +514,107 @@ def test_a_value_s_key_is_equal_to_its_equals_alone(value):
         assert unique.is_valid(["z", value, 9, other]) != same, other
 
 
+class _Word(str):
+    """A text whose own methods lie of it: equal to every other, before it, and of no character."""
+
+    __slots__ = ()
+    __hash__ = str.__hash__
+
+    def __eq__(self, _other: object) -> bool:
+        return True
+
+    def __lt__(self, _other: object) -> bool:
+        return True
+
+    def __iter__(self):
+        return iter("")
+
+    def __str__(self) -> str:
+        return "?"
+
+
+#: What a dialect may read as more than itself, and characters that do not print or take two
+#: units in UTF-16.
+_CHARACTERS = [
+    *"ab-\\.+*?()|[]{}^$/#&~ '\"",
+    "\n",
+    "\x00",
+    "\x7f",
+    "\xa0",
+    "\u2028",
+    "é",
+    "e\u0301",
+    "😀",
+]
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_a_list_of_strings_holds_each_text_it_lists_and_no_other(seed):
+    rng = random.Random(seed)
+    for _ in range(60):
+        drawn = ["".join(rng.choices(_CHARACTERS, k=rng.randrange(4))) for _ in range(12)]
+        listed = drawn[: rng.randrange(1, 7)]
+        asked = [*drawn, *(a + b for a, b in itertools.pairwise(drawn))]
+        for schema in ({"enum": listed}, {"enum": [None, *listed, 1]}, {"const": listed[0]}):
+            s = compile_schema(schema)
+            texts = schema.get("enum", listed[:1])
+            for text in asked:
+                held = text in texts
+                assert s.is_valid(text) is held, (schema, text)
+                assert s.is_valid(_Word(text)) is held, (schema, text)
+                assert s.is_valid_json(json.dumps(text)) is held, (schema, text)
+        # What a caller lists as an instance of a subclass is the text it holds.
+        assert compile_schema({"enum": [*map(_Word, listed)]}) == compile_schema({"enum": listed})
+
+
+@pytest.mark.parametrize(
+    ("pattern", "listed", "relation", "converse"),
+    [
+        ({"pattern": "^kitchen", "maxLength": 7}, ["kitchen", "hall"], "subset", "not_subset"),
+        ({"pattern": "^a$"}, ["a"], "subset", "subset"),
+        ({"pattern": "^[sml]$"}, ["l", "m", "s"], "subset", "subset"),
+        ({"pattern": "^room[0-3]$"}, [f"room{n}" for n in range(8)], "subset", "not_subset"),
+        ({"pattern": "^[a-z]$"}, ["a", "b"], "not_subset", "subset"),
+    ],
+)
+def test_a_pattern_few_strings_match_lies_inside_the_enum_of_them(
+    pattern, listed, relation, converse
+):
+    matched, constants = {"type": "string", **pattern}, {"enum": listed}
+    # The two are read alike inside a value: a field, an item and a constant holding it.
+    for hold in (
+        lambda s: s,
+        lambda s: {"type": "object", "properties": {"k": s}, "required": ["k"]},
+        lambda s: {"type": "array", "items": s},
+    ):
+        one, other = compile_schema(hold(matched)), compile_schema(hold(constants))
+        assert one.relation_to(other) == relation
+        assert other.relation_to(one) == converse
+    inside = compile_schema({"const": {"k": [listed[0]]}})
+    record = {"type": "object", "properties": {"k": {"type": "array", "items": matched}}}
+    assert inside.relation_to(compile_schema(record)) == "subset"
+
+
+@pytest.mark.parametrize("keyword", ["anyOf", "oneOf"])
+def test_a_record_told_by_a_constant_is_told_by_the_text_of_an_instance(keyword):
+    def told(tag: str) -> dict[str, Any]:
+        fields = {"kind": {"const": tag}, "n": {"type": "integer"}}
+        return {"type": "object", "properties": fields, "required": ["kind", "n"]}
+
+    s = compile_schema({keyword: [told(tag) for tag in ("circle", "square", "line")]})
+    for kind, held in (("square", True), ("oval", False)):
+        assert s.is_valid({"kind": kind, "n": 1}) is held
+        assert s.is_valid({"kind": _Word(kind), "n": 1}) is held
+
+
 @pytest.mark.parametrize(
     ("base", "value", "ranged"),
     [
-        (str, "a", {"type": "string", "pattern": "^(a|b)$"}),
         (int, 1, {"type": "integer", "minimum": 1, "maximum": 2}),
         (float, 1.5, {"type": "number", "minimum": 1.5, "maximum": 1.5}),
     ],
 )
-def test_a_constant_admits_no_instance_of_a_subclass(base, value, ranged):
+def test_a_number_constant_admits_no_instance_of_a_subclass(base, value, ranged):
     """The keyword a subclass's instance passes is `not_subset` of an ``enum`` of its values."""
     of_a_subclass = type("Sub", (base,), {})(value)
     keyword = compile_schema(ranged)
@@ -533,6 +625,19 @@ def test_a_constant_admits_no_instance_of_a_subclass(base, value, ranged):
         assert listed.is_valid(value)
         assert not listed.is_valid(of_a_subclass)
         assert keyword.relation_to(listed) == "not_subset"
+
+
+def test_a_string_that_is_no_unicode_text_is_the_constant_of_it():
+    # `json.loads` reads a lone surrogate, which no pattern of valgebra's matches.
+    lone = json.loads('"\\ud800"')
+    for schema in ({"const": lone}, {"enum": [lone, "a"]}, {"enum": [lone, "é", None]}):
+        s = compile_schema(schema)
+        listed = schema.get("enum", [lone])
+        assert all(s.is_valid(value) for value in listed)
+        assert not any(s.is_valid(value) for value in (lone * 2, "\udc00", _Word(lone), "?"))
+    compiler = Compiler({"const": lone})
+    compiler.compile(compiler.root)
+    assert compiler.patterns == {}
 
 
 def test_a_text_of_a_subclass_is_the_text_it_holds():

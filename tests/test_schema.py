@@ -1,4 +1,5 @@
 import contextlib
+import enum
 import functools
 import gc
 import itertools
@@ -82,31 +83,46 @@ class TestSemantics:
         assert one.is_valid(1.0)
         assert not one.is_valid(True)
 
-    def test_an_enum_of_strings_is_one_literal_of_them(self, monkeypatch):
-        """An enum of strings alone builds one set of them, the union of each one's: no string's
-        own set is built, and any other enum, the empty one included, builds each value's."""
-        built: list[object] = []
-        literal_set, strings_set = schema_module._literal_set, schema_module._strings_set
-
-        def counted(value):
-            built.append(value)
-            return literal_set(value)
-
-        def strings(values):
-            built.append(values)
-            return strings_set(values)
-
-        monkeypatch.setattr(schema_module, "_literal_set", counted)
-        monkeypatch.setattr(schema_module, "_strings_set", strings)
+    def test_an_enum_of_strings_is_one_pattern_of_them(self):
+        """The strings of an enum are one pattern, whatever stands beside them, and no string's
+        order or repetition parts two enums of the same strings."""
         words = compile_schema({"enum": ["b", "a", "b"]})
-        assert built == [("b", "a", "b")]
-        assert words == union(*(literal_set(v) for v in "ab"))
-        assert [words.is_valid(v) for v in ("a", "b", "c", 1)] == [True, True, False, False]
-        mixed = compile_schema({"enum": ["a", None]})
-        assert built == [("b", "a", "b"), "a", None]
-        assert mixed == union(literal_set("a"), literal_set(None))
+        assert words == Validator(Annotated[str, Regex("a|b")])
+        assert words == compile_schema({"enum": ["a", "b"]})
+        assert [words.is_valid(v) for v in ("a", "b", "c", "ab", "", 1)] == [True, True] + [
+            False
+        ] * 4
+        mixed = compile_schema({"enum": ["b", None, 1, "a"]})
+        assert mixed == union(words, None, compile_schema({"const": 1}))
         assert compile_schema({"enum": []}).is_empty()
-        assert len(built) == 3
+
+    @pytest.mark.parametrize("keyword", ["anyOf", "oneOf"])
+    def test_a_choice_of_constants_described_one_by_one_is_the_enum_of_them(self, keyword):
+        branches = [{"const": "b", "title": "B"}, {"enum": ["a", "c"], "description": "d"}]
+        listed = compile_schema({"enum": ["a", "b", "c"]})
+        assert compile_schema({keyword: branches}) == listed
+        typed = compile_schema({"type": "string", keyword: branches})
+        assert typed == compile_schema({"type": "string", "enum": ["c", "b", "a"]})
+
+    @pytest.mark.parametrize(
+        ("branch", "inside", "outside"),
+        [
+            # An assertion beside the listed strings refuses some, so the text is not the set.
+            ({"enum": ["a", "abc"], "maxLength": 1}, ("a", "x"), ("abc",)),
+            ({"const": "a", "enum": ["abc"]}, ("x",), ("a", "abc")),
+            # No string alone: a value of another kind, none, and a schema listing none.
+            ({"enum": ["a", 1]}, ("a", 1, "x"), ("1",)),
+            ({"enum": []}, ("x",), ("a", "")),
+            ({"minLength": 2}, ("ab", "x", 1), ("a",)),
+            (True, ("a", "x", None), ()),
+        ],
+    )
+    def test_a_choice_whose_branch_is_no_list_of_strings_is_the_union(
+        self, branch, inside, outside
+    ):
+        s = compile_schema({"anyOf": [{"const": "x"}, branch]})
+        assert all(s.is_valid(v) for v in inside)
+        assert not any(s.is_valid(v) for v in outside)
 
     def test_pattern_searches_rather_than_matching_the_whole_string(self):
         assert compile_schema({"pattern": "b+"}).is_valid("abbbc")
@@ -4588,6 +4604,12 @@ class TestPatternText:
         assert "Regex('[\\\\x{61}-\\\\x{7A}]+')" in repr(ahead)
 
 
+class _Unit(enum.StrEnum):
+    """Texts whose `repr` names the member, not the text alone."""
+
+    LOW = "low"
+
+
 class TestPatternWording:
     def test_a_pattern_spelling_a_lookahead_in_a_class_is_named_in_the_schemas_text(self):
         # `[(?=]` holds the three characters, no lookahead: one text valgebra matches whole.
@@ -4652,15 +4674,75 @@ class TestPatternWording:
         compiler, failure = _failed(schema, value)
         assert compiler.reworded(failure) == failure
 
-    def test_a_literal_holding_the_text_valgebra_was_given_keeps_it(self):
+    @pytest.mark.parametrize(
+        ("schema", "value", "expected"),
+        [
+            ({"const": "kitchen"}, "hall", "the literal 'kitchen'"),
+            (
+                {"enum": ["low", "high", "low"]},
+                "x",
+                "one of: the literal 'low', the literal 'high'",
+            ),
+            ({"const": "a|b.c"}, "a", "the literal 'a|b.c'"),
+            ({"const": _Unit.LOW}, "x", "the literal 'low'"),
+            ({"enum": [_Unit.LOW, "high"]}, "x", "one of: the literal 'low', the literal 'high'"),
+            ({"enum": [{"k": "low"}]}, {"k": "x"}, "the literal 'low'"),
+            ({"enum": ["high", {"k": "low"}]}, {"k": "x"}, "the literal 'low'"),
+            ({"const": ["a", {"k": "it's"}]}, ["a", {"k": "x"}], """the literal "it's\""""),
+            (
+                {"enum": ["low", None, "high"]},
+                "x",
+                "one of: None, the literal 'low', the literal 'high'",
+            ),
+            (
+                {"oneOf": [{"const": "b", "title": "B"}, {"const": "a", "title": "A"}]},
+                "x",
+                "one of: the literal 'b', the literal 'a'",
+            ),
+        ],
+    )
+    def test_a_failed_constant_is_named_by_the_strings_the_schema_lists(
+        self, schema, value, expected
+    ):
+        compiler, failure = _failed(schema, value)
+        named = compiler.reworded(failure)
+        assert named["expected"] == expected
+        message = named["message"]
+        assert isinstance(message, str)
+        assert f"expected {expected}, got " in message
+
+    def test_a_character_that_does_not_print_is_its_code_point_in_the_pattern(self):
+        text, body = "a\n\u200b\u00e9", "a\\x{A}\\x{200B}\u00e9"
+        compiler, failure = _failed({"const": text}, "x")
+        assert compiler.patterns == {body: {(text,)}}
+        assert failure["expected"] == f"a string matching {body!r}"
+
+    def test_a_long_list_is_named_as_far_as_valgebra_names_a_union(self):
+        for count, more in ((64, ""), (65, ", ...")):
+            compiler, failure = _failed({"enum": [f"w{i}" for i in range(count)]}, "x")
+            named = compiler.reworded(failure)["expected"]
+            listed = ", ".join(f"the literal 'w{i}'" for i in range(64))
+            assert named == f"one of: {listed}{more}"
+            union_of_them = Validator(schema_module._literal(tuple(range(count))))
+            with pytest.raises(ValidationError) as caught:
+                union_of_them.validate("x")
+            assert str(caught.value.errors[0]["expected"]).endswith(more or "the literal 63")
+
+    def test_a_constant_spelling_the_text_of_a_pattern_is_named_by_its_own(self):
         body = "a+(?s:.*)"
         schema = {"type": "string", "anyOf": [{"pattern": "^a+"}, {"const": body}]}
         compiler, failure = _failed(schema, "b")
-        assert compiler.patterns == {body: {"^a+"}}
+        assert compiler.patterns == {body: {"^a+"}, r"a\+\(\?s:\.\*\)": {(body,)}}
         named = compiler.reworded(failure)["expected"]
         assert isinstance(named, str)
         assert f"the literal {body!r}" in named
         assert "a string matching '^a+'" in named
+
+    def test_a_text_a_pattern_and_a_constant_share_is_named_as_valgebra_gave_it(self):
+        schema = {"anyOf": [{"type": "string", "pattern": "^red$"}, {"const": "red"}]}
+        compiler, failure = _failed(schema, "x")
+        assert compiler.patterns == {"red": {"^red$", ("red",)}}
+        assert compiler.reworded(failure) == failure
 
     def test_the_value_is_never_renamed(self):
         schema = {"type": "string", "pattern": "^a$"}
@@ -6349,11 +6431,16 @@ class TestNodeBudget:
                 "its enum of 100000 values spans 100001 nodes or more",
             ),
             ({"const": list(range(60_000))}, "its const spans 100002 nodes or more"),
-            # Two values are a union: one node over the strings they hold.
-            ({"enum": [["x"] * 50_000] * 2}, "its enum of 2 values spans 100001 nodes or more"),
-            # A string spells one node, a value of an object as of an array.
+            # Two values are a union: one node over the numbers they hold.
+            ({"enum": [[0.5] * 50_000] * 2}, "its enum of 2 values spans 100001 nodes or more"),
+            # A string inside a value is a pattern of three, in an object as in an array.
             (
-                {"const": {str(i): "x" for i in range(100_001)}},
+                {"const": {str(i): "x" for i in range(33_334)}},
+                "its const spans 100002 nodes or more",
+            ),
+            # One that is no Unicode text is a constant of one.
+            (
+                {"const": ["\ud800"] * 100_001},
                 "its const spans 100001 nodes or more",
             ),
         ],
@@ -6370,21 +6457,34 @@ class TestNodeBudget:
         assert built == []
 
     def test_one_listed_value_at_the_budget_is_built(self, monkeypatch: pytest.MonkeyPatch):
-        # One value is no union: the 100,000 strings it holds span 100,000 nodes, the limit.
+        # One value is no union: the 100,000 fractions it holds span 100,000 nodes, the limit.
         built: list[object] = []
-        monkeypatch.setattr(schema_module, "_constant", built.append)
-        value = ["x"] * 100_000
+        monkeypatch.setattr(schema_module, "_constant", lambda value, _: built.append(value))
+        value = [0.5] * 100_000
         compile_schema({"enum": [value]})
         assert built == [value]
 
+    def test_the_strings_of_an_enum_are_one_pattern_however_many(self):
+        # A hundred thousand strings are one pattern of three nodes; one inside an array is its own.
+        listed = [f"w{i}" for i in range(100_000)]
+        s = compile_schema({"enum": listed})
+        assert s.is_valid("w99999")
+        assert not s.is_valid("w100000")
+        schema_module._within_budget([*listed, *([0.5] * 99_996)], union=True, what="its enum")
+        with pytest.raises(Unsupported, match="100001 nodes or more"):
+            schema_module._within_budget([*listed, *([0.5] * 99_997)], union=True, what="its enum")
+        schema_module._within_budget([["x"] * 33_333], union=False, what="its const")
+
     def test_a_count_past_the_bound_is_read_exactly(self):
-        # Counted at two nodes each, 50,000 fractions pass the limit; each spells one, so the
+        # Counted at three nodes each, 50,000 fractions pass the limit; each spells one, so the
         # 50,001 nodes they span are held, and the bound refuses nothing the count holds.
         fractions = [i + 0.5 for i in range(50_000)]
         schema_module._within_budget(fractions, union=True, what="its enum of 50000 values")
         assert schema_module._bounded(["mug", "box"], union=True)
-        assert schema_module._bounded([list(range(50_000))], union=False)
-        assert not schema_module._bounded([list(range(50_001))], union=False)
+        assert schema_module._bounded([0.5] * 33_333, union=True)
+        assert not schema_module._bounded([0.5] * 33_334, union=False)
+        assert schema_module._bounded([[0.5] * 33_333], union=True)
+        assert not schema_module._bounded([[0.5] * 33_334], union=False)
         with pytest.raises(Unsupported, match="100001 nodes or more"):
             schema_module._within_budget(list(range(50_000)), union=True, what="its enum")
 

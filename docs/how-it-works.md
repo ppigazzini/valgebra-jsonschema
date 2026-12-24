@@ -56,8 +56,9 @@ flowchart TD
   comparisons lie meets a bound where its number does, and a `dict` subclass is checked by what
   it stores and not by what its `__getitem__` returns. [An opaque
   keyword](compiler.md#opaque-keywords) is checked by a function, which calls the instance's own
-  methods. A `const` or an `enum` of a text or a number admits no instance of a subclass: a member
-  of a `StrEnum` passes the `pattern` its text matches, and no `enum` of that text. A value from
+  methods. A `const` or an `enum` reads a string by its text, as `pattern` does, so a member of a
+  `StrEnum` passes both. It reads a number as the exact `int` or `float`: a member of an
+  `IntEnum` passes the `minimum` its number meets, and no `enum` of that number. A value from
   another source is checked as the JSON its text is, and the value used is the one that text
   parses to.
 

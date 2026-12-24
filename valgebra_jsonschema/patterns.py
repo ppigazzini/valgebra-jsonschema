@@ -5,10 +5,11 @@ JSON Schema's ``pattern`` and ``patternProperties`` hold ECMA-262 regular expres
 the strings a pattern finds a match in, ``(?s:.*)(?:p)(?s:.*)``, or ``p`` alone between its anchors
 (`_found`), after `ecma` reads ``p`` by ECMA-262's grammar under the ``u`` flag and writes it back
 with nothing valgebra's engine reads otherwise. Two shapes of lookahead, which the engine holds
-none of, are read as the sets they denote.
+none of, are read as the sets they denote. `words` writes the pattern that matches a list of
+strings and no other.
 
 The module reads the pattern language and nothing else: it knows no keyword, and the compiler
-reaches it through `search` alone. A construct it cannot read with ECMA-262's meaning raises
+reaches it through those two alone. A construct it cannot read with ECMA-262's meaning raises
 `Unsupported`, since one read in another dialect's sense would admit strings the schema refuses.
 """
 
@@ -17,7 +18,7 @@ from __future__ import annotations
 import functools
 import itertools
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Annotated, Any, TypeAlias
 
 from valgebra_jsonschema._valgebra import Regex, Validator, complement, intersection
@@ -79,6 +80,10 @@ _SCRIPT = re.compile(r"(?:Script|sc|Script_Extensions|scx)=[A-Z][a-z]+(?:_[A-Z][
 _HEX = frozenset("0123456789abcdefABCDEF")
 _QUANTIFIER = re.compile(r"\{([0-9]+)(,([0-9]*))?\}")
 _GROUP = re.compile(r"\(\?(?::|=|!|<=|<!|<[A-Za-z_$][A-Za-z0-9_$]*>)")
+
+#: What a schema writes for each text valgebra is given, by the text: a pattern, or the strings a
+#: ``const`` or an ``enum`` lists.
+Written: TypeAlias = dict[str, set[str | tuple[str, ...]]]
 
 #: A pattern atom: a code point, a set of code point ranges, or a property escape.
 _Atom: TypeAlias = int | tuple[tuple[int, int], ...] | str
@@ -329,7 +334,33 @@ def _class_atom(pattern: str, i: int) -> tuple[_Atom, int]:
     return ord(pattern[i]), i + 1
 
 
-def search(pattern: str, written: dict[str, set[str]] | None = None) -> Validator[Any]:
+#: Each character valgebra's dialect reads as more than itself, after the backslash that makes
+#: it the character.
+_ESCAPED = {ord(ch): f"\\{ch}" for ch in _SYNTAX - {"/"}}
+
+
+def words(listed: Iterable[str]) -> str:
+    """Return the text that matches each string of ``listed`` whole, and no other string.
+
+    It is one text for every list of the same strings: valgebra compares two patterns by their
+    texts, and lists the strings of one from it, to look a value up in a table of them. No
+    string of the list holds a lone surrogate, which no pattern of valgebra's holds.
+    """
+    return "|".join(map(_word, sorted(set(listed))))
+
+
+def _word(text: str) -> str:
+    """Return the text that matches ``text`` alone, each character that prints as itself.
+
+    A failure names the pattern it was refused by, so a caller reads the string there.
+    """
+    written = text.translate(_ESCAPED)
+    if written.isprintable():
+        return written
+    return "".join(ch if ch.isprintable() else _point(ord(ch)) for ch in written)
+
+
+def search(pattern: str, written: Written | None = None) -> Validator[Any]:
     """Return the strings ``pattern`` finds a match in, as ECMA-262's ``test`` does.
 
     valgebra's engine holds no lookaround, and two shapes of one are read as the sets they
@@ -373,7 +404,7 @@ def search(pattern: str, written: dict[str, set[str]] | None = None) -> Validato
         raise Unsupported(msg) from refused
 
 
-def _one_text(pattern: str, written: dict[str, set[str]] | None) -> Validator[Any]:
+def _one_text(pattern: str, written: Written | None) -> Validator[Any]:
     """Return the strings ``pattern`` finds a match in, its text recorded in ``written``."""
     body = _text(pattern)
     if written is not None:

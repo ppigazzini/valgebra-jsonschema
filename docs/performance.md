@@ -231,9 +231,11 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
   `test_the_set_of_unique_items_is_built_once_for_the_values_items_names`). `sarif-2.1.0.json`,
   which holds 97 `uniqueItems`, compiles in 126 million instructions, and 130 with the second built
   each time.
-- **An `enum` of strings is one `Literal`**, where the union of each string's set has the same
-  normal form (`_strings_set`, `test_an_enum_of_strings_is_one_literal_of_them`). Eight strings
-  take a fifth of the time.
+- **An `enum` of strings is one pattern of them**, which valgebra looks a value up in as it does in
+  a table (`_strings_set`, `patterns.words`, `test_an_enum_of_strings_is_one_pattern_of_them`).
+  Eight strings compile in 320,000 instructions, and 774,000 with a pattern each; a check takes
+  1,080 either way, and as many for five hundred. The text lists them sorted, so one list of
+  strings is one set whatever its order, and a set asked again is one asked before.
 - **A meet or a union of one set is that set** (`_body`, `_type`). valgebra copies a lone operand,
   and most schema objects hold one keyword. The sample compiles in 742 million instructions, and
   788 with the copies.
@@ -400,5 +402,8 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
   that finds it, 12% of `below` there, and costs every document that duplicates an anchor.
 - **Record splits alone for `patternProperties`**, with no cells for a few patterns. A check against
   one or two patterns takes twice as long, and five of 16,624 relations are lost.
+- **A number constant as the range from it to itself**, which would hold what `minimum` and `maximum`
+  of it hold. valgebra looks a constant up in a table and reads ranges one at a time: an `enum` of
+  500 integers admits its last in 870 instructions, and in 505,000 as ranges.
 - **A typed number without its kind**, which its bounds imply. A float takes 14% fewer instructions
   and a refused string 12% more, and fifteen of 6,000 drawn pairs lose their answer.

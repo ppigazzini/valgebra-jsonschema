@@ -52,7 +52,7 @@ a meet holding the recursive universe.
 | keyword | set |
 |---|---|
 | `type` | union of kinds; `integer` is an `int` that is not a `bool`, or a `float` that is a multiple of 1 |
-| `enum`, `const` | union of the constants under JSON equality: `1` and `1.0` are one number, `true` is not `1`; arrays and objects compare structurally |
+| `enum`, `const` | union of the constants under JSON equality: `1` and `1.0` are one number, `true` is not `1`; the strings are one pattern, which matches each of them and no other text; arrays and objects compare structurally |
 | `minimum`, `maximum`, `exclusive*` | bound refinements on `int` and `float`, the bounds of one object read as one interval a kind; an integral float bound is its integer, so `0` and `0.0` build one bound and word an error alike |
 | `multipleOf` | an integral step up to `2**53`, and a step in halves, is valgebra's `MultipleOf`; the integral multiples of any other fraction `p/q` are the multiples of `p`, and the rest are opaque, checked in exact rational arithmetic, as are the multiples of a step past `2**53`, which no float equals |
 | `minLength`, `maxLength` | length refinements, in code points |
@@ -250,8 +250,11 @@ valgebra matches a `pattern` in its own dialect, whole: the compiler writes what
 for in, as ECMA-262's `test` searches, and each class atom as a code point, so a failure names that
 text, `a string matching '[\\x{61}-\\x{66}]{2}'` for `^[a-f]{2}$` and
 `a string matching '(?s:.*)ab(?s:.*)'` for `ab`.
+The strings of a `const` or an `enum` are one pattern too, which reads as the strings themselves:
+`a string matching 'celsius|fahrenheit'`.
 `Compiler.reworded` returns a failure with each pattern this compiler wrote named in the schema's
-text, in `expected` and in `message`; `Compiler.patterns` holds the texts.
+text, and those strings as constants, `one of: the literal 'celsius', the literal 'fahrenheit'`, in
+`expected` and in `message`; `Compiler.patterns` holds what the schema writes for each text.
 
 ```python
 from valgebra import ValidationError
@@ -271,7 +274,7 @@ except ValidationError as error:
 A failure names a pattern this way wherever a `pattern`, a `propertyNames` pattern or a key of a
 closed `patternProperties` fails. A lookahead is read as parts, none of which is the pattern, and
 a failure names the part as valgebra gave it; so does a text two patterns translate to, as
-`^\d$` and `^[0-9]$` do. `compile_schema` keeps its compiler, and `compile_with_fallbacks`
+`^\d$` and `^[0-9]$` do, or a pattern and a constant, as `^red$` and `"red"` do. `compile_schema` keeps its compiler, and `compile_with_fallbacks`
 returns the one it read the schema with. valgebra holds no display text: a marker's fields are
 its identity, so a text stored beside a `Regex` would make one pattern two markers that compare
 and hash apart.

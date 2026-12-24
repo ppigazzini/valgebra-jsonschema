@@ -80,7 +80,7 @@ from valgebra_jsonschema._valgebra import (
 )
 from valgebra_jsonschema.errors import Unsupported, UnsupportedDialect
 from valgebra_jsonschema.formats import INTEGER_FORMATS, LANGUAGES, PREDICATES, READ
-from valgebra_jsonschema.patterns import search
+from valgebra_jsonschema.patterns import Written, search, words
 
 #: The floats ``json.loads`` returns for a JSON number: every float but NaN. RFC 8259 §6 has
 #: no NaN, which ``json.loads`` builds from the token ``NaN`` alone, and so a NaN is a value
@@ -246,26 +246,31 @@ def _number(*bounds: object) -> Validator[Any]:
     return intersection(union(Annotated[int, *bounds], Annotated[float, *bounds]), NOT_BOOL)
 
 
-def _constant(value: object) -> Validator[Any]:
+def _constant(value: object, written: Written | None = None) -> Validator[Any]:
     """Return the JSON values equal to ``value`` under JSON Schema's equality.
 
-    Numbers compare by value and never equal a boolean; arrays and objects compare
-    element-wise and key-wise, so a constant compiles structurally rather than as one
-    `Literal`, which would compare with Python's ``==`` and admit ``True`` for ``1``. An
-    infinity is `json.loads`'s reading of a number past the float range, such as ``1e400``,
-    and equals the instance read from the same text, as ``type`` and ``maximum`` read it;
-    ``nan`` is no JSON value, so a constant of it holds none.
+    Numbers compare by value and never equal a boolean, and strings by their code points;
+    arrays and objects compare element-wise and key-wise, so a constant compiles structurally
+    (Baazizi et al. 2023, Fig. 3) rather than as one `Literal`, which would compare with
+    Python's ``==`` and admit ``True`` for ``1``. An infinity is `json.loads`'s reading of a
+    number past the float range, such as ``1e400``, and equals the instance read from the same
+    text, as ``type`` and ``maximum`` read it; ``nan`` is no JSON value, so a constant of it
+    holds none. Each string is recorded in ``written`` (`_strings_set`).
     """
-    if value is None or isinstance(value, (bool, str)):
+    if isinstance(value, str):
+        return _strings_set((value,), written)
+    if value is None or isinstance(value, bool):
         return _literal_set(value)
     if isinstance(value, (int, float)):
         if isinstance(value, float) and math.isnan(value):
             return nothing
         return _number_set(value)
     if isinstance(value, list):
-        return fixed([_constant(v) for v in value])
+        return fixed([_constant(v, written) for v in value])
     if isinstance(value, dict):
-        record = Validator({_record_key(k, required=True): _constant(v) for k, v in value.items()})
+        record = Validator(
+            {_record_key(k, required=True): _constant(v, written) for k, v in value.items()}
+        )
         return intersection(record, *_carried(value))
     msg = f"constant {value!r} is not a JSON value"
     raise Unsupported(msg)
@@ -313,6 +318,15 @@ def _literal(value: object) -> object:
 _SURROGATES = range(0xD800, 0xE000)
 
 
+def _is_unicode(text: str) -> bool:
+    """Return whether ``text`` holds no lone surrogate.
+
+    Only a text holding a code point past ASCII is scanned, as no surrogate is one: `isascii`
+    reads a flag the string carries, and the scan reads each character in Python.
+    """
+    return text.isascii() or not any(ord(ch) in _SURROGATES for ch in text)
+
+
 def _record_key(key: str, *, required: bool) -> str:
     """Return ``key`` as valgebra's record literal spells it.
 
@@ -339,9 +353,7 @@ def _field(key: object) -> str:
     if not isinstance(key, str):
         msg = f"property name {key!r} is no string, as a JSON object's every key is"
         raise Unsupported(msg)
-    # Scan only a key holding a code point past ASCII, as no surrogate is one: `isascii`
-    # reads a flag the string carries, and the scan reads each character in Python.
-    if not key.isascii() and any(ord(ch) in _SURROGATES for ch in key):
+    if not _is_unicode(key):
         msg = f"property name {key!r} holds a lone surrogate, which is no Unicode text"
         raise Unsupported(msg)
     return key
@@ -848,9 +860,10 @@ class Compiler:
         #: annotations, and those an older draft ignores that `upgrade` dropped (`_Dropped`):
         #: they assert nothing, and each one met is recorded here.
         self.ignored: set[str] = set()
-        #: The schema's texts of each pattern compiled whole, by the text valgebra was given
-        #: for it, which a failure names; `reworded` names the failure by the schema's text.
-        self.patterns: dict[str, set[str]] = {}
+        #: The schema's texts of each pattern compiled whole, and the strings of each ``const``
+        #: and ``enum``, by the text valgebra was given for it, which a failure names; `reworded`
+        #: names the failure by what the schema writes.
+        self.patterns: Written = {}
         #: Each target by its node and the base URI around it, which every reference
         #: inside it resolves against.
         self._done: dict[_Key, Validator[Any]] = {}
@@ -1295,16 +1308,19 @@ class Compiler:
         return self._typed[-1] if self._typed else None
 
     def reworded(self, failure: Mapping[str, object]) -> dict[str, object]:
-        r"""Return a failure valgebra reports, each pattern it names in the schema's text.
+        r"""Return a failure valgebra reports, each pattern it names in the schema's words.
 
         valgebra matches a ``pattern`` in its own dialect, its anchors read (`patterns.search`)
         and its classes written out, and names the text it was given: ``a string matching
         '[\x{61}-\x{66}]{2}'`` for ``^[a-f]{2}$``. Where this compiler wrote that text for one
         schema text alone (`patterns`), the failure's ``expected`` names the schema's,
         ``a string matching '^[a-f]{2}$'``, and so does its ``message``, where the expected
-        set's span occurs once. A text two patterns translate to, as ``\d`` and ``[0-9]``
-        do, and a part a lookaround is read as are named as valgebra gave them, and so is
-        every other key. A literal of the schema spelling such a label is renamed with it.
+        set's span occurs once. The strings of a ``const`` or an ``enum`` are one pattern too
+        (`_strings_set`), named as the literals they are: ``one of: the literal 'celsius', the
+        literal 'fahrenheit'`` for ``a string matching 'celsius|fahrenheit'``. A text two patterns
+        translate to, as ``\d`` and ``[0-9]`` do, or a pattern and a list of strings, and a part a
+        lookaround is read as are named as valgebra gave them, and so is every other key. A
+        constant of the schema spelling such a label is renamed with it.
         """
         out = dict(failure)
         expected = out.get("expected")
@@ -1312,9 +1328,16 @@ class Compiler:
             return out
         named = expected
         for body, texts in self.patterns.items():
-            if len(texts) == 1:
+            label = f"a string matching {body!r}"
+            if len(texts) == 1 and label in named:
                 (text,) = texts
-                named = named.replace(f"a string matching {body!r}", f"a string matching {text!r}")
+                if isinstance(text, str):
+                    named = named.replace(label, f"a string matching {text!r}")
+                    continue
+                strings = _literals(text)
+                # Inside a list of alternatives the strings are some of them.
+                named = named.replace(f"str and {label}", strings)
+                named = named.replace(label, strings if len(text) == 1 else f"one of: {strings}")
         out["expected"] = named
         message = out.get("message")
         span = f"expected {expected}, got "
@@ -3308,54 +3331,100 @@ def _any_of_kinds(names: tuple[str, ...]) -> Validator[Any]:
     return KINDS[names[0]] if len(names) == 1 else union(*(KINDS[name] for name in names))
 
 
-def _enum(_c: Compiler, s: dict[str, Any]) -> Validator[Any]:
+def _enum(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
     listed = s["enum"]
     _within_budget(listed, union=len(listed) > 1, what=f"its enum of {len(listed)} values")
-    return _one_among(listed)
+    return _one_among(listed, c.patterns)
 
 
-def _one_among(listed: Sequence[object]) -> Validator[Any]:
-    """Return the JSON values equal to one of ``listed``."""
-    if listed and all(type(v) is str for v in listed):
-        return _strings_set(tuple(listed))
-    # valgebra's union of none is `nothing`.
-    return union(*(_constant(v) for v in listed))
+def _one_among(listed: Sequence[object], written: Written | None = None) -> Validator[Any]:
+    """Return the JSON values equal to one of ``listed``, its strings one set (`_strings_set`)."""
+    strings = tuple(v for v in listed if isinstance(v, str))
+    if not strings:
+        # valgebra's union of none is `nothing`.
+        return union(*(_constant(v, written) for v in listed))
+    held = _strings_set(strings, written)
+    if len(strings) == len(listed):
+        return held
+    return union(held, *(_constant(v, written) for v in listed if not isinstance(v, str)))
+
+
+def _strings_set(values: tuple[str, ...], written: Written | None = None) -> Validator[Any]:
+    """Return the strings of the text of one of ``values``, recorded in ``written`` by their text.
+
+    A string constant is the pattern that matches its text alone (Baazizi et al. 2023, Fig. 3)
+    and an ``enum`` of strings one pattern of them (Habib et al. 2021, §3.2). So an instance of a
+    subclass of `str` is read by the text it holds, as ``type`` and ``pattern`` read it, where a
+    `Literal` holds the exact `str` alone and refuses what a ``pattern`` of the same text admits.
+    """
+    if any(type(v) is not str for v in values):
+        # The text a subclass's instance holds, whatever its own methods answer.
+        values = tuple(str.__str__(v) for v in values)
+    text, held = _of_words(values)
+    if written is not None and text is not None:
+        written.setdefault(text, set()).add(tuple(dict.fromkeys(values)))
+    return held
 
 
 @functools.lru_cache(maxsize=4096)
-def _strings_set(values: tuple[str, ...]) -> Validator[Any]:
-    """Return the set of the strings ``values``, one `Literal` of them, kept as `_literal_set`.
+def _of_words(values: tuple[str, ...]) -> tuple[str | None, Validator[Any]]:
+    """Return the pattern of ``values`` and the set of the strings, kept as `_literal_set`.
 
-    It is the union of each string's `_literal_set`, the same normal form, built as one
-    `typing.Literal` where the union builds one a string: an enum of eight strings not yet
-    asked takes 7.5 us where 34.
+    No pattern matches a lone surrogate, so a value holding one, which is no Unicode text, is the
+    `Literal` of it. The pattern is None where every value is one.
     """
-    return Validator(_literal(values))
+    if all(map(_is_unicode, values)):
+        text = words(values)
+        return text, Validator(Annotated[str, Regex(text)])
+    alone = [_literal_set(v) for v in values if not _is_unicode(v)]
+    if len(alone) == len(values):
+        return None, union(*alone)
+    text, held = _of_words(tuple(filter(_is_unicode, values)))
+    return text, union(held, *alone)
 
 
-def _const(_c: Compiler, s: dict[str, Any]) -> Validator[Any]:
+#: At most this many strings are named of a list that refused a value, as valgebra names at most
+#: this many members of a union.
+_NAMED = 64
+
+
+def _literals(listed: Sequence[str]) -> str:
+    """Return the strings ``listed`` as valgebra names constants."""
+    named = [f"the literal {value!r}" for value in listed[:_NAMED]]
+    return ", ".join(named if len(listed) <= _NAMED else [*named, "..."])
+
+
+def _const(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
     _within_budget([s["const"]], union=False, what="its const")
-    return _constant(s["const"])
+    return _constant(s["const"], c.patterns)
+
+
+#: The nodes a pattern spans: the refined `str`, the kind it refines and the pattern.
+_PATTERN_NODES = 3
 
 
 def _within_budget(values: Sequence[object], *, union: bool, what: str) -> None:
     """Raise `Unsupported` for listed values valgebra would refuse to hold, before building them.
 
     valgebra builds no validator past `MAX_SCHEMA_NODES` nodes, and refuses one only once it is
-    built: 50,000 listed integers take seconds to refuse. Each scalar spells as many nodes as
-    it has spellings, an integer two (`spellings`), and a union of several values one more; a
-    container's own nodes are not counted, so the count is at most valgebra's, and a value it
-    passes is built and asked of valgebra as before.
+    built: 50,000 listed integers take seconds to refuse. A string is a pattern, one for all the
+    strings among ``values`` and one for each inside a container; any other scalar spells as many
+    nodes as it has spellings, an integer two (`spellings`), and a union of several values one
+    more. A container's own nodes are not counted, so the count is at most valgebra's, and a value
+    it passes is built and asked of valgebra as before.
     """
     if _bounded(values, union=union):
         return
-    nodes, pending = int(union), list(values)
+    pending = [value for value in values if not isinstance(value, str)]
+    nodes = int(union) + _PATTERN_NODES * (len(pending) < len(values))
     while pending and nodes <= MAX_SCHEMA_NODES:
         value = pending.pop()
         if isinstance(value, list):
             pending += value
         elif isinstance(value, dict):
             pending += value.values()
+        elif isinstance(value, str) and _is_unicode(value):
+            nodes += _PATTERN_NODES
         elif isinstance(value, (int, float)) and not isinstance(value, bool):
             nodes += len(spellings(value))
         else:
@@ -3369,9 +3438,9 @@ def _within_budget(values: Sequence[object], *, union: bool, what: str) -> None:
 
 
 def _bounded(values: Sequence[object], *, union: bool) -> bool:
-    """Return whether ``values`` fit the budget with every scalar counted at two nodes.
+    """Return whether ``values`` fit the budget with every scalar counted at a pattern's nodes.
 
-    A scalar spells one node or two, so where that bound fits, `_within_budget`'s count does,
+    No scalar spans more, so where that bound fits, `_within_budget`'s count does,
     and no number is asked for its spellings. Values holding no container are bounded by
     their number alone.
     """
@@ -3379,7 +3448,7 @@ def _bounded(values: Sequence[object], *, union: bool) -> bool:
         if isinstance(value, (list, dict)):
             break
     else:
-        return int(union) + 2 * len(values) <= MAX_SCHEMA_NODES
+        return int(union) + _PATTERN_NODES * len(values) <= MAX_SCHEMA_NODES
     bound, pending = int(union), list(values)
     while pending and bound <= MAX_SCHEMA_NODES:
         value = pending.pop()
@@ -3388,7 +3457,7 @@ def _bounded(values: Sequence[object], *, union: bool) -> bool:
         elif isinstance(value, dict):
             pending += value.values()
         else:
-            bound += 2
+            bound += _PATTERN_NODES
     return bound <= MAX_SCHEMA_NODES
 
 
@@ -4260,8 +4329,27 @@ def _all_of(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
 
 
 def _any_of(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
-    built = union(*(c.applied(sub) for sub in s["anyOf"]))
+    built = _in_any(c, s["anyOf"], [c.applied(sub) for sub in s["anyOf"]])
     return JSON if _complementary(c, s["anyOf"]) else built
+
+
+def _in_any(c: Compiler, branches: list[object], sets: list[Validator[Any]]) -> Validator[Any]:
+    """Return the values in some branch: the union of ``sets``, or one set of strings.
+
+    An ``enum`` is the union of its constants (Baazizi et al. 2023, Fig. 3), so branches of a
+    ``const`` each, which is how a schema describes the strings of a choice one by one, are the
+    ``enum`` of them all: one pattern, and one that a failure names whole. What a branch's text
+    lists is the branch only where nothing beside it asserts, which its set tells.
+    """
+    strings: list[str] = []
+    for branch, held in zip(branches, sets, strict=True):
+        listed = _spelled_out(branch) if isinstance(branch, dict) else None
+        if not listed or not all(type(value) is str for value in listed):
+            return union(*sets)
+        if held != _strings_set(tuple(listed)):
+            return union(*sets)
+        strings += listed
+    return _strings_set(tuple(strings), c.patterns)
 
 
 def _complementary(c: Compiler, branches: list[object]) -> bool:
@@ -4297,7 +4385,7 @@ def _one_of(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
     if len(branches) == 1:
         return wholes[0]
     if _plainly_apart(branches):
-        return union(*wholes)
+        return _in_any(c, branches, wholes)
     told = [c.outline(sub, c.base) for sub in branches]
     if among is not None:
         # A value the branches share outside `type` is in none of the set.

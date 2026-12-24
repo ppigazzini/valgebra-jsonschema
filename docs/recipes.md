@@ -52,8 +52,8 @@ assert refused["isError"]
 assert refused["content"][0]["text"].splitlines() == [
     "2 validation errors:",
     (
-        "at unit: expected one of: the literal 'celsius', the literal 'fahrenheit', "
-        "got 'kelvin' [union_error]"
+        "at unit: expected a string matching 'celsius|fahrenheit', "
+        "got 'kelvin' [string_pattern_mismatch]"
     ),
     "at country: expected no unexpected key, got 'country' [extra_forbidden]",
 ]
@@ -132,6 +132,8 @@ assert check(RANKS, {"type": "array", "maxItems": 2}, "request") == 2
 LISTED = {"enum": [1, 2]}
 assert check(RANK, LISTED, "request") == 1  # by an instance of a subclass of int
 assert all(compile_schema(LISTED).is_valid(rank) for rank in (1, 2))  # every rank JSON writes
+SIZE = {"type": "string", "pattern": "^[sml]$"}
+assert check(SIZE, {"enum": ["s", "m", "l"]}, "request") == 0
 ```
 
 `ORDER_V3` holds as a response because the first version is open: it admits a `currency` of any
@@ -149,11 +151,12 @@ under the old one, which
 [valgebra's recipe for stored data](https://ppigazzini.github.io/valgebra/get-started/recipes/#stored-data-against-a-new-schema)
 reads row by row.
 
-**A break may be one no JSON makes.** A range or a `pattern` that few values pass is `not_subset` of
-an `enum` of those values, as `RANK` is of `LISTED`: an instance of a subclass of `int` or `str`,
-which `json.loads` never returns, passes the first and equals no value the second lists
+**A break may be one no JSON makes.** A range that few numbers pass is `not_subset` of an `enum` of
+those numbers, as `RANK` is of `LISTED`: an instance of a subclass of `int`, which `json.loads`
+never returns, passes the first and equals no value the second lists
 ([the universe](how-it-works.md#from-a-document-to-a-set)). No client meets that break. Try each
-value on the new schema to tell it from one a client meets, or keep the keyword.
+value on the new schema to tell it from one a client meets, or keep the keyword. A `pattern` that
+few strings match is `subset` of an `enum` of them, as `SIZE` is.
 
 ## A result read as another step's input
 

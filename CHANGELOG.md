@@ -40,8 +40,22 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   the shorter text, `a string matching '[\x{61}-\x{66}]{2}'` for `^[a-f]{2}$`, and
   `Compiler.reworded` names the schema's as before.
 
+- The strings of a `const` or an `enum` are one pattern, which matches each of them and no other text,
+  so a `const` and the `pattern` of its text are one set: `{"type": "string", "pattern": "^[sml]$"}` is
+  `subset` of `{"enum": ["s", "m", "l"]}`, where 0.0.17 answers `not_subset`, and the branches of an
+  `anyOf` or a `oneOf` that hold a string `const` each are that `enum`. A failure's code is
+  `string_pattern_mismatch`, where it was `literal_error` for a `const` and `union_error` for an
+  `enum`, and its text names the pattern, `expected a string matching 'celsius|fahrenheit'`;
+  `Compiler.reworded` names the strings, `one of: the literal 'celsius', the literal 'fahrenheit'`,
+  and `Compiler.patterns` holds the strings listed beside the schema's patterns. The strings a schema
+  admits are the same. A check of one takes 1,080 instructions, where a constant takes 830 and an `enum`
+  of eight 970 on 0.0.17.
+
 ### Fixed
 
+- A `const` or an `enum` admits an instance of a subclass of `str`, such as a member of a `StrEnum`, by
+  the text it holds, as `type`, `pattern` and `minLength` do, where 0.0.17 refuses it. A constant given
+  as such a member is its text too: `{"const": Color.RED}` admits `"red"`.
 - `Compiler.ignored` names a keyword an older draft ignores wherever the schema object holding it is
   compiled. Inside `not`, `oneOf`, `if` and `contains`, a `maximum` beside a draft-07 `$ref` was left
   out of it.

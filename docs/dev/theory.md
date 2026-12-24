@@ -26,6 +26,7 @@ table and the package to each other.
 | Attouche et al. 2022 | L. Attouche, M.-A. Baazizi, D. Colazzo, G. Ghelli, C. Sartiani, S. Scherzinger. Witness generation for JSON Schema. PVLDB 15(13), 4002-4014, 2022 | the published article | [doi:10.14778/3565838.3565852](https://doi.org/10.14778/3565838.3565852) |
 | Attouche et al. 2024 | L. Attouche, M.-A. Baazizi, D. Colazzo, G. Ghelli, C. Sartiani, S. Scherzinger. Validation of modern JSON Schema: formalization and complexity. PACMPL 8(POPL), Article 49, 2024 | the published article | [doi:10.1145/3632891](https://doi.org/10.1145/3632891) |
 | Attouche et al. 2026 | L. Attouche, M.-A. Baazizi, D. Colazzo, G. Ghelli, S. Klessinger, C. Sartiani, S. Scherzinger. Elimination of annotation dependencies in validation for Modern JSON Schema. Theoretical Computer Science 1063, Article 115645, 2026 | the preprint, arXiv:2503.11288v1 | [doi:10.1016/j.tcs.2025.115645](https://doi.org/10.1016/j.tcs.2025.115645) |
+| Baazizi et al. 2023 | M.-A. Baazizi, D. Colazzo, G. Ghelli, C. Sartiani, S. Scherzinger. Negation-closure for JSON Schema. Theoretical Computer Science 955, Article 113823, 2023 | the preprint, arXiv:2202.13434v1 | [doi:10.1016/j.tcs.2023.113823](https://doi.org/10.1016/j.tcs.2023.113823) |
 | Habib et al. 2021 | A. Habib, A. Shinnar, M. Hirzel, M. Pradel. Finding data compatibility bugs with JSON subschema checking. ISSTA 2021, 620-632 | the published article | [doi:10.1145/3460319.3464796](https://doi.org/10.1145/3460319.3464796) |
 | Frisch et al. 2008 | A. Frisch, G. Castagna, V. Benzaken. Semantic subtyping: dealing set-theoretically with function, union, intersection, and negation types. JACM 55(4), Article 19, 2008 | the published article | [doi:10.1145/1391289.1391293](https://doi.org/10.1145/1391289.1391293) |
 
@@ -48,6 +49,24 @@ be compiled to any set agreeing with it on `T`: `T & (B | C)` is `T & ((T & B) |
 IMPLEMENTED-BY: schema.py
 
 HELD-BY: test_an_assertion_passes_every_other_kind, test_a_type_list_keeps_the_guard_of_each_other_kind, test_the_universe_is_refuted_below_a_keyword_of_one_kind, test_a_format_alone_admits_only_json_values, test_a_number_lies_within_every_bound_the_object_writes, test_an_integral_step_agrees_with_exact_arithmetic, test_a_schema_applied_under_a_type_is_its_meet_with_the_type, test_membership_agrees_with_the_jsonschema_package_on_random_schemas, test_every_case_the_compiler_accepts_gets_the_specified_verdict
+
+**A constant is the set the other keywords of its kind write.** An `enum` is the union of its
+constants; a string is the pattern that matches it alone, an array the arrays of its length whose
+every element is a constant, and an object the one that requires its keys, admits no other and holds
+a constant at each (Baazizi et al. 2023, Fig. 3). An `enum` of strings is so one pattern of them
+(Habib et al. 2021, §3.2), and branches of a string `const` each are that `enum`. A `str` that is an
+instance of a subclass then meets a `const` where it meets the `pattern` of its text, and a `pattern`
+that three strings match lies inside the `enum` of the three. `null` and the booleans are constants of
+valgebra's. The rule writes a number as the range from it to itself, and the compiler as the union of
+its spellings, `1` and `1.0`, since valgebra looks a constant up in a table and reads ranges one at a
+time. The cost is a relation that turns on an instance of a subclass of `int` or `float`, which no
+JSON text decodes to: `{"type": "integer", "minimum": 1, "maximum": 2}` is `not_subset` of
+`{"enum": [1, 2]}`. A string holding a lone surrogate is a constant too, since no pattern matches one.
+**[DEVIATION: constants-by-kind]**
+
+IMPLEMENTED-BY: schema.py::_constant, schema.py::_strings_set, schema.py::_in_any
+
+HELD-BY: test_a_list_of_strings_holds_each_text_it_lists_and_no_other, test_a_pattern_few_strings_match_lies_inside_the_enum_of_them, test_a_choice_of_constants_described_one_by_one_is_the_enum_of_them, test_a_number_constant_admits_no_instance_of_a_subclass, test_a_string_that_is_no_unicode_text_is_the_constant_of_it, test_enum_compares_numbers_by_value_and_never_equals_a_boolean, test_membership_agrees_with_the_jsonschema_package_on_random_schemas
 
 ## Keywords read together
 

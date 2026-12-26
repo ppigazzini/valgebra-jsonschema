@@ -2,7 +2,7 @@
  "format": 1,
  "corpus": "guidance-ai/jsonschemabench",
  "commit": "9a94995b9279ae3af3aed4b2629172790b968d14",
- "second": "jsonschema-rs 0.66.1",
+ "second": "jsonschema-rs 0.67.0",
  "rows": [
   {
    "edit": "property added",
@@ -10,7 +10,7 @@
    "proven": 1435,
    "refuted": 1437,
    "undecided": 0,
-   "second_decided": 2804,
+   "second_decided": 2842,
    "second_alone": 0,
    "contradicted": 0
   },
@@ -20,7 +20,7 @@
    "proven": 1068,
    "refuted": 1063,
    "undecided": 1,
-   "second_decided": 2108,
+   "second_decided": 2120,
    "second_alone": 0,
    "contradicted": 0
   },
@@ -30,7 +30,7 @@
    "proven": 456,
    "refuted": 442,
    "undecided": 0,
-   "second_decided": 890,
+   "second_decided": 894,
    "second_alone": 0,
    "contradicted": 0
   },
@@ -40,7 +40,7 @@
    "proven": 131,
    "refuted": 125,
    "undecided": 0,
-   "second_decided": 189,
+   "second_decided": 190,
    "second_alone": 0,
    "contradicted": 0
   },

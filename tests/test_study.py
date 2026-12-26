@@ -115,7 +115,7 @@ def _edits() -> Any:
         "format": 1,
         "corpus": "guidance-ai/jsonschemabench",
         "commit": "d" * 40,
-        "second": "jsonschema-rs 0.66.1",
+        "second": "jsonschema-rs 0.67.0",
         "rows": [
             {
                 "edit": "property added",

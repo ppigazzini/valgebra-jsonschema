@@ -149,16 +149,16 @@ Every sixth schema of the corpus above, edited once at one place: an optional pr
 requirement dropped, a string added to an `enum`, a `maxLength` or a `maximum` raised by one. Each
 edit asks whether the old schema lies inside the new and whether the new lies inside the old, what
 a release gate asks of a change. The same questions go to a second decision procedure, the
-`jsonschema-rs` package 0.66.1, as a check on each answer.
+`jsonschema-rs` package 0.67.0, as a check on each answer.
 
 | edit | questions | proven | refuted | undecided | second decided | second alone | contradicted |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| property added | 2872 | 1435 | 1437 | 0 | 2804 | 0 | 0 |
-| requirement dropped | 2132 | 1068 | 1063 | 1 | 2108 | 0 | 0 |
-| enum widened | 898 | 456 | 442 | 0 | 890 | 0 | 0 |
-| maxLength raised | 256 | 131 | 125 | 0 | 189 | 0 | 0 |
+| property added | 2872 | 1435 | 1437 | 0 | 2842 | 0 | 0 |
+| requirement dropped | 2132 | 1068 | 1063 | 1 | 2120 | 0 | 0 |
+| enum widened | 898 | 456 | 442 | 0 | 894 | 0 | 0 |
+| maxLength raised | 256 | 131 | 125 | 0 | 190 | 0 | 0 |
 | maximum raised | 160 | 83 | 77 | 0 | 160 | 0 | 0 |
-| all | 6318 | 3173 | 3144 | 1 | 6151 | 0 | 0 |
+| all | 6318 | 3173 | 3144 | 1 | 6206 | 0 | 0 |
 
 - The two contradict each other on none of the questions both decide. A study holding a
   contradiction is refused when it is read and when it is written.

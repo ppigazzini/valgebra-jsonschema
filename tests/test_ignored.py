@@ -270,6 +270,26 @@ def test_a_registered_keyword_is_listed_only_where_a_reference_overrides_it() ->
     ]
 
 
+@pytest.mark.parametrize("draft", [4, 6, 7])
+def test_an_annotation_the_caller_asserts_is_listed_beside_a_reference(draft: int) -> None:
+    """A caller asserting `format` names it: beside a ``$ref`` a draft 7 schema asserts none."""
+    address = {"$ref": "#/definitions/to", "format": "email", "title": "To"}
+    schema = {
+        "$schema": DRAFTS[draft],
+        "properties": {"to": address, "cc": {"type": "string", "format": "email"}},
+        "definitions": {"to": {"type": "string"}},
+    }
+    admits = compile_schema(schema, assert_format=True)
+    assert admits.is_valid({"to": "nobody"})
+    assert not admits.is_valid({"cc": "nobody"})
+    assert ignored_keywords(schema) == []
+    assert ignored_keywords(schema, ("format",)) == [("format", "/properties/to/format")]
+    # The reference is read where it stands, whatever the caller names.
+    assert ignored_keywords(schema, ("$ref",)) == []
+    del schema["$schema"]
+    assert ignored_keywords(schema, ("format",)) == []
+
+
 def test_the_keywords_of_a_dialect_are_the_registered_ones() -> None:
     asserting = ("core", "applicator", "unevaluated", "validation")
     vocabularies = [f"https://json-schema.org/draft/2020-12/vocab/{name}" for name in asserting]

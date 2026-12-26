@@ -6,6 +6,12 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `ignored_keywords(schema, ("format",))` lists a `format` beside a `$ref` in drafts 4, 6 and 7, which read
+  the `$ref` alone: `{"$ref": "#/definitions/to", "format": "email"}` admits any string of `to`,
+  `assert_format=True` or not. 0.0.19 lists nothing there.
+
 ## [0.0.19] - 2026-12-26
 
 A release that reads each schema in the draft it is written in, wherever it stands: inside a document

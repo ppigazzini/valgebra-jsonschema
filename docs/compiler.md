@@ -174,7 +174,8 @@ assert not bundled.is_valid(["a", 1])
 ```
 
 `upgrade(document, None)` rewrites such schemas of a draft 2020-12 document and copies the rest as it
-stands. [The conformance page](conformance.md#the-inventory) says which text each reading follows.
+stands, and returns a document holding none itself, so `upgrade(document, older(document))` is what a
+`Compiler` reads, whatever the draft. [The conformance page](conformance.md#the-inventory) says which text each reading follows.
 
 ### What `upgrade` returns
 

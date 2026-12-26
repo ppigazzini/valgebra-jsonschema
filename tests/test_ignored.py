@@ -31,6 +31,16 @@ DRAFTS: dict[int | None, str] = {
 }
 #: The drafts whose `$ref` overrides its siblings.
 ALONE = [7, 6, 4]
+#: The keyword each keyword of a draft has no effect without, `additionalItems` left out.
+IF = {"then": "if", "else": "if"}
+COUNTED = {"minContains": "contains", "maxContains": "contains"}
+BESIDE: dict[int | None, dict[str, str]] = {
+    None: IF | COUNTED,
+    2019: IF | COUNTED,
+    7: IF,
+    6: {},
+    4: {"exclusiveMinimum": "minimum", "exclusiveMaximum": "maximum"},
+}
 
 
 def _defined(draft: int | None) -> set[str]:
@@ -48,10 +58,49 @@ def _defined(draft: int | None) -> set[str]:
 def test_a_keyword_is_ignored_where_the_drafts_meta_schema_does_not_define_it(draft) -> None:
     defined = _defined(draft) | {"$ref"}
     names = SUPPORTED | REFUSED | {"id", "additionalItems", "x-vendor", "maxLenght"}
+    beside = {name: needed for name, needed in BESIDE[draft].items() if name in defined}
     for name in sorted(names):
         schema = {"$schema": DRAFTS[draft], name: {}}
-        listed = [] if name in defined - {"additionalItems"} else [(name, f"/{name}")]
+        listed = [] if name in defined - {"additionalItems", *beside} else [(name, f"/{name}")]
         assert ignored_keywords(schema) == listed, name
+        if name in beside:
+            assert ignored_keywords({**schema, beside[name]: {}}) == [], name
+
+
+#: One value of each keyword of `BESIDE` that asserts something where it has an effect.
+ASSERTING = {
+    "then": False,
+    "else": False,
+    "minContains": 2,
+    "maxContains": 1,
+    "exclusiveMinimum": True,
+    "exclusiveMaximum": True,
+}
+#: What the keyword each stands beside may hold.
+SIBLING = {"if": {"type": "integer"}, "contains": {}, "minimum": 1, "maximum": 1}
+
+
+@pytest.mark.parametrize("draft", DRAFTS)
+def test_a_keyword_listed_for_want_of_another_has_no_effect_there(draft) -> None:
+    """Both packages and the set say so: the schema without it is the same one."""
+    values = [None, 1, 2, "a", [], [1], [1, 2], {}]
+    for name, needed in BESIDE[draft].items():
+        alone = {"$schema": DRAFTS[draft], name: ASSERTING[name]}
+        assert ignored_keywords({"not": {**alone}, **alone}) == [
+            (name, f"/{name}"),
+            (name, f"/not/{name}"),
+        ]
+        assert compile_schema(alone).is_equivalent(compile_schema({}))
+        package = jsonschema.validators.validator_for(alone)
+        assert all(package(alone).is_valid(value) for value in values)
+        both = {**alone, needed: SIBLING[needed]}
+        assert ignored_keywords(both) == []
+        without = {key: value for key, value in both.items() if key != name}
+        if draft in ALONE:
+            beside = {**both, "$ref": "#/definitions/a", "definitions": {"a": {}}}
+            assert ignored_keywords(beside) == [(key, f"/{key}") for key in (name, needed)]
+        assert not compile_schema(both).is_equivalent(compile_schema(without))
+        assert any(package(both).is_valid(v) != package(without).is_valid(v) for v in values)
 
 
 @pytest.mark.parametrize("draft", DRAFTS)
@@ -115,7 +164,7 @@ def test_a_location_is_a_json_pointer() -> None:
     ],
 )
 def test_a_keyword_holding_one_schema_is_read_into(holding) -> None:
-    schema = {holding: {"x-a": 1}}
+    schema = {"if": {}, holding: {"x-a": 1}}
     assert ignored_keywords(schema) == [("x-a", f"/{holding}/x-a")]
 
 

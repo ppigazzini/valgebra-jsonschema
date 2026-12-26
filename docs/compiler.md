@@ -409,13 +409,13 @@ assert ignored_keywords(schema) == [
 | a keyword the draft's meta-schema does not define, a later draft's `prefixItems` or `if` among them | every draft |
 | each sibling of a `$ref` | drafts 07, 06 and 04 |
 | `additionalItems` beside no `items` array | every draft; `compile_schema` refuses it beside `prefixItems` in a draft 2020-12 document |
+| `then` or `else` beside no `if` | drafts 2020-12, 2019-09 and 07, which give it no effect there (draft 2020-12, sections 10.2.2.2 and 10.2.2.3) |
+| `minContains` or `maxContains` beside no `contains` | drafts 2020-12 and 2019-09, the same (validation vocabulary, sections 6.4.4 and 6.4.5) |
+| `exclusiveMinimum` beside no `minimum`, `exclusiveMaximum` beside no `maximum` | draft-04, whose flag says how the bound beside it is read |
 
 An annotation the vocabularies define, a `title` or a `format`, asserts nothing by its definition and
 is not listed, nor is a registered keyword named in the second argument,
-`ignored_keywords(schema, keywords)`. A `then` or an `else` beside no `if`, and a `minContains` or a
-`maxContains` beside no `contains`, has no effect either (draft 2020-12, sections 10.2.2.2 and
-10.2.2.3, and the validation vocabulary, sections 6.4.4 and 6.4.5) and is not listed: the draft
-defines it. Every schema object a keyword holds is read, one in `$defs` or `contentSchema` that no
+`ignored_keywords(schema, keywords)`. Every schema object a keyword holds is read, one in `$defs` or `contentSchema` that no
 reference names among them, and none below a keyword listed. OpenAPI's `components` is such a keyword, so
 a schema inside it is asked by a call of its own, and so is a document supplied in `documents`.
 

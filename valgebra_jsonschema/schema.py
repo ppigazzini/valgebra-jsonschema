@@ -5658,10 +5658,30 @@ def _rewrite_dependencies(out: dict[str, Any], value: object, draft: int) -> dic
     return {"dependencies": read}
 
 
-#: The keywords each draft's meta-schema defines, beside `ANNOTATIONS`, by the name `older` gives
-#: the draft: None is draft 2020-12's. ``additionalItems`` is read beside an ``items`` array alone.
+#: The keywords of each draft that have no effect without another beside them, and which it is:
+#: ``then`` and ``else`` by draft 2020-12's sections 10.2.2.2 and 10.2.2.3, the two counts by its
+#: validation vocabulary's 6.4.4 and 6.4.5, and draft-04's flags, each of which says how the bound
+#: beside it is read.
+_IDLE_WITHOUT: Mapping[int | None, Mapping[str, str]] = {
+    draft: {"exclusiveMinimum": "minimum", "exclusiveMaximum": "maximum"}
+    if draft in _FLAGGING
+    else {
+        name: beside
+        for name, beside in (
+            ("then", "if"),
+            ("else", "if"),
+            ("minContains", "contains"),
+            ("maxContains", "contains"),
+        )
+        if name not in unknown
+    }
+    for draft, unknown in _UNKNOWN.items()
+}
+#: The other keywords each draft's meta-schema defines, beside `ANNOTATIONS`, by the name `older`
+#: gives the draft: None is draft 2020-12's. ``additionalItems`` is read beside an ``items`` array
+#: alone.
 _READ_BY: Mapping[int | None, frozenset[str]] = {
-    draft: ((SUPPORTED | REFUSED) - unknown)
+    draft: (SUPPORTED | REFUSED).difference(unknown, _IDLE_WITHOUT[draft])
     | ANNOTATIONS
     | ({"id"} if draft == DRAFT4 else frozenset())
     for draft, unknown in _UNKNOWN.items()
@@ -5676,9 +5696,11 @@ def ignored_keywords(schema: object, keywords: Collection[str] = ()) -> list[tup
     A keyword a draft does not define is read as an annotation (draft 2020-12, section 6.5),
     so a misspelled bound bounds nothing, and the schema without it is the same set. Listed
     are the keywords the draft's meta-schema does not define, a later draft's among them, each
-    sibling of a ``$ref`` in drafts 7, 6 and 4, and an ``additionalItems`` beside no ``items``
-    array. One of `ANNOTATIONS` asserts nothing by its definition and is not listed, and
-    neither is one ``keywords`` names, which the caller registers, but beside such a ``$ref``.
+    sibling of a ``$ref`` in drafts 7, 6 and 4, an ``additionalItems`` beside no ``items`` array,
+    and a keyword its draft gives no effect without the one it stands beside (`_IDLE_WITHOUT`), as a
+    ``then`` beside no ``if``. One of `ANNOTATIONS` asserts nothing by its definition and is not
+    listed, and neither is one ``keywords`` names, which the caller registers, but beside such a
+    ``$ref``.
 
     The document is the author's, as written before `upgrade`, and the draft the one its
     ``$schema`` names, or draft 2020-12 where `older` names none. A location is the JSON
@@ -5698,15 +5720,16 @@ def ignored_keywords(schema: object, keywords: Collection[str] = ()) -> list[tup
             continue
         if "$schema" in node and location:
             draft = _declared(node, draft)
+        idle = _IDLE_WITHOUT[draft]
         known = read.get(draft) or read.setdefault(draft, _READ_BY[draft].union(keywords))
         if "$ref" in node and draft not in _SINCE_2019:
-            known = _READ_BESIDE_REF
+            known, idle = _READ_BESIDE_REF, {}
         elif draft and isinstance(node.get("items"), list):
             known |= {"additionalItems"}
         inside: list[tuple[str, object, int | None]] = []
         for keyword, value in node.items():
             at = f"{location}/{_escaped(keyword)}"
-            if keyword not in known:
+            if keyword not in known and idle.get(keyword) not in node:
                 found.append((keyword, at))
             elif keyword in _MAP and isinstance(value, dict):
                 inside += [(f"{at}/{_escaped(name)}", sub, draft) for name, sub in value.items()]

@@ -57,8 +57,10 @@ HOLDING = [(draft, *held) for draft in DRAFTS for held in _holding(draft)]
 def _document(draft: int | None, keyword: str, how: str, sub: Any) -> dict[str, Any]:
     """Return a document of the draft whose ``keyword`` holds ``sub``."""
     holds = {"one": sub, "list": [sub], "map": {"k": sub}}[how]
-    # `additionalItems` is read beside the array of `items` it follows alone.
-    beside = {"items": [{}]} if keyword == "additionalItems" else {}
+    # `additionalItems` is read beside the array of `items` it follows alone, and `then` and `else`
+    # beside an `if`.
+    needed: dict[str, Any] = {"additionalItems": {"items": [{}]}, "then": {"if": {}}}
+    beside = (needed | {"else": needed["then"]}).get(keyword, {})
     return {"$schema": DRAFTS[draft], **beside, keyword: holds}
 
 

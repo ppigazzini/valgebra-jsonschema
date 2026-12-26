@@ -26,7 +26,9 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   It reads the text and compiles nothing, so a keyword in a definition no reference names is listed
   too, and `ignored_keywords(schema, keywords)` leaves out the ones the caller registers. It replaces
   `Compiler.ignored`, which on 0.0.18 holds the names of the compiled schema objects' alone, so a
-  caller of that set reads `{keyword for keyword, _ in ignored_keywords(schema)}`. A schema below a
+  caller of that set reads `{keyword for keyword, _ in ignored_keywords(schema)}`. A keyword its draft
+  gives no effect without another beside it is listed too: a `then` beside no `if`, a `minContains` beside
+  no `contains`, and a draft-04 `exclusiveMinimum` beside no `minimum`. A schema below a
   keyword no draft defines, as OpenAPI's `components` holds, is read by a call of its own, where
   `Compiler.ignored` holds the names in one a reference reaches.
 

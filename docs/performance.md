@@ -282,9 +282,9 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
   admits, the keys it requires, the values it lists for a key, and which of seven small values,
   `{}`, `[]` and `[{}]` among them, it holds (`_Outline`, `Compiler.outline`, `Compiler.meeting`,
   `tests/test_outline.py`). "Apart" is a proof, and leaves a complement out; "meet" needs none,
-  since it keeps a complement that changes no set. Over 9,557 documents valgebra is asked of 352
-  pairs, and of 15,794 with no text read. `travis.json` compiles in 39 million instructions, and
-  135; `pyrseas-0.8.json` in 13, and 69.
+  since it keeps a complement that changes no set. Over the 9,558 documents of JSONSchemaBench
+  valgebra is asked of 520 pairs, and of 16,783 with no text read. `travis.json` compiles in 39
+  million instructions, and 135; `pyrseas-0.8.json` in 13, and 69.
 - **A key is matched against a pattern before two objects are compared.** A closed object refuses
   each key no pattern of it matches, so two objects are apart where one requires such a key. The
   match reads one string, and valgebra's proof both objects whole (`Compiler._matched_at`,

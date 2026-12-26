@@ -91,8 +91,9 @@ document claim, and an anchor two of one resource set, name neither: a reference
 refused, and a document that names neither compiles. Of two documents, the one supplied at a
 URI names it, then an embedded `$id` of the document supplied last. A reference to any other
 document is refused and never fetched. An older draft's `$id` fragment that is a plain name is the
-`$anchor` it names. `$dynamicRef` reads the dynamic scope across every document, as draft 2020-12's
-sections 7.1 and 8.2.3.2 state it, and a draft 2019-09 `$recursiveRef: "#"` is the `$dynamicRef: "#"` that reads
+`$anchor` it names, and any other names nothing: draft-07's core, section 8.2.3, leaves its effect
+undefined. `$dynamicRef` reads the dynamic scope across every document, as draft 2020-12's sections 7.1
+and 8.2.3.2 state it, and a draft 2019-09 `$recursiveRef: "#"` is the `$dynamicRef: "#"` that reads
 the dynamic anchor with no name `upgrade` writes for `$recursiveAnchor: true` on a resource's
 root, the correspondence the draft 2020-12 release notes give.
 

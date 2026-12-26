@@ -5052,6 +5052,25 @@ def finite(schema: object, root: object = None, depth: int = 0) -> list[Any] | N
     empty. Such a schema returns None and its cells are left to valgebra, as does an
     ``allOf`` nested past valgebra's depth limit, which no compiled schema holds.
     """
+    listed = _candidates(schema, depth)
+    if listed is None:
+        return None
+    spelled = [v for value in listed for v in _spelled(_as_json(value))]
+    compiled = Compiler(schema if root is None else root).compile(schema)
+    # A Python value is told by its type, and a float by its digits: ``0.0`` and ``-0.0`` are two.
+    once = {
+        (type(value), value.hex() if isinstance(value, float) else value): value
+        for value in spelled
+    }
+    return [value for value in once.values() if compiled.is_valid(value)]
+
+
+def _candidates(schema: object, depth: int) -> list[Any] | None:
+    """Return the values a keyword of ``schema`` or of an ``allOf`` member lists, else None.
+
+    They hold every value the schema admits, and others the rest of it refuses: a member's are
+    not met with the member, since the schema they are filtered by holds it (`finite`).
+    """
     if not isinstance(schema, dict):
         return [] if schema is False else None
     # Counted from 0, the object at `MAX_SCHEMA_DEPTH` is the first past the depth
@@ -5059,7 +5078,7 @@ def finite(schema: object, root: object = None, depth: int = 0) -> list[Any] | N
     if depth >= MAX_SCHEMA_DEPTH:
         return None
     if "enum" in schema:
-        listed = list(schema["enum"])
+        listed = schema["enum"]
     elif "const" in schema:
         listed = [schema["const"]]
     elif schema.get("type") == "boolean":
@@ -5067,20 +5086,11 @@ def finite(schema: object, root: object = None, depth: int = 0) -> list[Any] | N
     elif schema.get("type") == "null":
         listed = [None]
     else:
-        subs = [finite(sub, root, depth + 1) for sub in schema.get("allOf", [])]
-        known = [s for s in subs if s is not None]
-        if not known:
-            return None
-        listed = known[0]
-    if any(isinstance(value, (list, dict)) for value in listed):
+        for member in schema.get("allOf", ()):
+            if (listed := _candidates(member, depth + 1)) is not None:
+                return listed
         return None
-    spelled = [v for value in listed for v in _spelled(_as_json(value))]
-    compiled = Compiler(root if root is not None else schema).compile(schema)
-    out: list[Any] = []
-    for value in spelled:
-        if compiled.is_valid(value) and not any(_same(value, v) for v in out):
-            out.append(value)
-    return out
+    return None if any(isinstance(value, (list, dict)) for value in listed) else listed
 
 
 def _spelled(value: object) -> list[Any]:
@@ -5335,13 +5345,6 @@ def branches(schema: object) -> list[object] | None:
     if keys == {"type"} and isinstance(schema["type"], list) and len(schema["type"]) > 1:
         return [{"type": name} for name in schema["type"]]
     return None
-
-
-def _same(a: object, b: object) -> bool:
-    """Return whether two listed values are one Python value: ``0.0`` and ``-0.0`` are two."""
-    if isinstance(a, float) and isinstance(b, float):
-        return a == b and math.copysign(1.0, a) == math.copysign(1.0, b)
-    return type(a) is type(b) and json_key(a) == json_key(b)
 
 
 #: The codes valgebra's walk and parser write for a failure no schema makes (its error model,

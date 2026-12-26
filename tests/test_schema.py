@@ -1792,6 +1792,34 @@ def _spelled_as(values: list[Any] | None) -> list[str] | None:
 class TestFinite:
     """A schema listing its values reads as each Python value membership admits for them."""
 
+    def test_the_values_listed_are_read_once_each_however_many_stand_beside_them(self):
+        def calls(count: int) -> int:
+            made = []
+            schema = {"enum": [f"w{at}" for at in range(count)]}
+            sys.setprofile(lambda _, event, __: made.append(1) if event == "call" else None)
+            try:
+                listed = finite(schema)
+            finally:
+                sys.setprofile(None)
+            assert listed == schema["enum"]
+            return len(made)
+
+        few, many = calls(50), calls(200)
+        assert many < 5 * few
+
+    def test_a_member_that_admits_nothing_lists_nothing(self):
+        assert finite({"allOf": [{"minimum": 1}, False]}) == []
+
+    def test_a_boolean_and_the_number_python_reads_it_as_are_each_listed(self):
+        assert _spelled_as(finite({"enum": [1, True, False, 0]})) == [
+            *("1", "1.0", "True", "False", "0", "0.0", "-0.0")
+        ]
+
+    def test_a_value_listed_twice_is_listed_once_where_it_first_stands(self):
+        assert _spelled_as(finite({"enum": ["b", 1, "a", 1.0, "b", 0, -0.0]})) == [
+            *("'b'", "1", "1.0", "'a'", "0", "0.0", "-0.0")
+        ]
+
     @pytest.mark.parametrize(
         ("schema", "values"),
         [
@@ -1806,6 +1834,11 @@ class TestFinite:
             (True, None),
             ({"allOf": [{"minimum": 1}]}, None),
             ({"enum": [[1], 2]}, None),
+            ({"enum": [2, {"a": 1}]}, None),
+            # The first member listing plain values gives them, and the whole filters them.
+            ({"allOf": [{"enum": [[1], 2]}, {"enum": [2, 3]}]}, [2, 2.0]),
+            ({"allOf": [{"minimum": 1}, {"allOf": [{"const": 3}]}]}, [3, 3.0]),
+            ({"allOf": [False, {"enum": [1]}]}, []),
         ],
     )
     def test_the_values_a_schema_lists_are_each_spelling_it_admits(self, schema, values):
@@ -1820,6 +1853,26 @@ class TestFinite:
         root = {"$defs": {"big": {"minimum": 2}}}
         listed = finite({"allOf": [{"enum": [1, 2], "$ref": "#/$defs/big"}]}, root)
         assert _spelled_as(listed) == ["2", "2.0"]
+
+    @pytest.mark.parametrize("beside", [{}, {"$defs": {"big": {"const": 1}}}])
+    def test_a_member_of_an_all_of_with_no_root_given_reads_in_the_whole(self, beside):
+        # The schema given is the root of its members, whose own `$defs` a `#/$defs` never names.
+        member = {"enum": [1, 2], "$ref": "#/$defs/big", **beside}
+        schema = {"allOf": [member], "$defs": {"big": {"minimum": 2}}}
+        assert _spelled_as(finite(schema)) == ["2", "2.0"]
+
+    def test_a_schema_is_compiled_once_whatever_its_members_list(self, monkeypatch):
+        made = []
+
+        class Counted(Compiler):
+            def compile(self, schema, among=None):
+                made.append(schema)
+                return super().compile(schema, among)
+
+        monkeypatch.setattr(schema_module, "Compiler", Counted)
+        schema = {"allOf": [{"enum": [1, 2]}, {"allOf": [{"const": 2}]}]}
+        assert _spelled_as(finite(schema)) == ["2", "2.0"]
+        assert made == [schema]
 
     def test_a_listed_schema_with_no_root_given_is_its_own(self):
         schema = {"enum": [1, 2], "$ref": "#/$defs/big", "$defs": {"big": {"minimum": 2}}}

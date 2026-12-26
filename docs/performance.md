@@ -301,6 +301,10 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
   (`Compiler.apart`, `_disjoint`,
   `test_schemas_no_two_of_which_meet_are_told_by_one_count`). The sample compiles in 742 million
   instructions, and 748 pair by pair.
+- **Listed values are kept by what tells them apart.** One Python value is one type, equality and
+  sign, so a table drops a value listed twice where a list compares it with each kept before it
+  (`finite`, `test_the_values_listed_are_read_once_each_however_many_stand_beside_them`). An `enum`
+  of 200 words is listed in 1.9 million instructions, and 50 value by value.
 - **What one count reads of a key serves each pair after it.** Where the values do not part all the
   branches, the kinds of the value each gives the key part most pairs, with neither object read
   again (`Compiler.tag`, `Compiler.meeting`,

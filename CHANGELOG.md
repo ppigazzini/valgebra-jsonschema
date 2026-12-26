@@ -8,12 +8,17 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 ### Fixed
 
+- `finite(schema)` with no root given reads the references of an `allOf` member in the whole schema.
+  0.0.19 reads them in the member, so it lists no value of a schema that admits one, or raises
+  `Unsupported`.
 - `ignored_keywords(schema, ("format",))` lists a `format` beside a `$ref` in drafts 4, 6 and 7, which read
   the `$ref` alone: `{"$ref": "#/definitions/to", "format": "email"}` admits any string of `to`,
   `assert_format=True` or not. 0.0.19 lists nothing there.
 
 ### Changed
 
+- `finite` reads each listed value once: an `enum` of 200 words takes 1.9 million instructions, and 50 on
+  0.0.19.
 - `upgrade(document, None)` returns a draft 2020-12 document itself where no schema inside names an older
   draft, and 0.0.19 returns a copy. `upgrade(document, older(document))` is the document a `Compiler`
   reads, whatever its draft, and a part of a current one is the object the caller holds.

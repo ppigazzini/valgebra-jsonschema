@@ -95,7 +95,12 @@ packages = ["valgebra_jsonschema"]
 include = ["valgebra_jsonschema", "tests", "docs", "CHANGELOG.md"]
 # The tests holding `AGENTS.md` to the workflow, the lint to its rules and the mutation lanes'
 # tools to theirs stay out with the files they read.
-exclude = ["tests/test_build_surfaces.py", "tests/test_check_markdown.py", "tests/test_mutation.py"]
+exclude = [
+    "tests/test_build_surfaces.py",
+    "tests/test_check_markdown.py",
+    "tests/test_commit_messages.py",
+    "tests/test_mutation.py",
+]
 
 [tool.uv]
 default-groups = ["dev"]
@@ -141,6 +146,7 @@ pytest_add_cli_args = [
     "no:cacheprovider",
     "--ignore=tests/test_build_surfaces.py",
     "--ignore=tests/test_check_markdown.py",
+    "--ignore=tests/test_commit_messages.py",
     "--ignore=tests/test_docs.py",
     "--ignore=tests/test_theory_ledger.py",
     "--ignore=tests/test_mutation.py",

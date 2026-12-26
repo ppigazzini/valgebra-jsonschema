@@ -38,6 +38,11 @@ def test_the_gate_is_the_test_job() -> None:
     assert gate == _job("test")
 
 
+def test_the_gate_fetches_the_history_the_message_check_reads() -> None:
+    """A checkout with no tag skips `tests/test_commit_messages.py`, so the gate fetches them."""
+    assert re.search(r"^\s+fetch-depth: 0$", _job_text("test"), re.MULTILINE)
+
+
 def test_every_run_carries_no_sync() -> None:
     """Every `uv run` the gate and the workflows write carries `--no-sync`."""
     assert all(command.startswith("uv run --no-sync ") for command in _gate() + _job("test"))

@@ -41,6 +41,30 @@ is needed, and a note is never the only place a fact of the tree lives.
 `tools/check_markdown.py` sweeps every tracked file, prose and source alike, for the area's
 name and for a report's.
 
+## What a claim rests on
+
+**The specification and the theory, never a package built on this one.** What a keyword means is
+the draft's, cited by its section. What a set denotes, and what is decided of one, is valgebra's,
+and [the theory page](theory.md) names each published result the compiler implements. A figure is
+read on a schema or a corpus this tree's tools name.
+
+No page, comment, docstring, test, changelog entry or commit message names a package built on this
+one or a program using it, or takes its schemas, its needs or its figures as evidence. A gap or a
+defect found through one is written as what it is here: the schema, the value or the pair of
+schemas, the answer given, and the section or the result that states the right one. A reader can
+check a schema against the specification, and cannot check what another package asked for.
+
+A schema a user shares may stand here as an example or a test's data, as a robot's skills do. The
+text says what the schema exercises, and never whose it is.
+
+Three kinds of package are named. valgebra is the one this package reads into. A test oracle, as
+the `jsonschema` package or `jsonschema-rs` is, judges an answer without going through the code
+under test. A tool is compared with this one to say what this one answers.
+
+`tools/check_markdown.py` refuses the names, `BUILT_ON` there, in every tracked file, and
+`tests/test_commit_messages.py` in every unreleased message. Neither sees a claim that rests on
+such a package and leaves its name out: that one is a reviewer's to refuse.
+
 ## Claims
 
 A claim needs evidence in the same sentence or the next one.
@@ -190,6 +214,8 @@ measurement. What remains open.
 - No provenance: not who found it, not how, not what was tried first, not how long it stood.
 - No references to uncommitted files, external trackers, or the tooling that produced the
   change.
+- No package built on this one, as [what a claim rests on](#what-a-claim-rests-on) says: the
+  message argues from the specification, the sets and the result.
 
 A defect is described in the present tense as a property:
 

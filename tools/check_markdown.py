@@ -10,6 +10,11 @@ working area or of a report in it: `.gitignore` names the area, so such a name
 points every reader but its author at nothing. `.gitignore`, which declares the
 area, and this file, which names it to refuse it, are exempt.
 
+Every tracked file is swept as well for the name of a package built on this one,
+`BUILT_ON`: a claim rests on the specification and the theory, which a reader can
+check, and not on what such a package asked for. This file and its test, which
+name them to refuse them, are exempt.
+
     uv run python tools/check_markdown.py            # every tracked file
     uv run python tools/check_markdown.py README.md  # specific files
 
@@ -58,11 +63,18 @@ SITE_LINK = re.compile(re.escape(SITE) + r"([^)#\s]*)(?:#([^)\s]*))?\)")
 #: What the site's build writes, which no page in the tree stands for.
 SITE_GENERATED = frozenset({"llms.txt", "llms-full.txt"})
 HEADING = re.compile(r"^#{1,6} (.+?) *#*$")
-# The untracked working area, and a report in it. A report is named in prose, with no path to
-# match, so its name is held directly.
-INTERNAL = re.compile(r"__DEV|REPORT-[0-9]+")
+# The untracked working area, a report in it, and an entry of one. Each is named in prose, with no
+# path to match, so its name is held directly.
+INTERNAL = re.compile(r"__DEV|REPORT-[0-9]+|\bVJ-[0-9]+\b")
 # The files that name the area to declare it or to refuse it.
 DECLARES_INTERNAL = frozenset({ROOT / ".gitignore", ROOT / "tools" / "check_markdown.py"})
+
+# A package built on this one, or on valgebra beside it, and the word for whoever wrote one.
+BUILT_ON = re.compile(r"\bvalgebra[-_](?:planning|vtjson)\b|\badopters?\b", re.IGNORECASE)
+# The files that name such a package to refuse it.
+DECLARES_BUILT_ON = frozenset(
+    {ROOT / "tools" / "check_markdown.py", ROOT / "tests" / "test_check_markdown.py"}
+)
 
 
 def strip_code_spans(line: str) -> str:
@@ -124,6 +136,27 @@ def internal_references(path: Path) -> list[str]:
         "reader but its author, so the sentence states the fact itself"
         for n, line in enumerate(text.splitlines(), 1)
         for match in INTERNAL.finditer(line)
+    ]
+
+
+def built_on_problems(line: str) -> list[str]:
+    """Return one message per name of a package built on this one."""
+    return [
+        f"names {name}, a package built on this one: state the schema, and the section or the "
+        "result that settles it"
+        for name in BUILT_ON.findall(line)
+    ]
+
+
+def built_on_references(path: Path) -> list[str]:
+    """Return one message per name in ``path`` of a package built on this one."""
+    if path.resolve() in DECLARES_BUILT_ON:
+        return []
+    text = path.read_bytes().decode("utf-8", errors="replace")
+    return [
+        f"{path}:{n}: {why}"
+        for n, line in enumerate(text.splitlines(), 1)
+        for why in built_on_problems(line)
     ]
 
 
@@ -279,7 +312,7 @@ def main(argv: list[str]) -> int:
     files = [p for p in files if p.exists()]
     pages = [p for p in files if p.suffix == ".md"]
     problems = [msg for p in pages for msg in check(p)]
-    problems += [msg for p in files for msg in internal_references(p)]
+    problems += [msg for p in files for msg in internal_references(p) + built_on_references(p)]
     if not argv:
         problems += manifest_problems((ROOT / "mkdocs.yml").read_text("utf-8"), ROOT / "docs")
     for msg in problems:

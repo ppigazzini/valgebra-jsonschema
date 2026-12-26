@@ -63,6 +63,11 @@ tests of the repository's own text and tools out of every mutant's copy.
 
 - [The writing page](docs/dev/writing.md) is the standard for pages, comments and commit
   messages.
+- **A claim rests on the specification and the theory, never on a package built on this one.**
+  No page, comment, test, changelog entry or commit message names such a package or takes its
+  schemas, needs or figures as evidence, a gap found through one included.
+  [What a claim rests on](docs/dev/writing.md#what-a-claim-rests-on) states it whole. A test
+  oracle and a tool compared with this one are named freely.
 - [The theory page](docs/dev/theory.md) names the code resting on each published result, and
   an item implementing one cites it by key and place, as the writing page says.
 - `docs/` is the user guide `mkdocs.yml` builds and the workflow `Docs` publishes, with

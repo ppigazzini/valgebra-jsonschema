@@ -9,7 +9,7 @@ still going, keyed by event as well, so a push to `main` never cancels the night
 
 | job | what it holds |
 |---|---|
-| `lint, types and tests, on Linux at 3.15` | `uv lock --check`, ruff, ty, `tools/check_markdown.py`, the suite at 100% branch coverage under `-X warn_default_encoding`, and every study with `--check`; it records a context for each test and uploads the coverage file as `contexts` |
+| `lint, types and tests, on Linux at 3.15` | `uv lock --check`, ruff, ty, `tools/check_markdown.py`, the suite at 100% branch coverage under `-X warn_default_encoding`, and every study with `--check`; it fetches the history, so the messages of the commits past the last tag are read for a name they may not carry; it records a context for each test and uploads the coverage file as `contexts` |
 | `the suite on Linux at 3.11, ..., 3.15t` | the suite on every interpreter `requires-python` admits, the free-threaded 3.14t and 3.15t among them |
 | `the suite on macos-26 at 3.15`, `... windows-2025-vs2026 at 3.15` | the suite on the newest interpreter of each other platform |
 | `the wheel, the site and the audits` | the wheel built and imported, the site built strict, `gh actions-lock --verify`, zizmor, the public names against the last tag, and pip-audit over the exported lock |

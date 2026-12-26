@@ -24,6 +24,27 @@ def test_a_link_says_what_the_page_holds() -> None:
     assert not check_markdown.link_text_problems("see [`llms.txt`](https://example.com/llms.txt)")
 
 
+def test_a_package_built_on_this_one_is_refused_and_an_oracle_is_not(tmp_path: Path) -> None:
+    for named in (
+        "as valgebra-planning reads a tool's arguments",
+        "from valgebra_planning import prove",
+        "the suite of valgebra-vtjson passes",
+        "Two adopters wrote these words by hand",
+    ):
+        assert check_markdown.built_on_problems(named), named
+    for free in (
+        "valgebra decides it, and valgebra_jsonschema/_valgebra.py imports it",
+        "the `jsonschema` package and jsonschema-rs admit the value",
+        "a schema language adopted by a draft",
+    ):
+        assert not check_markdown.built_on_problems(free), free
+    page = tmp_path / "page.py"
+    page.write_text("X = 1\n# as valgebra-planning does\n", encoding="utf-8")
+    (problem,) = check_markdown.built_on_references(page)
+    assert problem.startswith(f"{page}:2: names valgebra-planning")
+    assert not check_markdown.built_on_references(Path(check_markdown.__file__))
+
+
 def test_a_link_to_the_site_names_a_published_page_and_anchor() -> None:
     site = check_markdown.SITE
     for good in ("", "mcp/", "mcp/#what-a-tools-schema-may-hold", "llms.txt"):

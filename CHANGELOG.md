@@ -6,6 +6,15 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.0.19] - 2026-12-26
+
+A release that reads each schema in the draft it is written in, wherever it stands: inside a document
+of another draft, below an `unevaluatedProperties`, behind a `$ref` into a place no keyword reads, or
+as a part given to a `Compiler`. 0.0.1 to 0.0.18 read some of those as another draft and admit a value
+the schema refuses, so an older schema, or a document holding one, is a reason to upgrade.
+`ignored_keywords` says where each keyword a draft ignores stands. Each count below is of instructions,
+read on CPython 3.15 beside 0.0.18, both on valgebra 0.0.44.
+
 ### Security
 
 - The items a `contains` finds are left to `unevaluatedItems` in a draft 2019-09 document, whose section
@@ -48,6 +57,16 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 ### Changed
 
+- The least valgebra is 0.0.44, which proves no object below its split by a Python function, and keeps
+  what it read of two sets between the questions about them: whether an object of two properties lies
+  inside another takes 18,000 instructions asked again, where it takes 243,000 on 0.0.43.
+- A compile asks the draft of each schema, and takes up to 2% more: an object of two properties in
+  draft-07 129,000 instructions, where 0.0.18 takes 128,000, and 330 schemas of JSONSchemaBench 0.9%
+  more. A document supplied by `documents` is held to the nesting bound as the compiled one is, and one
+  of an object takes 186,000, where it takes 174,000. A new `Compiler` reads its whole document before
+  it answers: what eight keys hold takes `below` 1,012,000 on a compiler each, where 0.0.18 takes
+  748,000, and 660,000 on one held for all, where it takes 642,000. A check takes what it does on
+  0.0.18.
 - `ignored_keywords(schema)` lists each keyword a document's draft ignores with its location, a JSON
   Pointer from the root of the document as written: `[("maxLenght", "/properties/name/maxLenght")]`.
   It reads the text and compiles nothing, so a keyword in a definition no reference names is listed
@@ -1025,7 +1044,8 @@ A release of the user guide, with no change to the compiler: every schema compil
   records. Of the containment test suite's 10890 questions, 7048 are proven, 3560 refuted,
   246 undecided and 36 refused.
 
-[Unreleased]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.18...HEAD
+[Unreleased]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.19...HEAD
+[0.0.19]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.18...v0.0.19
 [0.0.18]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.17...v0.0.18
 [0.0.17]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.16...v0.0.17
 [0.0.16]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.15...v0.0.16

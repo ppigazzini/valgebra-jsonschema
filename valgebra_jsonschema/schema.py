@@ -5712,6 +5712,8 @@ def ignored_keywords(schema: object, keywords: Collection[str] = ()) -> list[tup
     """
     _check_nesting(schema)
     read: dict[int | None, frozenset[str]] = {}
+    # An annotation the caller names asserts, but beside such a `$ref`.
+    beside = _READ_BESIDE_REF.difference(keywords) | {"$ref"}
     found: list[tuple[str, str]] = []
     pending = [("", schema, older(schema))]
     while pending:
@@ -5723,7 +5725,7 @@ def ignored_keywords(schema: object, keywords: Collection[str] = ()) -> list[tup
         idle = _IDLE_WITHOUT[draft]
         known = read.get(draft) or read.setdefault(draft, _READ_BY[draft].union(keywords))
         if "$ref" in node and draft not in _SINCE_2019:
-            known, idle = _READ_BESIDE_REF, {}
+            known, idle = beside, {}
         elif draft and isinstance(node.get("items"), list):
             known |= {"additionalItems"}
         inside: list[tuple[str, object, int | None]] = []

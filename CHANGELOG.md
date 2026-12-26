@@ -6,6 +6,17 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.0.20] - 2026-12-26
+
+A release that reads seven more formats, `uri` among them, and names a failure's keyword in more cases
+and for less. 0.0.1 to 0.0.19 admit under `format: email` an address RFC 5321 forbids, so asserting
+`email` is a reason to upgrade. Each count below is of instructions, read on CPython 3.15 beside 0.0.19,
+both on valgebra 0.0.44.
+
+- A compile takes what it does on 0.0.19: 330 schemas of JSONSchemaBench 869 million, and 876 with their
+  formats asserted. A process's first `email` or `ipv6` takes 1% more than importing the package and
+  checking one takes there, for its pattern.
+
 ### Security
 
 - `format: email` under `assert_format` refuses a quoted local part holding a control character or one

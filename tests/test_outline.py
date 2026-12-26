@@ -253,6 +253,52 @@ def test_two_schemas_are_told_to_meet_or_apart_by_their_text(a, b, told):
         assert _is_empty(a, b) is not told
 
 
+def _of(name: object, **beside: Any) -> dict[str, Any]:
+    return {"type": "string", "format": name, **beside}
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "asserted", "told"),
+    [
+        (_of("email"), _of("hostname"), True, False),
+        (_of("email"), _of("hostname"), {"email", "hostname"}, False),
+        (_of("email", maxLength=9), {"type": "string", "allOf": [_of("ipv6")]}, True, False),
+        ({"type": "string", "allOf": [_of("uri"), _of("ipv4")]}, {"type": "string"}, True, False),
+        # One that annotates, or is of the integers, confines no string.
+        (_of("email", minLength=1), _of("hostname", minLength=1), False, None),
+        (_of("email"), _of("hostname"), {"email"}, None),
+        (_of("email"), _of({}), {"email"}, None),
+        (_of("email"), _of("int64"), True, None),
+        # valgebra is asked where two formats share a string, and of one format.
+        (_of("uri"), _of("iri"), True, None),
+        (_of("email"), _of("email"), True, None),
+        (_of("email"), {"type": "string", "pattern": "a"}, True, None),
+        # A value of another kind is of every format over strings.
+        (
+            {"type": ["string", "array"], "format": "email", "minItems": 2},
+            {"type": ["string", "array"], "format": "hostname", "minItems": 2},
+            True,
+            None,
+        ),
+    ],
+)
+def test_two_formats_no_string_is_of_tell_their_schemas_apart(a, b, asserted, told):
+    for first, second in ((a, b), (b, a)):
+        compiler, pair = _reading(first, second, assert_format=asserted)
+        assert compiler.meeting(*pair) is told
+
+
+def test_two_formats_are_asked_of_once_a_process_and_not_by_a_compile():
+    schema_module._apart.cache_clear()
+    schema = {"oneOf": [_of("hostname"), _of("email")]}
+    for _ in range(2):
+        compiler = Compiler(schema, assert_format=True)
+        held = compiler.compile(schema)
+        assert compiler.asked == {}
+        assert [held.is_valid(v) for v in ("a.b", "a@b.c", "a b", 1)] == [True, True, False, False]
+    assert schema_module._apart.cache_info().misses == 1
+
+
 def test_the_values_a_schema_lists_for_a_key_are_the_ones_each_part_of_it_lists():
     parts = [
         {**_NEEDS_A, "properties": {"a": {"enum": [1, 2, 3]}}},

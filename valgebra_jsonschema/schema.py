@@ -78,7 +78,7 @@ from valgebra_jsonschema._valgebra import (
     union,
 )
 from valgebra_jsonschema.errors import Unsupported, UnsupportedDialect
-from valgebra_jsonschema.formats import INTEGER_FORMATS, LANGUAGES, PREDICATES, READ
+from valgebra_jsonschema.formats import INTEGER_FORMATS, LANGUAGES, PREDICATES, READ, written
 from valgebra_jsonschema.patterns import Written, search, words
 
 #: The floats ``json.loads`` returns for a JSON number: every float but NaN. RFC 8259 §6 has
@@ -574,6 +574,7 @@ def _text(document: object) -> str | None:
 #: The kinds of JSON values, an integer being a number.
 _EVERY_KIND = frozenset({"null", "boolean", "number", "string", "array", "object"})
 _OBJECT_ALONE = frozenset({"object"})
+_STRING_ALONE = frozenset({"string"})
 #: The set of the one name a single ``type`` holds, by the name.
 _NAMED_ALONE = {name: frozenset({name}) for name in KINDS}
 #: The kind a single ``type`` names.
@@ -1183,12 +1184,26 @@ class Compiler:
         if listed:
             return None if frozenset.intersection(*listed) else False
         if "object" not in kinds:
-            return None
+            strings = self.assert_format and kinds == _STRING_ALONE
+            return False if strings and self._formats_apart(told) else None
         met = [part for one in told for part in one.met]
         either = [branches for one in told for branches in one.either]
         held = self._required_hold(met, either, hops)
         # No object at all leaves the other kinds, and the text has no sample of them.
         return None if held is False and kinds != _OBJECT_ALONE else held
+
+    def _formats_apart(self, told: Sequence[_Outline]) -> bool:
+        """Return whether two formats ``told`` asserts of one string share none.
+
+        valgebra is asked of a pair of formats once a process (`_apart`), and would be of two
+        branches of a ``oneOf`` at each compile.
+        """
+        named = [part["format"] for one in told for part, _ in one.met if "format" in part]
+        if not named[1:]:
+            return False
+        read = {name for name in named if isinstance(name, str) and name in _OVER_STRINGS}
+        asserted = sorted(filter(self.asserts, read))
+        return any(_apart(*pair) for pair in itertools.combinations(asserted, 2))
 
     def _required_hold(
         self,
@@ -1352,33 +1367,46 @@ class Compiler:
         ``a string matching '^[a-f]{2}$'``, and so does its ``message``, where the expected
         set's span occurs once. The strings of a ``const`` or an ``enum`` are one pattern too
         (`_strings_set`), named as the literals they are: ``one of: the literal 'celsius', the
-        literal 'fahrenheit'`` for ``a string matching 'celsius|fahrenheit'``. A text two patterns
-        translate to, as ``\d`` and ``[0-9]`` do, or a pattern and a list of strings, and a part a
-        lookaround is read as are named as valgebra gave them, and so is every other key. A
-        constant of the schema spelling such a label is renamed with it.
+        literal 'fahrenheit'`` for ``a string matching 'celsius|fahrenheit'``. A ``format`` that
+        asserts is named too, ``a string of format 'email'`` for ``a passing _is_email``. A text
+        two patterns translate to, as ``\d`` and ``[0-9]`` do, or a pattern and a list of
+        strings, and a part a lookaround is read as are named as valgebra gave them, and so is
+        every other key. A constant of the schema spelling such a label is renamed with it.
         """
-        out = dict(failure)
+        out: dict[str, object] = {**failure}
         expected = out.get("expected")
         if not isinstance(expected, str):
             return out
         named = expected
+        if "a string matching " in expected:
+            named = self._patterns_worded(expected)
+        if self.assert_format:
+            named = _formats_worded(named)
+        if named == expected:
+            return out
+        out["expected"] = named
+        message = out.get("message")
+        if isinstance(message, str):
+            around = message.split(f"expected {expected}, got ")
+            if len(around) == _ONE_SPAN:
+                out["message"] = f"expected {named}, got ".join(around)
+        return out
+
+    def _patterns_worded(self, expected: str) -> str:
+        """Return the set a failure names, each pattern this compiler wrote in the schema's text."""
         for body, texts in self.patterns.items():
-            label = f"a string matching {body!r}"
-            if len(texts) == 1 and label in named:
+            label = _matching(body)
+            if len(texts) == 1 and label in expected:
                 (text,) = texts
                 if isinstance(text, str):
-                    named = named.replace(label, f"a string matching {text!r}")
+                    expected = expected.replace(label, f"a string matching {text!r}")
                     continue
                 strings = _literals(text)
                 # Inside a list of alternatives the strings are some of them.
-                named = named.replace(f"str and {label}", strings)
-                named = named.replace(label, strings if len(text) == 1 else f"one of: {strings}")
-        out["expected"] = named
-        message = out.get("message")
-        span = f"expected {expected}, got "
-        if isinstance(message, str) and message.count(span) == 1:
-            out["message"] = message.replace(span, f"expected {named}, got ")
-        return out
+                expected = expected.replace(f"str and {label}", strings)
+                listed = strings if len(text) == 1 else f"one of: {strings}"
+                expected = expected.replace(label, listed)
+        return expected
 
     def compile(self, schema: object, among: frozenset[str] | None = None) -> Validator[Any]:
         """Return the set of JSON values ``schema`` admits.
@@ -1752,10 +1780,10 @@ class Compiler:
         if isinstance(name, str) and name in INTEGER_FORMATS:
             return self.guard("number", _integers(name))
         if isinstance(name, str) and name in LANGUAGES:
-            return self.guard("string", _language(name))
+            return self.guard("string", written(name))
         if isinstance(name, str) and name in PREDICATES:
             self.opaque.add(f"format {name}")
-            return self.guard("string", opaque(str, PREDICATES[name]))
+            return self.guard("string", _asked(name))
         msg = f"keyword 'format' holds {name!r:.60}, which is not asserted here"
         raise Unsupported(msg)
 
@@ -3756,14 +3784,53 @@ def _integers(name: str) -> Validator[Any]:
 
 
 @functools.cache
-def _language(name: str) -> Validator[Any]:
-    """Return the strings of a format a regular expression reads, built once a process.
+def _asked(name: str) -> Validator[Any]:
+    """Return the strings a format's function takes, built once a process.
 
-    valgebra reads a pattern into its automaton at each build, about 70 us for ``date``'s, and
-    a set is a value: every schema asserting one format holds one set, and the guard around it
+    A set is a value: every schema asserting one format holds one set, and the guard around it
     costs a microsecond.
     """
-    return Validator(Annotated[str, Regex(LANGUAGES[name])])
+    return opaque(str, PREDICATES[name])
+
+
+@functools.lru_cache(maxsize=4096)
+def _formats_worded(expected: str) -> str:
+    """Return the set a failure names, each format over strings in it by its name.
+
+    valgebra names a format's pattern by its text, and its function by its name, which no
+    keyword of a caller's prints: each is read off the failure's text alone. A name sorts after
+    the one that opens it, so ``uri-reference`` is read before ``uri``.
+    """
+    for name, pattern in LANGUAGES.items():
+        expected = expected.replace(_matching(pattern), f"a string of format {name!r}")
+    for name in sorted(PREDICATES, reverse=True):
+        test = f"a passing _is_{name.replace('-', '_')}"
+        expected = expected.replace(test, f"a string of format {name!r}")
+    return expected
+
+
+#: How many parts the one place a failure's message names its set cuts it in.
+_ONE_SPAN = 2
+
+
+#: The formats over strings.
+_OVER_STRINGS = READ - INTEGER_FORMATS.keys()
+
+
+@functools.cache
+def _apart(one: str, other: str) -> bool:
+    """Return whether no string is of two formats, asked once a process, their names in order.
+
+    Their patterns alone are asked of, which hold every string of each: valgebra proves ``email``
+    and ``hostname`` apart so, and not with the length of each beside its pattern.
+    """
+    return intersection(written(one), written(other)).is_empty()
+
+
+@functools.lru_cache(maxsize=4096)
+def _matching(pattern: str) -> str:
+    """Return how valgebra's failure names a pattern, whose every character is read to quote it."""
+    return f"a string matching {pattern!r}"
 
 
 @functools.cache

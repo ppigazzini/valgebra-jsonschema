@@ -233,7 +233,7 @@ the command that prints it.
 
 - **No reference is fetched.** A `$ref` to a document neither the one compiled nor `documents`
   holds is refused.
-- **`format` is an annotation**, as draft 2020-12 makes it; `assert_format=True` reads 17
+- **`format` is an annotation**, as draft 2020-12 makes it; `assert_format=True` reads 24
   formats as assertions and refuses any other, and `assert_format` given names asserts those.
 - **An opaque keyword costs relations.** Membership through it is exact; an inclusion that has
   to look inside it, past [what a set says of it](compiler.md#opaque-keywords), is undecided.

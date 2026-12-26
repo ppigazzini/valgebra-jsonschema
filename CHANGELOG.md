@@ -6,22 +6,45 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- `format: email` under `assert_format` refuses a quoted local part holding a control character or one
+  outside ASCII, as `"\u0000"@example.com`: RFC 5321's section 4.1.2 lets a quoted string hold the
+  printable ASCII characters and the space alone. 0.0.1 to 0.0.19 admit it.
+
+### Added
+
+- `assert_format` reads `uri`, `uri-reference`, `iri`, `iri-reference`, `uri-template`, `json-pointer`
+  and `relative-json-pointer`, which 0.0.19 refuses: 24 formats in all, each by the grammar its
+  specification gives. The two pointers are regular languages, so a relation through one is decided; the
+  other five are functions `Compiler.opaque` names, as `email` is.
+- `Compiler.reworded` names a `format` that asserts, `a string of format 'email'`, where valgebra's
+  failure holds its pattern or its function's name.
+
+### Changed
+
+- `Compiler.reworded` looks for the schema's patterns only in a failure that names one: a wrong type
+  beside sixteen patterns takes 2,200 instructions, and 33,700 on 0.0.19.
+- `finite` reads each listed value once: an `enum` of 200 words takes 1.9 million instructions, and 50 on
+  0.0.19.
+- A `oneOf` of two formats over strings asks once a process whether they share one, and takes 0.23 of what
+  it does on 0.0.19 at best.
+- A check of an `email`, `hostname`, `ipv6`, `time` or `date-time` takes 0.11 to 0.33 of what it does on
+  0.0.19: each asks the pattern of its grammar.
+- `upgrade(document, None)` returns a draft 2020-12 document itself where no schema inside names an older
+  draft, and 0.0.19 returns a copy. `upgrade(document, older(document))` is the document a `Compiler`
+  reads, whatever its draft, and a part of a current one is the object the caller holds.
+
 ### Fixed
 
 - `finite(schema)` with no root given reads the references of an `allOf` member in the whole schema.
   0.0.19 reads them in the member, so it lists no value of a schema that admits one, or raises
   `Unsupported`.
+- `format: email` admits an address literal whose numbers are written in three digits, as
+  `a@[127.000.000.001]`, which RFC 5321's section 4.1.3 gives and 0.0.19 refuses.
 - `ignored_keywords(schema, ("format",))` lists a `format` beside a `$ref` in drafts 4, 6 and 7, which read
   the `$ref` alone: `{"$ref": "#/definitions/to", "format": "email"}` admits any string of `to`,
   `assert_format=True` or not. 0.0.19 lists nothing there.
-
-### Changed
-
-- `finite` reads each listed value once: an `enum` of 200 words takes 1.9 million instructions, and 50 on
-  0.0.19.
-- `upgrade(document, None)` returns a draft 2020-12 document itself where no schema inside names an older
-  draft, and 0.0.19 returns a copy. `upgrade(document, older(document))` is the document a `Compiler`
-  reads, whatever its draft, and a part of a current one is the object the caller holds.
 
 ## [0.0.19] - 2026-12-26
 
@@ -1061,7 +1084,8 @@ A release of the user guide, with no change to the compiler: every schema compil
   records. Of the containment test suite's 10890 questions, 7048 are proven, 3560 refuted,
   246 undecided and 36 refused.
 
-[Unreleased]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.19...HEAD
+[Unreleased]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.20...HEAD
+[0.0.20]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.19...v0.0.20
 [0.0.19]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.18...v0.0.19
 [0.0.18]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.17...v0.0.18
 [0.0.17]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.16...v0.0.17

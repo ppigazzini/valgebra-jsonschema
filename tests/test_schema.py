@@ -7577,12 +7577,17 @@ class TestLocated:
             compiler.compile(schema).validate(value)
         return compiler.located(refused.value.errors[0], value)
 
-    @pytest.mark.parametrize("name", sorted(schema_module.LANGUAGES))
-    def test_a_format_s_language_is_its_pattern_s_set_built_once(self, name: str):
-        # Every compiler asserting the format holds the set its pattern builds, built once.
-        built = Validator(Annotated[str, schema_module.Regex(schema_module.LANGUAGES[name])])
-        assert schema_module._language(name) == built
-        assert schema_module._language(name) is schema_module._language(name)
+    @pytest.mark.parametrize("name", sorted(schema_module._OVER_STRINGS))
+    def test_a_format_s_set_is_built_once(self, name: str):
+        # Every compiler asserting the format holds the set its pattern or its function builds.
+        first = Compiler({}, assert_format=True)._format(name)
+        assert Compiler({}, assert_format=True)._format(name) == first
+        if name in schema_module.PREDICATES:
+            assert schema_module._asked(name) is schema_module._asked(name)
+        else:
+            built = Validator(Annotated[str, schema_module.Regex(schema_module.LANGUAGES[name])])
+            assert schema_module.written(name) == built
+            assert schema_module.written(name) is schema_module.written(name)
 
     def test_a_format_is_named_where_the_compiler_asserts_it(self):
         # Asserted, `format` refuses as any keyword does; read as an annotation, it refuses

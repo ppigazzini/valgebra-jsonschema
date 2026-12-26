@@ -53,11 +53,60 @@
    "opaque": 51
   },
   {
+   "file": "iri-reference",
+   "passed": 21,
+   "failed": 0,
+   "skipped": 0,
+   "opaque": 21
+  },
+  {
+   "file": "iri",
+   "passed": 26,
+   "failed": 0,
+   "skipped": 0,
+   "opaque": 26
+  },
+  {
+   "file": "json-pointer",
+   "passed": 40,
+   "failed": 0,
+   "skipped": 0,
+   "opaque": 0
+  },
+  {
+   "file": "relative-json-pointer",
+   "passed": 26,
+   "failed": 0,
+   "skipped": 0,
+   "opaque": 0
+  },
+  {
    "file": "time",
    "passed": 56,
    "failed": 0,
    "skipped": 0,
    "opaque": 56
+  },
+  {
+   "file": "uri-reference",
+   "passed": 31,
+   "failed": 0,
+   "skipped": 0,
+   "opaque": 31
+  },
+  {
+   "file": "uri-template",
+   "passed": 48,
+   "failed": 0,
+   "skipped": 0,
+   "opaque": 48
+  },
+  {
+   "file": "uri",
+   "passed": 48,
+   "failed": 0,
+   "skipped": 0,
+   "opaque": 48
   },
   {
    "file": "uuid",

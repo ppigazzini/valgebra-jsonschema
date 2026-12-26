@@ -69,7 +69,7 @@ value.
 
 **It checks, and does not convert.** `"days": "3"` is a string, and the model is told so rather
 than the value read as a number. `format` asserts nothing unless asked:
-`read_tool(spec, assert_format=True)` reads 17 formats as assertions and refuses a schema
+`read_tool(spec, assert_format=True)` reads 24 formats as assertions and refuses a schema
 naming any other ([what a tool's schema may hold](mcp.md#what-a-tools-schema-may-hold)).
 
 ## A schema change, checked before release
@@ -380,9 +380,10 @@ assert {name: problems(text) for name, text in files.items()} == {
 ```
 
 **Report the path and the code, not the message.** A message renders the set the schema
-compiled to, not the keyword it was written as: a `format` reads as its predicate or its
-regular expression, a `pattern` as its translation into valgebra's dialect, and an `integer`
-with a bound as `int and >= 1, float and >= 1`. The path names the value and the code the
+compiled to, not the keyword it was written as: a `format` reads as its
+regular expression or its function, a `pattern` as its translation into valgebra's dialect, and an `integer`
+with a bound as `int and >= 1, float and >= 1`; `Compiler.reworded` names
+[the first two in the schema's text](compiler.md#a-failure-in-the-schemas-text). The path names the value and the code the
 failed check, and both are stable. The keyword that made a failure is the compiler's to name:
 `Compiler(schema).located(failure, value)` adds `keyword` and `keywordLocation`, the location
 along the evaluation path through each `$ref` as a JSON Pointer, as JSON Schema's output names an
@@ -404,7 +405,7 @@ tool's schemas for it.
 A file in TOML or YAML is parsed by the library that owns the
 format, and the value it returns checked with `validate`, which reads only what `json.loads`
 could return: a TOML date is no JSON value, and no schema admits it. `assert_format=True`
-refuses a schema whose `format` is one of the many it does not read, `uri` among them, so a
+refuses a schema whose `format` is one it does not read, as the `url` some write for `uri`, so a
 schema from elsewhere compiles with formats as annotations or not at all.
 
 ## What a schema asserts

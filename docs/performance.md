@@ -345,6 +345,10 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
   question. Its set is kept by the object, the part and the base around it (`_holds`), so the
   next value asked pays the check alone, and the compiler keeps nothing for it
   (`test_a_compiler_compiles_each_part_it_asks_a_value_of_once`).
+- **A failure's text is searched for what it can hold.** `reworded` reads the patterns a schema wrote
+  only for a failure naming one, and keeps what a text of formats reads as by the text
+  (`Compiler.reworded`, `_formats_worded`). A wrong type beside sixteen patterns is worded in 2,200
+  instructions, and 33,700 with every pattern looked for.
 - **A path is read once a step.** `below` reads each reference's target once a step under one
   dynamic scope, however many branches reach it, so a chain of n definitions each applying the
   next twice costs n readings and not 2ⁿ
@@ -406,11 +410,29 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
   the schemas that text reaches (`Compiler._source`, `TestAPartInsideAFixpoint`).
   `cityjson.min.schema.json` and itself with a property added are related both ways in 0.7 ms, and
   left undecided after 2.2 s with a function made at each compile.
+- **A long pattern is asked by a function, and printed by none.** A failure prints each pattern of
+  the set that refused, and a union those of every branch: an `email` refused where `null` is the
+  other branch is worded in 239,700 instructions with its 1,814 characters in the set, and in 24,100
+  as a function asking them. The function costs a relation through it, so a format whose pattern is
+  whole in some 200 characters is a set (`LANGUAGES`, `PREDICATES`,
+  `test_a_format_a_function_holds_is_opaque`).
+- **What a function can refuse without its pattern, it does.** A text with no `@` is no `email`, and
+  one under twenty characters no `date-time`, so 1,300 instructions refuse the first, and an `email`
+  takes 3,600. Its grammar is a pattern valgebra reads into an automaton once a process (`written`,
+  `test_a_text_too_short_or_with_no_at_is_refused_with_no_pattern_asked`).
+- **Two formats are told apart once a process.** No string is of an `email` and of an `ipv6`, which
+  valgebra proves from the two patterns, and the answer is kept by the two names (`Compiler.hold`,
+  `_apart`, `test_two_formats_are_asked_of_once_a_process_and_not_by_a_compile`). A `oneOf` of the
+  two compiles in 190,000 instructions, and in 274,000 as two functions valgebra looks inside
+  neither of.
 - **A schema past valgebra's limit keeps its membership.** It is read by predicate, which costs
   relations and no answer about a value ([what is opaque](compiler.md#opaque-keywords)).
 
 ## Measured and not taken
 
+- **A format of a long pattern as a set**, which would decide `uri` inside `uri-reference`. A failure
+  prints the pattern, at some 60 instructions a character, and `reworded` reads it back: a refused
+  `email` is worded in 121,600 instructions, and 15,500 through a function.
 - **The nesting check in one call of C**, by the text `json` writes of the document or by the types of
   each object's values, `_LEAVES.issuperset(map(type, …))`: a tool of three parameters is read in
   31,000 instructions either way, where the walk takes 24,000. Its objects hold two values or three,

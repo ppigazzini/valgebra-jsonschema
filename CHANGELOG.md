@@ -8,6 +8,33 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 ### Security
 
+- The items a `contains` finds are left to `unevaluatedItems` in a draft 2019-09 document, whose section
+  9.3.1.3 reads `items` and `additionalItems` alone: `{"contains": {"type": "integer"},
+  "unevaluatedItems": false}` refuses `[1]`, which 0.0.1 to 0.0.18 admit as draft 2020-12 does. A
+  `contains` in a supplied document of an older draft evaluates no item for a schema that refers to it
+  either.
+- A schema inside a document that declares a draft of its own is read in it, where a keyword applies it
+  and where a reference names it, as draft 2020-12's section 9.3.2 lets an embedded resource be and as
+  python-jsonschema and jsonschema-rs read one: a draft 2020-12 `{"prefixItems": [{"type": "integer"}]}`
+  under the `allOf` of a draft-07 document refuses `["a"]`. 0.0.1 to 0.0.18 read it in the draft of the
+  document, which does not define `prefixItems`, and admit `["a"]`; 0.0.18 refuses to compile a draft
+  2020-12 document where an embedded resource declares an older draft. `ignored_keywords` lists a keyword
+  by the draft of the schema holding it, and `upgrade(document, None)` rewrites the older schemas inside a
+  draft 2020-12 document. A resource declaring a dialect that is none of the five drafts is read as on
+  0.0.18, but that one inside a draft 2020-12 document compiles beside a resource that declares it, and a
+  reference to the inner one is refused.
+- A schema under `unevaluatedProperties` or `unevaluatedItems` is read in the draft of a draft 2019-09
+  document, as one under any other keyword is, where 0.0.1 to 0.0.18 read it as draft 2020-12's:
+  `{"unevaluatedProperties": {"prefixItems": [true], "unevaluatedItems": false}}` refuses `{"a": [1]}`,
+  which they admit, since draft 2019-09 does not define `prefixItems`. An `items` array or a
+  `$recursiveRef` there, which 0.0.18 refuses to compile, is read. A `$ref` to an `$anchor` or an `$id`
+  under either keyword finds it, in draft 2020-12 as well, where 0.0.18 raises `Unsupported`. A value of
+  either that is no schema is refused by its own name, where 0.0.18 names `additionalProperties` or none.
+- An `unevaluatedItems` or an `unevaluatedProperties` beside a `$ref` to a schema whose `if`, `anyOf`,
+  `oneOf` or `contains` holds it again is read, as python-jsonschema and jsonschema-rs do:
+  `{"contains": {"$ref": "#", "unevaluatedItems": false}}` admits `[1]` and refuses `[[]]`, where
+  compiling it on 0.0.1 to 0.0.18 raises `RecursionError`. More than four such keywords inside each
+  other, and one held again at the same instance, raise `Unsupported`.
 - A `$ref` whose JSON Pointer names a schema below a keyword no draft defines, or in a `default` or a
   `const`, reads it in the draft of the document, as python-jsonschema and jsonschema-rs do. In 0.0.1 to
   0.0.18 it is read as draft 2020-12's, and a value its own draft refuses may be admitted: with a draft-04
@@ -34,27 +61,6 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 ### Fixed
 
-- A schema under `unevaluatedProperties` or `unevaluatedItems` is read in the draft of a draft 2019-09
-  document, as one under any other keyword is: `{"unevaluatedProperties": {"prefixItems": [{"type":
-  "integer"}]}}` admits `{"a": ["x"]}`, since that draft does not define `prefixItems`, where 0.0.18
-  refuses it, and an `items` array or a `$recursiveRef` there, which 0.0.18 refuses to compile, is read.
-  A `$ref` to an `$anchor` or an `$id` under either keyword finds it, in draft 2020-12 as well, where
-  0.0.18 raises `Unsupported`. A value of either that is no schema is refused by its own name, where
-  0.0.18 names `additionalProperties` or none.
-- A schema inside a document that declares a draft of its own is read in it, where a keyword applies it
-  and where a reference names it, as draft 2020-12's section 9.3.2 lets an embedded resource be and as
-  python-jsonschema and jsonschema-rs read one: a draft 2020-12 `{"prefixItems": [{"type": "integer"}]}`
-  under the `allOf` of a draft-07 document refuses `["a"]`. 0.0.18 reads it in the draft of the document,
-  which does not define `prefixItems`, and admits `["a"]`; and it refuses to compile a draft 2020-12
-  document where an embedded resource declares an older draft. `ignored_keywords` lists a keyword by the draft of the schema holding it, and
-  `upgrade(document, None)` rewrites the older schemas inside a draft 2020-12 document. A resource
-  declaring a dialect that is none of the five drafts is read as on 0.0.18, but that one inside a draft
-  2020-12 document compiles beside a resource that declares it, and a reference to the inner one is
-  refused.
-- The items a `contains` finds are left to `unevaluatedItems` in a draft 2019-09 document, whose section
-  9.3.1.3 reads `items` and `additionalItems` alone: `{"contains": {"type": "integer"},
-  "unevaluatedItems": false}` refuses `[1]`, which 0.0.18 admits as draft 2020-12 does. A `contains` in
-  a supplied document of an older draft evaluates no item for a schema that refers to it either.
 - An `$id` in a draft-04 document is an annotation, since that draft writes `id`, and `ignored_keywords`
   lists it. Seven schemas of JSONSchemaBench compile that 0.0.18 refuses, reading their `$id` as the base
   of a `$ref` below it.
@@ -75,11 +81,6 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 - A draft 2019-09 document with a `$recursiveAnchor: true` below the root of a resource compiles where no
   resource sets one on its root, since every `$recursiveRef` then names the root of its own (section
   8.2.4.2.2): `{"properties": {"a": {"$recursiveAnchor": true}}}`, which 0.0.18 refuses.
-- An `unevaluatedItems` or an `unevaluatedProperties` beside a `$ref` to a schema whose `if`, `anyOf`,
-  `oneOf` or `contains` holds it again is read, as python-jsonschema and jsonschema-rs do:
-  `{"contains": {"$ref": "#", "unevaluatedItems": false}}` admits `[1]` and refuses `[[]]`, where
-  0.0.18 raises `RecursionError`. More than four such keywords inside each other, and one held again at
-  the same instance, raise `Unsupported`.
 
 ## [0.0.18] - 2026-12-24
 

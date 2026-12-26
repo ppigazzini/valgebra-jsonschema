@@ -80,7 +80,10 @@ Every keyword of the draft 2020-12 vocabularies is in exactly one class, and
 sets the base of its resource, and the reference names a resource of the document by its URI,
 then a schema in it by a JSON pointer or by an `$anchor`. One inside a `contentSchema` is named so
 too: the keyword applies its value to nothing, and that value is a schema (validation vocabulary,
-section 8.5), as section 9.4.2 asks of what a reference names. A document the caller supplies in
+section 8.5), as section 9.4.2 asks of what a reference names. That section leaves open what a JSON
+pointer reads below a keyword no vocabulary defines. Here the object it finds is a schema, in the draft of
+the schema object around that keyword or in the one it declares itself, as in python-jsonschema, and as in
+jsonschema-rs, which reads the first alone. A document the caller supplies in
 `compile_schema(schema, documents={uri: document})` is a resource at its URI, read in its own
 dialect, or in the compiled document's where it declares none. The compiled document names
 its own URI, and a document supplied at that URI is not read. A URI two schema objects of one

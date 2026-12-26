@@ -531,9 +531,12 @@ def _in_it(parts: _Sets) -> Callable[[Any], bool]:
 class _Opened:
     """What a compiler keeps for the sets a fixpoint being built leaves open."""
 
-    __slots__ = ("copies", "edges", "reached", "texts", "uncounted", "unnested")
+    __slots__ = ("copies", "edges", "named", "reached", "texts", "uncounted", "unnested")
 
     def __init__(self) -> None:
+        #: Each schema a reference names where no keyword reads one, beside it as it is read in
+        #: its draft (`Compiler._in_a_value`).
+        self.named: dict[int, tuple[object, object]] = {}
         #: Each array and object of the documents beside its copy (`Compiler.compile_closed`).
         self.copies: dict[int, tuple[object, Any]] = {}
         #: Each schema a reference names beside its text, by its identity, and what references
@@ -2116,14 +2119,10 @@ class Compiler:
             self._resources.setdefault(key, (read, key))
             stack.append((read, key, read))
         self._indexed = True
-        # The supplied documents of draft 2020-12 holding a schema of an older one.
-        mixed: set[int] = set()
         while stack:
             node, around, document = stack.pop()
             if not isinstance(node, dict):
                 continue
-            if "$schema" in node and document is not root and older(node) is not None:
-                mixed.add(id(document))
             base = _within(around, node)
             if node is root or isinstance(node.get("$id"), str):
                 self._claim(base, node, document, first)
@@ -2140,16 +2139,6 @@ class Compiler:
             stack.extend((sub, base, document) for sub in _subschemas(node))
             if "contentSchema" in node:
                 stack.append((node["contentSchema"], base, document))
-        if mixed:
-            # Each is written anew, with no older schema left inside, and indexed as written.
-            self.documents = {
-                uri: _upgrade(document, None) if id(document) in mixed else document
-                for uri, document in self.documents.items()
-            }
-            for filled in (self._resources, self._anchors, self._dynamic, self._dynamic_in):
-                filled.clear()
-            self._claimed_twice.clear()
-            self._index(root)
 
     def _claim(
         self,
@@ -2764,6 +2753,7 @@ class Compiler:
         """
         if self._placed is None:
             placed: dict[int, tuple[str, str]] = {}
+            named = self._held_open.named
             # Each node, its base and pointer, and whether a keyword reads it as a schema.
             pending: list[tuple[object, str, str, bool]] = [(self.root, self._root_base, "", True)]
             while pending:
@@ -2776,6 +2766,8 @@ class Compiler:
                 if schema and "$id" in node and node is not self.root:
                     base, pointer = _within(base, node), ""
                 placed[id(node)] = (base, pointer)
+                if (read := named.get(id(node), (node, node))[1]) is not node:
+                    pending.append((read, base, pointer, False))
                 for key, value in node.items():
                     at = f"{pointer}/{_escaped(key)}"
                     if schema and (key in _ONE or key == "contentSchema"):
@@ -3184,14 +3176,20 @@ class Compiler:
                 msg = f"$ref {reference!r} names no anchor of its resource"
                 raise Unsupported(msg)
             return self._anchors[uri, fragment]
-        for raw in fragment.split("/")[1:]:
+        top, steps = node, fragment.split("/")[1:]
+        for raw in steps:
             part = raw.replace("~1", "/").replace("~0", "~") if "~" in raw else raw
             inside = _within(around, node)
             if isinstance(node, _Rewritten) and part in node.written:
                 node = node.written[part]
             elif isinstance(node, dict) and part in node:
                 node = node[part]
-            elif isinstance(node, dict) and part == "items" and "prefixItems" in node:
+            elif (
+                isinstance(node, dict)
+                and part == "items"
+                and "prefixItems" in node
+                and _written_from(top) is None
+            ):
                 # An older draft's pointer into an `items` array, in what `upgrade` returned
                 # written out as JSON and read back.
                 node = node["prefixItems"]
@@ -3201,7 +3199,47 @@ class Compiler:
                 msg = f"$ref {reference!r} names nothing in the document"
                 raise Unsupported(msg)
             around = inside
+        # Most references name a definition, which `upgrade` writes as a schema.
+        if len(steps) != _TO_A_DEFINITION or steps[0] not in _DEFINING:
+            node = self._in_a_value(node, top, steps)
         return node, around
+
+    def _in_a_value(self, node: object, top: object, steps: list[str]) -> object:
+        """Return ``node``, which a pointer finds from the ``top`` of a resource, as it is read.
+
+        `upgrade` leaves a value no keyword reads as a schema as it stands, since it may be
+        anything. Draft 2020-12 leaves open what a reference to one means (section 9.4.2): it
+        is a schema where a reference names it, and is read in the draft of the schema object
+        around it, as python-jsonschema and jsonschema-rs read it, once for every reference to
+        name one object. A document `upgrade` did not write is read as it stands.
+        """
+        if (told := _written_from(top)) is None:
+            return node
+        # What the keywords on the way hold, None below one that holds no schema.
+        kind: str | None = "schema"
+        here: Any = top
+        for raw in steps:
+            part = raw.replace("~1", "/").replace("~0", "~")
+            told = _written_from(here) or told
+            if isinstance(here, list):
+                here, kind = here[int(part)], kind and "schema"
+                continue
+            names = here.written if isinstance(here, _Rewritten) and part in here.written else here
+            here = names[part]
+            kind = _HOLDS_IN_SOME.get(part) if kind == "schema" else kind and "schema"
+        if kind:
+            return node
+        named = self._held_open.named
+        if id(node) not in named:
+            named[id(node)] = node, _upgrade(node, told[0])
+            # The objects written now are placed with the others.
+            self._placed = None
+        return named[id(node)][1]
+
+
+#: How a pointer to a definition begins, and the steps it takes.
+_DEFINING = frozenset({"definitions", "$defs"})
+_TO_A_DEFINITION = 2
 
 
 #: A schema to compile, by its node and the base URI around it.
@@ -4740,22 +4778,35 @@ class _Older(str):
 
 
 class _Rewritten(dict[str, Any]):
-    """A schema object `upgrade` leaves out a keyword of, or writes one of under another name.
+    """A schema object as `upgrade` writes it, with what the one it was read from says beside it.
 
     ``written`` is what a JSON Pointer of the document, which names a place in its author's text
-    (RFC 6901), finds by each such keyword that holds a schema: draft 2020-12 leaves open what a
-    reference means there (section 9.4.2), and it is read in the draft of the object, as
-    python-jsonschema and jsonschema-rs read it. A `dict` to every other reader.
+    (RFC 6901), finds by each keyword left out here, or written under another name, that holds a
+    schema: draft 2020-12 leaves open what a reference means there (section 9.4.2), and it is
+    read in ``draft``, the draft of the object, as python-jsonschema and jsonschema-rs read it.
+    So is a schema a reference names in a value no keyword reads (`Compiler._in_a_value`), which
+    asks the draft of the root of a resource too: its ``$schema`` tells it (`_FROM`), or it is one
+    of these. A `dict` to every other reader, and dearer to look in than a plain one, which any
+    object that leaves nothing out stays.
     """
 
-    __slots__ = ("written",)
+    __slots__ = ("draft", "written")
 
-    def __init__(self, held: dict[str, Any], written: dict[str, Any]) -> None:
+    def __init__(self, held: dict[str, Any], written: dict[str, Any], draft: int | None) -> None:
         super().__init__(held)
         self.written = written
+        self.draft = draft
 
     def copy(self) -> _Rewritten:
-        return _Rewritten(self, self.written.copy())
+        return _Rewritten(self, self.written.copy(), self.draft)
+
+
+def _written_from(schema: object) -> tuple[int | None] | None:
+    """Return the draft `upgrade` wrote a schema object from, or None where it does not tell."""
+    if isinstance(schema, _Rewritten):
+        return (schema.draft,)
+    named = id(schema.get("$schema")) if isinstance(schema, dict) else None
+    return (_DRAFT_FROM[named],) if named in _DRAFT_FROM else None
 
 
 def _is_older(schema: dict[str, Any], keyword: str) -> bool:
@@ -4796,6 +4847,9 @@ _HOLDS: Mapping[str, str] = {
     **dict.fromkeys(_LISTS, "list"),
     **dict.fromkeys(_MAP, "map"),
 }
+
+#: And in some draft, as `upgrade` writes what a pointer finds by an older one's.
+_HOLDS_IN_SOME = {**_HOLDS, "additionalItems": "schema"}
 
 #: What each keyword's value must be for the draft 2020-12 meta-schema to admit it. A count
 #: is checked where it is read (`_count`), a subschema where it is compiled.
@@ -5361,6 +5415,11 @@ _REWRITTEN: Mapping[int | None, frozenset[str]] = {
 #: Draft-04 in either document, and the keywords it writes as flags.
 _FLAGGING = frozenset({DRAFT4, _HELD4})
 _FLAGS = frozenset({"exclusiveMinimum", "exclusiveMaximum"})
+#: The ``$schema`` `upgrade` writes in a document of each draft: draft 2020-12's URI, in a string
+#: object for each, by whose identity the compiler knows the draft. An instance of a subclass of
+#: `str` would tell it too, and jsonschema-rs reads none.
+_FROM = {draft: DRAFT.encode().decode() for draft in _UNKNOWN}
+_DRAFT_FROM = {id(named): draft for draft, named in _FROM.items()}
 #: The keywords of each draft that `_upgrade` rewrites or drops.
 _CHANGED: Mapping[int | None, frozenset[str]] = {
     draft: _REWRITTEN[draft]
@@ -5412,9 +5471,11 @@ def upgrade(schema: object, draft: int | None = 7) -> object:
 
 
 def _upgrade(schema: object, draft: int | None, *, root: bool = False) -> object:
-    # Most schema objects hold no keyword a draft changed, and are the same read as 2020-12.
-    if not isinstance(schema, dict) or schema.keys().isdisjoint(_CHANGED[draft]):
+    if not isinstance(schema, dict):
         return schema
+    if schema.keys().isdisjoint(_CHANGED[draft]):
+        # Most schema objects hold no keyword a draft changed, and are the same read as 2020-12.
+        return _Rewritten(schema, {}, draft) if root else schema
     if "$schema" in schema and not root:
         draft = _declared(schema, draft)
     if "$ref" in schema and draft and draft != DRAFT2019:
@@ -5426,7 +5487,7 @@ def _upgrade(schema: object, draft: int | None, *, root: bool = False) -> object
     unknown, rewritten = _UNKNOWN[draft], _REWRITTEN[draft]
     for key, value in schema.items():
         if key in unknown:
-            if key in rewritten:
+            if isinstance(value, _MAY_BE_NAMED):
                 _rewrite(written, schema, key, value, draft)
         elif key not in rewritten:
             # Most keywords hold a value whose meaning no draft changed.
@@ -5435,7 +5496,9 @@ def _upgrade(schema: object, draft: int | None, *, root: bool = False) -> object
             written |= renamed
     if draft == DRAFT2019 and ("$recursiveRef" in out or "$recursiveAnchor" in out):
         _rewrite_recursion(out, resource=root or isinstance(schema.get("$id"), str))
-    return _Rewritten(out, written) if written else out
+    if written or ((root or "$id" in out) and "$schema" not in out):
+        return _Rewritten(out, written, draft)
+    return out
 
 
 def _declared(schema: dict[str, Any], around: int | None) -> int | None:
@@ -5452,6 +5515,8 @@ def _declared(schema: dict[str, Any], around: int | None) -> int | None:
     return _HELD4 if draft == DRAFT4 and around != DRAFT4 else draft or around
 
 
+#: The types of a value a pointer finds a schema by, itself one or holding one.
+_MAY_BE_NAMED = (dict, list, bool)
 #: The keyword `_rewrite` writes for a ``contains`` that evaluates no item.
 _CONTAINS = _Older("contains")
 
@@ -5478,7 +5543,7 @@ def _rewrite(
         out[key] = [_upgrade(v, draft) for v in value]
     elif key == "$schema":
         # In a draft 2020-12 document, a dialect not read here stays, for the compiler to refuse.
-        out[key] = value if draft is None else DRAFT
+        out[key] = value if draft is None and value != DRAFT else _FROM[draft]
     elif key in ("$id", "id") and isinstance(value, str):
         out |= _upgrade_id(value)
     elif key == "$anchor" and isinstance(value, str) and (":" in value or value[:1] == "_"):
@@ -5526,12 +5591,12 @@ def _upgrade_ref(schema: dict[str, Any], draft: int) -> dict[str, Any]:
     written: dict[str, Any] = {}
     rewritten = _REWRITTEN[draft]
     for key, value in schema.items():
-        if key not in rewritten:
+        if key not in rewritten and not isinstance(value, _MAY_BE_NAMED):
             continue
         into = out if key in ("definitions", "$defs") and isinstance(value, dict) else written
         if renamed := _rewrite(into, schema, key, value, draft):
             written |= renamed
-    return _Rewritten(out, written) if written else out
+    return _Rewritten(out, written, draft) if written else out
 
 
 def _upgrade_flags(schema: dict[str, Any]) -> dict[str, Any]:
@@ -5772,7 +5837,7 @@ def compile_schema(
     if draft is not None:
         schema = upgrade(schema, draft)
     elif _check_nesting(schema):
-        schema = _upgrade(schema, None)
+        schema = _upgrade(schema, None, root=True)
     return compile_with_fallbacks(
         schema,
         schema,
@@ -5854,4 +5919,4 @@ def _in_this_dialect(document: object) -> object:
     if isinstance(document, dict) and document.get("$schema", DRAFT) != DRAFT:
         msg = f"$schema {document['$schema']!r}: this dialect is not supported"
         raise UnsupportedDialect(msg)
-    return document
+    return _upgrade(document, None, root=True) if _check_nesting(document) else document

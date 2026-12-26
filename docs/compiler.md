@@ -131,6 +131,8 @@ are descended into, so a property named `items` stays a name. `$defs` holds subs
 here, and `contentSchema` from draft 2019-09 on: they assert nothing, and a reference may name a schema in
 one. A JSON Pointer names a place in the text as written, so it still reaches a schema below a keyword
 dropped or renamed, a sibling of a `$ref` among them, and reads it in the draft of the object holding it.
+It reaches one in a value no keyword reads as a schema, a `default` or the `components` of an OpenAPI
+document, and reads it in the draft of the schema object around that value, or in the one it declares.
 
 Draft 2019-09 differs less. A `$ref` keeps its siblings, `dependencies` asserts as in 2020-12
 ([the inventory](conformance.md#the-inventory) says why), and an array `items`, its recursion and
@@ -179,8 +181,8 @@ stands. [The conformance page](conformance.md#the-inventory) says which text eac
 It compiles as the document it was given does, and a keyword holding what no schema of the draft may is
 refused where it is read, as anywhere. Written out as JSON and read back, it loses what draft 2020-12 has
 no words for: the name of an anchor holding a `:`, or of a `$recursiveAnchor`; that a `contains`
-evaluates nothing; what a pointer finds by a keyword dropped or renamed; and that such a refused value is
-one.
+evaluates nothing; what a pointer finds by a keyword dropped or renamed; the draft a schema in a value no
+keyword reads is read in; and that such a refused value is one.
 
 ## Keys
 

@@ -54,7 +54,7 @@ draft.
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Github_easy | 1943 | 1943 | 0 | 0 | 0 | 86648 | 2 |
 | Github_hard | 1240 | 1239 | 1 | 0 | 0 | 52159 | 0 |
-| Github_medium | 1976 | 1975 | 1 | 0 | 0 | 88187 | 0 |
+| Github_medium | 1976 | 1976 | 0 | 0 | 0 | 88232 | 0 |
 | Github_trivial | 444 | 444 | 0 | 0 | 0 | 17806 | 10 |
 | Github_ultra | 164 | 164 | 0 | 0 | 0 | 6493 | 0 |
 | Glaiveai2K | 1707 | 1707 | 0 | 0 | 0 | 81060 | 0 |
@@ -62,14 +62,13 @@ draft.
 | Kubernetes | 1064 | 1064 | 0 | 0 | 0 | 44504 | 0 |
 | Snowplow | 403 | 403 | 0 | 0 | 0 | 18666 | 0 |
 | WashingtonPost | 125 | 125 | 0 | 0 | 0 | 5364 | 0 |
-| all | 9558 | 9551 | 7 | 0 | 0 | 420934 | 13 |
+| all | 9558 | 9552 | 6 | 0 | 0 | 420979 | 13 |
 
-- 9551 of the 9558 schemas compile, none crashes, none times out. Of the 7 refused, 5 hold a
+- 9552 of the 9558 schemas compile, none crashes, none times out. Of the 6 refused, 5 hold a
   pattern outside valgebra's regex dialect, 4 of them a lookahead past the pattern's start and 1 a
-  backreference, 1 a reference cycle under no constructor, which denotes no set, and 1 a keyword
-  with a value its meta-schema refuses. A schema may name a draft's meta-schema, which both the
+  backreference, and 1 a reference cycle under no constructor, which denotes no set. A schema may name a draft's meta-schema, which both the
   compiler and the `jsonschema` package read from the `jsonschema-specifications` package.
-- Membership differs from the package's on 13 of the 420934 values, each a reading the
+- Membership differs from the package's on 13 of the 420979 values, each a reading the
   ledger records: 11 are an integral float, `1e300` or `-0.0`, under a draft-04
   `integer`, and 2 are `"\n"` under a pattern ending in `$`, which Python's `re` matches
   before a final newline.

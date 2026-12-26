@@ -26,11 +26,11 @@
   {
    "subset": "Github_medium",
    "schemas": 1976,
-   "compiled": 1975,
-   "refused": 1,
+   "compiled": 1976,
+   "refused": 0,
    "crashed": 0,
    "timed_out": 0,
-   "values": 88187,
+   "values": 88232,
    "disagreed": 0
   },
   {
@@ -105,10 +105,6 @@
   }
  ],
  "refusals": [
-  {
-   "reason": "a keyword holding what the meta-schema refuses",
-   "schemas": 1
-  },
   {
    "reason": "a pattern outside valgebra's regex dialect",
    "schemas": 5

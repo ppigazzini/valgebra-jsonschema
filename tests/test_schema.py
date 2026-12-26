@@ -3020,7 +3020,7 @@ def test_an_older_schema_whose_meaning_no_draft_changed_is_the_same_object():
         assert read["properties"]["a"] is unchanged
         assert read["properties"]["b"] == {"prefixItems": [unchanged]}
         assert read["properties"]["b"]["prefixItems"][0] is unchanged
-        assert upgrade(unchanged, draft) is unchanged
+        assert upgrade(unchanged, draft) == unchanged
 
 
 def test_an_anchor_and_an_annotation_leave_the_keywords_beside_them_as_they_are():

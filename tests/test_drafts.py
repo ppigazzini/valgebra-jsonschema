@@ -1,5 +1,6 @@
 """What a draft defines is what a schema of it is read by: its names, and what they mean."""
 
+import copy
 import itertools
 import json
 import random
@@ -11,6 +12,7 @@ import jsonschema
 import pytest
 from jsonschema_specifications import REGISTRY
 from referencing.exceptions import Unresolvable
+from valgebra import ValidationError
 
 from valgebra_jsonschema import (
     Compiler,
@@ -21,6 +23,7 @@ from valgebra_jsonschema import (
     upgrade,
 )
 from valgebra_jsonschema import schema as schema_module
+from valgebra_jsonschema.schema import MAX_NESTING
 
 DRAFTS: dict[int | None, str] = {
     None: "https://json-schema.org/draft/2020-12/schema",
@@ -631,6 +634,8 @@ POINTED: list[tuple[int, dict[str, Any], list[str]]] = [
     (7, {"$ref": "#", "properties": {"a": TEXT}, "items": [TEXT]}, ["properties/a", "items/0"]),
     (2019, {"items": [{}, TEXT], "additionalItems": TEXT}, ["items/1", "additionalItems"]),
     (2019, {"prefixItems": [TEXT]}, ["prefixItems/0"]),
+    (2019, {"x-a": [TEXT], "not": {"x-a": TEXT}}, ["x-a/0", "not/x-a"]),
+    (6, {"x-a": [TEXT], "if": {"x-a": TEXT}}, ["x-a/0", "if/x-a"]),
 ]
 
 
@@ -656,6 +661,210 @@ def test_a_pointer_names_a_place_in_the_text_its_author_wrote(outer, draft, held
         supplied = {"http://example.com/s": schema}
         reference = {"$ref": f"http://example.com/s#/definitions/h/{pointer}"}
         assert _asked(reference, documents=supplied) == READ[draft], pointer
+
+
+#: Places no keyword reads a schema at, and the pointer to one held there.
+VALUED: list[tuple[dict[str, Any], str]] = [
+    ({"x-a": {"t": TEXT}}, "x-a/t"),
+    ({"x-a": [{"b/c": [1, TEXT]}]}, "x-a/0/b~1c/1"),
+    ({"x-a": {"~0": TEXT}}, "x-a/~00"),
+    ({"default": TEXT}, "default"),
+    ({"properties": {"a": {"not": {"x-a": TEXT}}}}, "properties/a/not/x-a"),
+    ({"allOf": [{"items": {"x-a": TEXT}}]}, "allOf/0/items/x-a"),
+    ({"allOf": [{"x-a": TEXT}]}, "allOf/0/x-a"),
+    # Named as a keyword that holds schemas is, below one that holds none.
+    ({"x-a": {"definitions": TEXT}}, "x-a/definitions"),
+    ({"x-a": {"properties": {"definitions": TEXT}}}, "x-a/properties/definitions"),
+]
+
+
+@pytest.mark.parametrize("draft", DRAFTS)
+@pytest.mark.parametrize(("held", "pointer"), VALUED)
+def test_a_schema_no_keyword_reads_is_read_in_the_draft_around_it(draft, held, pointer) -> None:
+    """Draft 2020-12 leaves open what such a reference reads (section 9.4.2), and both packages
+    read the target in the draft of the document: here, of the schema object holding it.
+    """
+    schema = {"$schema": DRAFTS[draft], **held, "additionalProperties": {"$ref": f"#/{pointer}"}}
+    package = jsonschema.validators.validator_for(schema)(schema)
+    admits = compile_schema(schema)
+    for value, holds in zip(ASKED, READ[draft], strict=True):
+        assert admits.is_valid({"k": value}) == package.is_valid({"k": value}) == holds, value
+    # A resource in another document is read so, and so is a supplied one. Draft 2020-12 names no
+    # resource by draft-04's `id`.
+    identifier = NAMED_BY.get(draft or 2020, "$id")
+    resource = {"$schema": DRAFTS[draft], identifier: "http://example.com/r", **held}
+    reference = {"$ref": f"http://example.com/r#/{pointer}"}
+    for outer in {draft, None if draft != 4 else draft}:
+        assert (
+            _asked({"$schema": DRAFTS[outer], "$defs": {"r": resource}, "allOf": [reference]})
+            == (READ[draft])
+        )
+    assert _asked(reference, documents={"http://example.com/r": resource}) == READ[draft]
+
+
+@pytest.mark.parametrize(
+    ("draft", "held", "pointer"),
+    [
+        (7, {"dependentRequired": {"a": TEXT}}, "dependentRequired/a"),
+        (6, {"dependentRequired": {"a": [TEXT]}}, "dependentRequired/a/0"),
+        (4, {"const": TEXT}, "const"),
+        (4, {"const": {"not": TEXT}}, "const/not"),
+        (6, {"x-a": TEXT}, "x-a"),
+    ],
+)
+def test_a_schema_in_a_keyword_left_out_is_read_in_the_draft_around_it(
+    draft, held, pointer
+) -> None:
+    for beside in ({}, {"$ref": "#/definitions/any"}):
+        schema = {
+            "$schema": DRAFTS[draft],
+            "definitions": {"h": {**beside, **held}, "any": {}},
+            "allOf": [{"$ref": f"#/definitions/h/{pointer}"}],
+        }
+        assert _asked(schema) == _package(schema) == READ[draft]
+    # A boolean is a schema too.
+    for holds in (True, False):
+        schema = {
+            "$schema": DRAFTS[6],
+            "definitions": {"a": {"if": holds}, "b": {"$ref": "#", "x-a": holds, "maximum": 1}},
+            "allOf": [{"$ref": "#/definitions/a/if"}, {"$ref": "#/definitions/b/x-a"}],
+        }
+        assert _asked(schema) == _package(schema) == (holds,) * len(ASKED)
+
+
+def test_a_schema_no_keyword_reads_is_read_beside_a_reference_and_under_its_own_draft() -> None:
+    beside = {"$schema": DRAFTS[6], "$ref": "#/x-a/t", "x-a": {"t": TEXT, "u": 1}}
+    assert _asked(beside) == _package(beside) == READ[6]
+    # A resource that declares no draft is read in the one around it, whoever names it.
+    named = {"$id": "http://example.com/r", "x-a": {"t": TEXT}}
+    held = {"$schema": DRAFTS[6], "definitions": {"r": named}}
+    pointed = {**held, "allOf": [{"$ref": "http://example.com/r#/x-a/t"}]}
+    assert _asked(pointed) == _package(pointed) == READ[6]
+    # Given to `upgrade` with its draft, or supplied beside a document of it, one names none.
+    supplied = {"http://example.com/s": {"x-a": TEXT}}
+    reference = {"$ref": "http://example.com/s#/x-a"}
+    for draft in (2019, 7, 6, 4):
+        for undeclared in ({"$ref": "#/x-a"}, {"definitions": {}, "allOf": [{"$ref": "#/x-a"}]}):
+            assert _asked(upgrade({**undeclared, "x-a": TEXT}, draft)) == READ[draft]
+        beside = {"$schema": DRAFTS[draft], **reference}
+        assert _asked(beside, documents=supplied) == READ[draft]
+    # The schema named is read in the draft it declares, and a value around it declares none.
+    for draft, own in itertools.permutations(DRAFTS, 2):
+        value = {"$schema": DRAFTS[own], "x-b": [TEXT], "not": {"$schema": DRAFTS[own], **TEXT}}
+        held = {"$schema": DRAFTS[draft], "x-a": value}
+        for step, read in (("x-b/0", draft), ("not", own)):
+            pointed = {**held, "allOf": [{"$ref": f"#/x-a/{step}"}]}
+            assert _asked(pointed) == _package(pointed) == READ[read]
+            if draft is None:
+                del pointed["$schema"]
+                assert _asked(pointed) == READ[read]
+                document = {"http://example.com/s": {"x-a": value}}
+                reference = {"$ref": f"http://example.com/s#/x-a/{step}"}
+                assert _asked(reference, documents=document) == READ[read]
+
+
+def test_a_supplied_document_is_read_as_it_stands_and_held_to_the_same_depth() -> None:
+    """Draft 2020-12's is copied only where an older schema is inside, which one walk tells."""
+    uri = "http://example.com/s"
+    for document in ({"x-a": {"items": TEXT}}, {"$schema": DRAFTS[None], "items": TEXT}):
+        assert Compiler({"$ref": uri}, documents={uri: document}).at("/$ref") is document
+    deep: dict[str, Any] = {}
+    for _ in range(MAX_NESTING):
+        deep = {"items": deep}
+    for named in ({}, {"$schema": DRAFTS[None]}, {"$schema": DRAFTS[7]}):
+        documents = {uri: {**named, "items": deep}}
+        assert compile_schema({"type": "string"}, documents=documents).is_valid("a")
+        with pytest.raises(Unsupported, match="nests past"):
+            compile_schema({"$ref": uri}, documents=documents)
+
+
+#: A schema no draft before 2020-12 writes as one of 2020-12: rewritten twice, it holds nothing.
+ARRAY: dict[str, Any] = {"items": [{"type": "integer"}]}
+
+
+@pytest.mark.parametrize("draft", [2019, 7, 6, 4])
+@pytest.mark.parametrize(
+    ("held", "pointer"),
+    [
+        ({"properties": {"a": ARRAY}}, "properties/a"),
+        ({"properties": {"properties": ARRAY}}, "properties/properties"),
+        ({"definitions": {"a": {"$defs": {"b": ARRAY}}}}, "definitions/a/$defs/b"),
+        ({"allOf": [ARRAY]}, "allOf/0"),
+        ({"anyOf": [{"not": ARRAY}]}, "anyOf/0/not"),
+        ({"items": [ARRAY], "additionalItems": ARRAY}, "items/0"),
+        ({"items": [ARRAY], "additionalItems": ARRAY}, "additionalItems"),
+        ({"items": ARRAY}, "items"),
+        ({"dependentSchemas": {"a": ARRAY}}, "dependentSchemas/a"),
+        ({"prefixItems": [ARRAY]}, "prefixItems/0"),
+        ({"x-a": ARRAY}, "x-a"),
+        ({"x-a": {"properties": {"a": ARRAY}}}, "x-a/properties/a"),
+    ],
+)
+def test_a_schema_a_pointer_names_is_rewritten_once(draft, held, pointer) -> None:
+    """Below a keyword that holds one, a keyword left out or a value no keyword reads."""
+    for step in ("", "/items/0"):
+        reference = {"$ref": f"#/definitions/h/{pointer}{step}"}
+        schema = {
+            "$schema": DRAFTS[draft],
+            "definitions": {"h": held},
+            "additionalProperties": reference,
+        }
+        package = jsonschema.validators.validator_for(schema)(schema)
+        for value in ([1], ["a"], [], 1, "a"):
+            asked = {"k": value}
+            assert compile_schema(schema).is_valid(asked) == package.is_valid(asked), (step, value)
+
+
+def test_a_schema_no_keyword_reads_is_one_object_at_its_place() -> None:
+    """Every reference to it finds the one schema, and a failure in it is located there."""
+    schema = {
+        "$schema": DRAFTS[7],
+        "$id": "http://example.com/r",
+        "x-a": {"items": [{"type": "integer"}, {"$ref": "#/x-a"}]},
+        "properties": {
+            "a": {"$ref": "#/x-a"},
+            "b": {"$ref": "http://example.com/r#/x-a"},
+            "c": {"$ref": "#/x-a/items/0"},
+        },
+    }
+    compiler = Compiler(upgrade(schema, 7))
+    admits = compiler.compile(compiler.root)
+    assert compiler.at("/properties/a/$ref") is compiler.at("/properties/b/$ref")
+    assert admits.is_valid({"a": [1, [2, [3]]]})
+    for value in ({"a": ["s"]}, {"b": ["s"]}, {"c": "s"}):
+        with pytest.raises(ValidationError) as raised:
+            admits.validate(value)
+        located = [compiler.located(failure, value) for failure in raised.value.errors]
+        assert {one["absoluteKeywordLocation"] for one in located} == {
+            "http://example.com/r#/x-a/prefixItems/0/type"
+        }
+    # One found after another failure was located is placed too.
+    beside = {
+        "x-b": {"items": [{"type": "integer"}]},
+        "patternProperties": {"d": {"$ref": "#/x-b"}},
+    }
+    compiler = Compiler(upgrade({**schema, **beside}, 7))
+    for name, place in (("a", "x-a"), ("d", "x-b")):
+        failure = {"code": "type_error", "path": (name, 0)}
+        assert compiler.located(failure, {name: ["s"]})["absoluteKeywordLocation"] == (
+            f"http://example.com/r#/{place}/prefixItems/0/type"
+        )
+    # The document given is as it was.
+    assert schema["x-a"] == {"items": [{"type": "integer"}, {"$ref": "#/x-a"}]}
+    # An `$id` in a value names no resource, so a failure there is located in the one around it.
+    value = {"$id": "http://example.com/q", "type": "string"}
+    named = {"a": {"$ref": "#/x-a"}}
+    compiler = Compiler(upgrade({**schema, "x-a": value, "properties": named}, 7))
+    failure = {"code": "string_type", "path": ("a",)}
+    assert compiler.located(failure, {"a": 1})["absoluteKeywordLocation"] == (
+        "http://example.com/r#/x-a/type"
+    )
+
+
+def test_a_pointer_into_an_items_array_no_schema_writes_names_nothing() -> None:
+    schema = {"$schema": DRAFTS[2019], "x-a": {"prefixItems": [TEXT]}}
+    with pytest.raises(Unsupported, match="names nothing in the document"):
+        compile_schema({**schema, "allOf": [{"$ref": "#/x-a/items/0"}]})
 
 
 #: A name in a schema of an older draft that the draft does not read: below a keyword it does not
@@ -723,9 +932,24 @@ def test_a_reference_of_an_older_draft_keeps_its_definitions_alone(draft) -> Non
             assert compile_schema({**schema, **sibling}) == compile_schema(integer)
 
 
+@pytest.mark.parametrize("draft", DRAFTS)
+def test_an_upgraded_document_names_its_dialect_in_a_plain_string(draft) -> None:
+    """jsonschema-rs reads a `str` and no subclass of one, and a copy of the document compiles."""
+    schema = {"$schema": DRAFTS[draft], "x-a": TEXT, "allOf": [{"$ref": "#/x-a"}]}
+    out: Any = upgrade(schema, draft)
+    assert out["$schema"] == DRAFTS[None]
+    assert type(out["$schema"]) is str
+    assert _asked(copy.deepcopy(out)) == _asked(out) == READ[draft]
+
+
 def test_an_object_nothing_was_dropped_from_is_a_plain_one() -> None:
     """Every lookup in a subclass costs more, so one that holds nothing beside it is a `dict`."""
-    for held in ({"contains": {}}, {"$ref": "#", "title": "a"}, {"$ref": "#", "definitions": {}}):
+    for held in (
+        {"contains": {}},
+        {"minContains": 2},
+        {"$ref": "#", "title": "a"},
+        {"$ref": "#", "definitions": {}},
+    ):
         out = upgrade({"$schema": DRAFTS[7], "not": held}, 7)
         assert isinstance(out, dict)
         assert type(out) is type(out["not"]) is dict

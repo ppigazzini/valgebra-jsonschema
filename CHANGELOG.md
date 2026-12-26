@@ -6,6 +6,14 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- A `$ref` whose JSON Pointer names a schema below a keyword no draft defines, or in a `default` or a
+  `const`, reads it in the draft of the document, as python-jsonschema and jsonschema-rs do. In 0.0.1 to
+  0.0.18 it is read as draft 2020-12's, and a value its own draft refuses may be admitted: with a draft-04
+  `"x-a": {"not": {"const": 1}}`, whose `const` is an annotation there, `{"$ref": "#/x-a"}` admits `2`.
+  An `items` array or a draft-04 `exclusiveMinimum: true` there, which 0.0.18 refuses to compile, is read.
+
 ### Changed
 
 - `ignored_keywords(schema)` lists each keyword a document's draft ignores with its location, a JSON
@@ -42,7 +50,7 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   a supplied document of an older draft evaluates no item for a schema that refers to it either.
 - An `$id` in a draft-04 document is an annotation, since that draft writes `id`, and `ignored_keywords`
   lists it. Seven schemas of JSONSchemaBench compile that 0.0.18 refuses, reading their `$id` as the base
-  of a `$ref` below it: 9551 of the 9558 do.
+  of a `$ref` below it.
 - An `$anchor` is held to its own draft's names. Draft 2019-09's may hold a `:`, which 0.0.18 refuses,
   and starts with a letter, so `_a`, which 0.0.18 reads there, is refused. The fragment of an `$id` in
   drafts 07 and 06, and of an `id` in draft-04, may hold a `:` too.

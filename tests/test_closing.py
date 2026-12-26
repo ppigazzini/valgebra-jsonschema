@@ -96,6 +96,20 @@ def test_an_older_draft_is_upgraded_before_it_is_closed() -> None:
     assert not reading.is_valid({"a": 5})
 
 
+def test_a_closing_keeps_what_a_pointer_finds_by_a_keyword_left_out() -> None:
+    schema = {
+        "$schema": "http://json-schema.org/draft-06/schema#",
+        "if": {"type": "integer"},
+        "x-a": {"items": [{"type": "integer"}]},
+        "properties": {"a": {"$ref": "#/if"}, "b": {"$ref": "#/x-a"}},
+    }
+    for reading in (compile_schema(schema), compile_schema(closed(schema))):
+        assert reading.is_valid({"a": 1, "b": [1, "s"]})
+        assert not reading.is_valid({"a": "s"})
+        assert not reading.is_valid({"b": ["s"]})
+    assert not reading.is_valid({"c": 1})
+
+
 def test_a_closing_the_compiler_cannot_read_is_refused_when_it_compiles() -> None:
     wide = {"anyOf": [{"properties": {f"k{i}": {"type": "integer"}}} for i in range(5)]}
     with pytest.raises(Unsupported, match="5 branches"):

@@ -44,4 +44,7 @@ def closed(schema: object) -> dict[str, object] | bool:
     if not isinstance(schema, dict):
         message = f"a schema is an object or a boolean, not {type(schema).__name__}"
         raise Unsupported(message)
-    return {**schema, "unevaluatedProperties": False}
+    # `upgrade`'s object keeps what a pointer finds by a keyword it left out.
+    read = schema.copy()
+    read["unevaluatedProperties"] = False
+    return read

@@ -227,6 +227,10 @@ class _DynamicScope(Exception):  # noqa: N818 - a signal inside the compiler, ne
     """A ``$dynamicRef`` reads the dynamic scope: the compilation starts again keeping one."""
 
 
+class _HoldsItself(Exception):  # noqa: N818 - a signal inside the compiler, never raised past it
+    """What an ``unevaluated*`` reads holds it: it is read again as a fixpoint (`unevaluated`)."""
+
+
 #: The kind each family of assertion keywords constrains, the kind its guard complements,
 #: and the ``type`` names in it. An array's and an object's guard complements the bare
 #: ``list`` and ``dict``: every compiled set is met with the JSON values, inside which
@@ -527,7 +531,7 @@ def _in_it(parts: _Sets) -> Callable[[Any], bool]:
 class _Opened:
     """What a compiler keeps for the sets a fixpoint being built leaves open."""
 
-    __slots__ = ("copies", "edges", "evaluating", "reached", "texts", "uncounted")
+    __slots__ = ("copies", "edges", "reached", "texts", "uncounted", "unnested")
 
     def __init__(self) -> None:
         #: Each array and object of the documents beside its copy (`Compiler.compile_closed`).
@@ -541,9 +545,8 @@ class _Opened:
         self.edges: dict[_Target, tuple[object, tuple[tuple[str, str], ...]]] = {}
         #: Whether an ``unevaluatedItems`` met an older draft's ``contains`` (`_Older`).
         self.uncounted = False
-        #: Each schema object whose cases are being read (`Compiler.evaluations`), by its
-        #: identity, the base URI inside it and the fixpoints open around it.
-        self.evaluating: set[object] = set()
+        #: Each ``unevaluated*`` found to hold itself (`Compiler.unevaluated`).
+        self.unnested: set[_Key] = set()
 
 
 def _text(document: object) -> str | None:
@@ -812,6 +815,7 @@ class Compiler:
         "_outlines",
         "_parted",
         "_placed",
+        "_reading",
         "_recursive",
         "_refused",
         "_resources",
@@ -892,6 +896,9 @@ class Compiler:
         #: Sets built around open placeholders, with the fixpoints they need open: each is
         #: reused while those are, and dropped when one closes.
         self._scoped: dict[_Key, tuple[Validator[Any], frozenset[_Key]]] = {}
+        #: Each ``unevaluated*`` being read, with how many fixpoints were open where its reading
+        #: began (`unevaluated`).
+        self._reading: tuple[tuple[_Key, int], ...] = ()
         #: Whether the dynamic scope is kept: set where a ``$dynamicRef`` reads it, and then
         #: each schema object compiles under the binding of each dynamic anchor the
         #: outermost resource entered sets (draft 2020-12, sections 7.1 and 8.2.3.2).
@@ -1782,9 +1789,9 @@ class Compiler:
         mark, before = len(self._used), self.compiled
         reads = self.by_clauses_read, self.by_predicate_read
         if fixpoint or self._reaches_itself(node, around):
-            built = self._fixpoint(target, node, around, reference)
-            # The fixpoint closes over its own placeholder; what it leaves open is the rest.
-            self._used[mark:] = [t for t in self._used[mark:] if t != target]
+            # A closure here would make each local it holds a cell, dearer to read on every call.
+            build = functools.partial(self._compile_at, node, around)
+            built = self._fixpoint(target, build, reference)
         elif by_predicate:
             built = self._checked_at(node, around, self._exact.get(target))
         else:
@@ -1800,28 +1807,38 @@ class Compiler:
                 self._exact[target] = kept
         return built
 
-    def _fixpoint(self, target: _Key, node: object, around: str, reference: str) -> Validator[Any]:
-        """Return the `valgebra.recursive` fixpoint a target that reaches itself denotes."""
+    def _fixpoint(
+        self, key: _Key, build: Callable[[], Validator[Any]], reference: str | None = None
+    ) -> Validator[Any]:
+        """Return the `valgebra.recursive` fixpoint of what ``build`` returns while ``key`` is open.
+
+        A refusal of valgebra's names the ``reference``, or the keyword ``key`` holds.
+        """
 
         def body(this: Validator[Any]) -> Validator[Any]:
-            self._open[target] = this
+            self._open[key] = this
             try:
-                return self._compile_at(node, around)
+                return build()
             finally:
-                del self._open[target]
+                del self._open[key]
 
+        mark = len(self._used)
         try:
-            return recursive(body)
+            built = recursive(body)
         except Unsupported:
             raise
         except ValueError as exc:
-            msg = f"{_PAST_VALGEBRAS_LIMIT}: $ref {reference!r}: {exc}"
+            named = key[-1] if reference is None else f"$ref {reference!r}"
+            msg = f"{_PAST_VALGEBRAS_LIMIT}: {named}: {exc}"
             raise Unsupported(msg) from exc
         finally:
             # Sets built around this fixpoint's placeholder mean nothing once it closes.
             self._scoped = {
-                t: (v, needs) for t, (v, needs) in self._scoped.items() if target not in needs
+                t: (v, needs) for t, (v, needs) in self._scoped.items() if key not in needs
             }
+        # The fixpoint closes over its own placeholder; what it leaves open is the rest.
+        self._used[mark:] = [t for t in self._used[mark:] if t != key]
+        return built
 
     def _checked_at(self, schema: object, base: str, kept: _Built | None) -> Validator[Any]:
         """Return the values of ``schema``, under ``base``, as a predicate over its own set.
@@ -2174,21 +2191,68 @@ class Compiler:
         ``anyOf`` of more than `_BRANCHES` branches and more than `_EVALUATION_CASES` cases
         are refused, since eliminating ``unevaluated*`` can need an exponentially larger
         schema (Attouche et al. 2026, Thm. 1).
-
-        A case's sets are compiled, and a reference read here is not a fixpoint, so one may lead
-        back to this ``schema``. A fixpoint opened on the way ends that; with none, the way is
-        the same each time and has no end, and the schema is refused.
         """
-        base, evaluating = self._bases[-1], self._held_open.evaluating
-        reading = (id(schema), base, frozenset(self._open))
-        if reading in evaluating:
-            msg = "unevaluated* beside a reference reads a schema object that holds it"
+        base = self._bases[-1]
+        return self._evaluations(schema, base, frozenset(), own=False)
+
+    def unevaluated(
+        self,
+        schema: dict[str, Any],
+        keyword: str,
+        read: Callable[[Compiler, dict[str, Any]], Validator[Any]],
+    ) -> Validator[Any]:
+        """Return the set ``read`` returns of ``schema``, that of its ``unevaluated*`` ``keyword``.
+
+        ``read`` compiles the sets of each case (`evaluations`), and a reference read there may
+        lead back to ``schema``. The keyword's set is then a fixpoint, a definition of its own
+        as unnesting gives the schema holding one (Attouche et al. 2026, §6.6), and inside
+        itself it is the fixpoint's placeholder. That is found where the same reading begins
+        again with no fixpoint opened since: from there on it would never end. A fixpoint opened
+        since ends it, so most schemas are read once, and with no definition of their own. Once
+        one is found, each is cut where its reading begins again: definitions naming each other
+        in a ring are read in each other's fixpoints, twice as many ways with every one.
+
+        Fixpoints that hold each other are built again inside each, and the set doubles with
+        every one, so more than `_HELD` are refused at the first way through them.
+        """
+        if not self._located:
+            # No reference was read, so none led here: the next reading of ``schema`` tells.
+            return read(self, schema)
+        key: _Key = ((id(schema), self._bases[-1]), self._scope[-1], keyword)
+        unnested = () if self._opened is None else self._opened.unnested
+        if key not in unnested:
+            reading, around = (key, len(self._open)), self._reading
+            if reading in around or (unnested and key in dict(around)):
+                raise _HoldsItself(key)
+            mark, before = len(self._used), self.compiled
+            self._reading = (*around, reading)
+            try:
+                return read(self, schema)
+            except _HoldsItself as signal:
+                if signal.args != (key,):
+                    raise
+                # What the reading left half done is done again.
+                del self._used[mark:]
+                self.compiled = before
+                self._held_open.unnested.add(key)
+            finally:
+                self._reading = around
+        if key in self._open:
+            self._used.append(key)
+            return self._open[key]
+        if key in self._scoped:
+            built, needs = self._scoped[key]
+            self._used.extend(needs)
+            self.compiled += self._sizes[key]
+            return built
+        if sum(len(opened) == len(key) for opened in self._open) == _HELD:
+            msg = f"unevaluated* holds itself through more than {_HELD} schema objects"
             raise Unsupported(msg)
-        evaluating.add(reading)
-        try:
-            return self._evaluations(schema, base, frozenset(), own=False)
-        finally:
-            evaluating.remove(reading)
+        mark, before = len(self._used), self.compiled
+        built = self._fixpoint(key, functools.partial(read, self, schema))
+        self._sizes[key] = self.compiled - before
+        self._scoped[key] = built, frozenset(self._used[mark:])
+        return built
 
     def _evaluations(
         self, schema: object, here: str, seen: frozenset[_Target], *, own: bool = True
@@ -3222,8 +3286,8 @@ def _children(values: Iterable[object], step: str | _Item) -> Iterator[object]:
 #: outermost resource entered binds it to, sorted by name (draft 2020-12, section 7.1).
 _Scope: TypeAlias = tuple[tuple[str, _Target], ...]
 
-#: A target, under the dynamic scope it is compiled in.
-_Key: TypeAlias = tuple[_Target, _Scope]
+#: A target, under the dynamic scope it is compiled in, or the ``unevaluated*`` keyword of one.
+_Key: TypeAlias = tuple[_Target, _Scope] | tuple[_Target, _Scope, str]
 
 #: A schema, the set it compiles to and the set's size (`Compiler.compiled`).
 _Built: TypeAlias = tuple[object, Validator[Any], int]
@@ -3263,6 +3327,8 @@ Case: TypeAlias = tuple[list[Validator[Any]], Evaluated]
 _BRANCHES = 4
 #: The cases one ``unevaluated*`` reads before it is refused: each is a set built.
 _EVALUATION_CASES = 64
+#: How many ``unevaluated*`` may each be read inside the one before (`Compiler.unevaluated`).
+_HELD = 4
 
 
 #: The case of no condition, on which nothing is evaluated: what `_product` multiplies by.
@@ -4569,6 +4635,10 @@ def _unevaluated_properties(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
     if they named the keys evaluated there: so each case reads as that object group, the
     keyword pushed into it (Attouche et al. 2026, §6.6).
     """
+    return c.guard("object", c.unevaluated(s, "unevaluatedProperties", _keys_unevaluated))
+
+
+def _keys_unevaluated(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
     rest = s["unevaluatedProperties"]
     shapes = [
         intersection(*conds)
@@ -4585,7 +4655,7 @@ def _unevaluated_properties(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
         )
         for conds, done in c.evaluations(s)
     ]
-    return c.guard("object", union(*shapes))
+    return union(*shapes)
 
 
 def _unevaluated_items(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
@@ -4596,6 +4666,10 @@ def _unevaluated_items(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
     pushed into the case (Attouche et al. 2026, §6.6). An older draft's ``contains`` evaluates
     none (`_evaluated_beside`).
     """
+    return c.guard("array", c.unevaluated(s, "unevaluatedItems", _items_unevaluated))
+
+
+def _items_unevaluated(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
     rest = c.compile(s["unevaluatedItems"])
     shapes: list[Validator[Any]] = []
     for conds, done in c.evaluations(s):
@@ -4607,7 +4681,7 @@ def _unevaluated_items(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
         lists: list[object] = [fixed(prefix[:n]) for n in range(len(prefix))]
         lists.append(Validator([*prefix, tail, ...]))
         shapes.append(intersection(*conds, union(*lists)))
-    return c.guard("array", union(*shapes))
+    return union(*shapes)
 
 
 def _schema_id(_c: Compiler, s: dict[str, Any]) -> Validator[Any]:

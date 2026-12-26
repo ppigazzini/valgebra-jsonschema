@@ -3232,24 +3232,223 @@ def test_a_reference_back_through_a_relative_id_is_a_fixpoint():
     assert not s.is_valid({"n": 1})
 
 
-def test_unevaluated_reading_itself_through_a_reference_is_refused_in_its_words():
-    """What a condition of the reference's target holds is compiled, so it is asked for again."""
-    held = {"$ref": "#", "unevaluatedItems": {}}
-    words = re.escape("unevaluated* beside a reference reads a schema object that holds it")
-    for schema in (
-        {"if": {"items": held}},
-        {"if": held},
-        {"anyOf": [{"items": held}, _INT]},
-        {"oneOf": [_INT, {"prefixItems": [held]}]},
-        {"contains": held},
-        {"if": {"properties": {"a": {"$ref": "#", "unevaluatedProperties": False}}}},
-    ):
-        with pytest.raises(Unsupported, match=f"^{words}$"):
+#: What a reference under an ``unevaluated*`` leads back through, and values either side of each.
+_LEADING_BACK: list[dict[str, Any]] = [
+    {"if": {"prefixItems": [{"$ref": "#", "unevaluatedItems": False}]}, "else": {"maxItems": 0}},
+    {"anyOf": [{"items": {"$ref": "#", "unevaluatedItems": {}}}, _INT], "type": "array"},
+    {"oneOf": [_INT, {"prefixItems": [{"$ref": "#", "unevaluatedItems": {}}]}]},
+    {"contains": {"$ref": "#", "unevaluatedItems": False}, "prefixItems": [_INT]},
+    {"contains": {"unevaluatedItems": False, "$ref": "#"}, "prefixItems": [_INT]},
+    {
+        "if": {"properties": {"a": {"$ref": "#", "unevaluatedProperties": False}}},
+        "then": {"properties": {"b": _INT}},
+        "else": {"required": ["b"]},
+    },
+    {
+        "anyOf": [
+            {"properties": {"a": {"$ref": "#", "unevaluatedProperties": _INT}}, "required": ["a"]},
+            {
+                "properties": {"b": {"$ref": "#", "unevaluatedProperties": False}},
+                "maxProperties": 1,
+            },
+        ]
+    },
+    {
+        "$ref": "#/$defs/x",
+        "$defs": {
+            "x": {"if": {"items": {"$ref": "#/$defs/y", "unevaluatedItems": False}}, "else": _INT},
+            "y": {"prefixItems": [_INT], "contains": {"$ref": "#/$defs/x", "unevaluatedItems": {}}},
+        },
+    },
+    # Read again inside the fixpoint of the other, what the first left open is still open.
+    {
+        "anyOf": [{"unevaluatedProperties": {"$ref": "#", "unevaluatedItems": False}}],
+        "if": {"contains": {"$ref": "#", "unevaluatedItems": False}},
+        "maxItems": 1,
+    },
+]
+
+
+@pytest.mark.parametrize("schema", _LEADING_BACK)
+def test_unevaluated_a_reference_leads_back_to_is_a_fixpoint(schema):
+    """Its case compiles the schema object it is read of, whose set is then the one being built."""
+    package = jsonschema.Draft202012Validator(schema)
+    compiler = Compiler(schema)
+    within = [1, "s", [], {}, *_nested([1, "s", [], {}])]
+    values = [*within, *_nested(within)]
+    answers = [package.is_valid(value) for value in values]
+    assert set(answers) == {True, False}
+    for admits in (compile_schema(schema), compiler.compile(schema), compiler.compile(schema)):
+        assert [admits.is_valid(value) for value in values] == answers
+    assert compiler._used == []
+    assert compiler.compile(_INT) == compile_schema(_INT)
+
+
+#: A schema object two resources hold, which its own `$id` names in both.
+_ITS_OWN = {"$id": "http://e/u", "$ref": "http://e/b", "unevaluatedItems": False}
+
+
+@pytest.mark.parametrize(
+    ("schema", "built", "compiled"),
+    [
+        ({"contains": {"$ref": "#", "unevaluatedItems": False}}, 3, 9),
+        (
+            {
+                "contains": {"$ref": "#/$defs/x", "unevaluatedItems": False},
+                "$defs": {"x": {"$ref": "#", "unevaluatedProperties": {}}},
+            },
+            4,
+            19,
+        ),
+        (
+            {
+                "items": _INT,
+                "contains": {
+                    "unevaluatedItems": {"$ref": "#/$defs/x", "unevaluatedProperties": {}}
+                },
+                "$defs": {"x": {"$ref": "#", "unevaluatedProperties": False}},
+            },
+            6,
+            26,
+        ),
+        # What a reading given up had open is not open after it.
+        (
+            {
+                "contains": {"$ref": "#/$defs/x", "unevaluatedItems": False},
+                "dependentSchemas": {
+                    "a": {"contains": {"$ref": "#/$defs/y", "unevaluatedProperties": False}}
+                },
+                "$defs": {"x": {"$ref": "#/$defs/y"}, "y": {"allOf": [{"$ref": "#"}]}},
+            },
+            15,
+            1150,
+        ),
+        # One object under its own `$id` is one, whichever resource holds it.
+        (
+            {
+                "$ref": "http://e/a",
+                "$defs": {
+                    name: {"$id": f"http://e/{name}", "contains": _ITS_OWN} for name in ("a", "b")
+                },
+            },
+            3,
+            10,
+        ),
+        # The reference's fixpoint ends the reading, which has none of its own.
+        ({"contains": {"$ref": "#"}, "unevaluatedItems": _STR, "type": "array"}, 1, 12),
+    ],
+)
+def test_unevaluated_a_reference_leads_back_to_is_built_once_where_it_can_be(
+    schema, built, compiled, monkeypatch
+):
+    """Read again under the fixpoints it needs, a set is the one built, and counts as many."""
+    fixpoints: list[object] = []
+    build = Compiler._fixpoint
+
+    def counted(self: Compiler, key: Any, *read: Any) -> Validator[Any]:
+        fixpoints.append(key)
+        return build(self, key, *read)
+
+    monkeypatch.setattr(Compiler, "_fixpoint", counted)
+    compiler = Compiler(schema)
+    compiler.compile(schema)
+    assert compiler._used == []
+    assert (len(fixpoints), compiler.compiled) == (built, compiled)
+
+
+def test_unevaluated_read_round_a_ring_of_definitions_is_read():
+    """Cut where each reading begins again, the ring is no larger than its fixpoints' ways."""
+    ring = {
+        f"d{i}": {
+            "if": {"items": {"$ref": f"#/$defs/d{(i + 1) % 6}", "unevaluatedItems": False}},
+            "then": {"maxItems": 2},
+        }
+        for i in range(6)
+    }
+    schema = {"$ref": "#/$defs/d0", "$defs": ring}
+    package = jsonschema.Draft202012Validator(schema)
+    s = compile_schema(schema)
+    for value in _nested([1, *_nested([1, [1, 1, 1], [[1, 1, 1]]])]):
+        assert s.is_valid(value) == package.is_valid(value), value
+
+
+def test_unevaluated_of_one_object_in_two_resources_is_read_in_each():
+    """A document built in Python may hold one object twice: its `$ref` names two schemas."""
+    held = {"$ref": "#/$defs/l", "unevaluatedItems": False}
+    defs = {
+        "a": {
+            "$id": "http://e/a",
+            "$defs": {"l": {"prefixItems": [{"$ref": "http://e/b"}]}},
+            "items": held,
+        },
+        "b": {"$id": "http://e/b", "$defs": {"l": {"contains": held}}, "items": held},
+    }
+    s = compile_schema({"$defs": defs, "$ref": "http://e/a"})
+    apart = compile_schema(json.loads(json.dumps({"$defs": defs, "$ref": "http://e/a"})))
+    for value, holds in (([[1]], True), ([[1, 1]], False), ([[1, "s"]], False)):
+        assert s.is_valid(value) == apart.is_valid(value) == holds
+
+
+def test_a_set_read_after_a_refused_compile_is_closed_as_any_is():
+    """What the refused one left open is not counted as what a later one leaves open."""
+    deep: dict[str, Any] = _INT
+    for _ in range(20):
+        deep = {"items": deep}
+    fields = {"a": {"$ref": "#/$defs/k"}, "o": {"$ref": "#/$defs/o"}, "b": deep}
+    holder = {"type": "object", "properties": {"k": {"$ref": "#/$defs/k"}}}
+    compiler = Compiler({"$defs": {"k": {"properties": fields}, "o": holder}})
+    nested: dict[str, Any] = {"$ref": "#/$defs/k"}
+    for _ in range(115):
+        nested = {"items": nested}
+    with pytest.raises(Unsupported, match=r"^the schema nests past 128 levels"):
+        compiler.compile(nested)
+    compiler.compile({"$ref": "#/$defs/o"})
+    s = compiler.compile({"$ref": "#/$defs/k"})
+    assert s.is_valid({"o": {"k": {"o": {}}}})
+    assert not s.is_valid({"o": {"k": {"o": 1}}})
+
+
+def _nested(values: list[Any]) -> list[Any]:
+    """Return a list and an object around each value, alone and beside another."""
+    lists = [[value] for value in values] + [[1, value] for value in values]
+    keyed = [{key: value} for key in "abc" for value in values]
+    return [*lists, *keyed, *({"a": value, "b": 1} for value in values)]
+
+
+@pytest.mark.parametrize("keyword", ["unevaluatedItems", "unevaluatedProperties"])
+def test_unevaluated_a_reference_leads_back_to_at_one_instance_is_refused(keyword):
+    held = {"$ref": "#", keyword: {}}
+    for schema in ({"if": held}, {"anyOf": [held]}):
+        with pytest.raises(Unsupported, match=r"^\$ref '#' reaches itself at one instance"):
             compile_schema(schema)
+    # A `not` evaluates nothing, so the reading ends, at a set that holds itself in place.
+    refused = f"valgebra refuses the schema: {keyword}: recursive schema is not contractive"
+    with pytest.raises(Unsupported, match=f"^{re.escape(refused)}"):
+        compile_schema({"oneOf": [{"not": held}, _INT]})
+
+
+@pytest.mark.parametrize("ahead", [{}, {"properties": {"z": {"$ref": "#"}}}])
+def test_unevaluated_read_inside_each_other_are_bounded(ahead):
+    """Each is built again inside every other, so the set doubles with every one."""
+    left = [False, {}, _INT, _STR, {"type": "object"}]
+    for count in (4, 5):
+        fields = {
+            f"k{i}": {"$ref": "#", "unevaluatedProperties": rest}
+            for i, rest in enumerate(left[:count])
+        }
+        schema = {**ahead, "anyOf": [{"properties": fields}, _INT], "type": "object"}
         compiler = Compiler(schema)
         for _ in range(2):
-            with pytest.raises(Unsupported, match=f"^{words}$"):
-                compiler.compile(schema)
+            if count == 4:
+                s = compiler.compile(schema)
+                assert s.is_valid({"k0": {"k1": {}}})
+                assert not s.is_valid({"k0": {"a": 1}})
+                assert s.is_valid({"k1": {"a": 1}})
+                assert not s.is_valid({"k2": {"a": "s"}})
+            else:
+                words = "unevaluated* holds itself through more than 4 schema objects"
+                with pytest.raises(Unsupported, match=f"^{re.escape(words)}$"):
+                    compiler.compile(schema)
         assert compiler.compile(_INT) == compile_schema(_INT)
 
 

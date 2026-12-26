@@ -61,8 +61,10 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   resource sets one on its root, since every `$recursiveRef` then names the root of its own (section
   8.2.4.2.2): `{"properties": {"a": {"$recursiveAnchor": true}}}`, which 0.0.18 refuses.
 - An `unevaluatedItems` or an `unevaluatedProperties` beside a `$ref` to a schema whose `if`, `anyOf`,
-  `oneOf` or `contains` holds it again raises `Unsupported`, as in
-  `{"if": {"items": {"$ref": "#", "unevaluatedItems": {}}}}`, where 0.0.18 raises `RecursionError`.
+  `oneOf` or `contains` holds it again is read, as python-jsonschema and jsonschema-rs do:
+  `{"contains": {"$ref": "#", "unevaluatedItems": false}}` admits `[1]` and refuses `[[]]`, where
+  0.0.18 raises `RecursionError`. More than four such keywords inside each other, and one held again at
+  the same instance, raise `Unsupported`.
 
 ## [0.0.18] - 2026-12-24
 

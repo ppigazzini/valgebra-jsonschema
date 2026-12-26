@@ -170,9 +170,17 @@ eliminating the keyword can need an exponentially larger schema whichever is don
 `_EVALUATION_CASES` cases and a `$ref` reaching itself at one instance are refused.
 **[LOAD-BEARING: evaluation-cases]**
 
-IMPLEMENTED-BY: schema.py::Compiler.evaluations, schema.py::_unevaluated_properties, schema.py::_unevaluated_items
+A case compiles the subschemas it takes as holding, and a reference in one may lead back to the
+schema object the keyword is read of. The paper names every object holding the keyword as a
+definition before it eliminates one (Attouche et al. 2026, §6.6), so that each is eliminated once.
+The compiler does so where the reading comes back: the keyword's set is then a fixpoint, and inside
+itself it is that fixpoint. Each turn goes a level down the value, or valgebra refuses the fixpoint,
+so a value of finite depth is in it or is not. Such sets hold each other, and each is built again
+inside every other, so more than `_HELD` of them inside each other are refused.
 
-HELD-BY: test_a_key_is_evaluated_where_a_holding_subschema_names_it, test_four_branches_of_an_any_of_beside_unevaluated_properties_are_read, test_sixty_four_cases_are_read, test_a_key_an_if_and_its_branches_evaluate_through_references_is_evaluated, test_every_case_the_compiler_accepts_gets_the_specified_verdict
+IMPLEMENTED-BY: schema.py::Compiler.evaluations, schema.py::Compiler.unevaluated, schema.py::_unevaluated_properties, schema.py::_unevaluated_items
+
+HELD-BY: test_unevaluated_a_reference_leads_back_to_is_a_fixpoint, test_unevaluated_read_inside_each_other_are_bounded, test_a_key_is_evaluated_where_a_holding_subschema_names_it, test_four_branches_of_an_any_of_beside_unevaluated_properties_are_read, test_sixty_four_cases_are_read, test_a_key_an_if_and_its_branches_evaluate_through_references_is_evaluated, test_every_case_the_compiler_accepts_gets_the_specified_verdict
 
 ## Values spelled out
 

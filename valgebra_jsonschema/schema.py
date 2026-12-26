@@ -5469,14 +5469,16 @@ def upgrade(schema: object, draft: int | None = 7) -> object:
     A schema object inside the document that names another of these drafts by a ``$schema`` is
     rewritten from that draft, and draft 2020-12's is copied, which ``draft=None`` asks for the
     whole document: each embedded resource may declare its dialect (draft 2020-12, section 9.3.2).
-    One naming any other dialect is read in the draft around it.
+    One naming any other dialect is read in the draft around it. A draft 2020-12 document with no
+    such schema inside is returned itself, so ``upgrade(document, older(document))`` is the document
+    a `Compiler` reads, whatever its draft.
 
     What an older draft means and draft 2020-12 has no word for is an `_Older`, and what a pointer
     finds by a keyword dropped or renamed is held beside its object (`_Rewritten`). No JSON text
     parses to either, so a document written out as JSON and read back loses both.
     """
-    _check_nesting(schema)
-    return _upgrade(schema, draft, root=True)
+    names_older = _check_nesting(schema)
+    return _upgrade(schema, draft, root=True) if draft or names_older else schema
 
 
 def _upgrade(schema: object, draft: int | None, *, root: bool = False) -> object:
@@ -5867,11 +5869,7 @@ def compile_schema(
         keywords = {**read, **(keywords or {})}
     if documents and isinstance(schema, dict) and isinstance(schema.get("$schema"), str):
         documents = in_dialect(documents, schema["$schema"])
-    draft = older(schema)
-    if draft is not None:
-        schema = upgrade(schema, draft)
-    elif _check_nesting(schema):
-        schema = _upgrade(schema, None, root=True)
+    schema = upgrade(schema, older(schema))
     return compile_with_fallbacks(
         schema,
         schema,
@@ -5948,9 +5946,8 @@ def in_dialect(documents: Mapping[str, object], dialect: str) -> dict[str, objec
 
 def _in_this_dialect(document: object) -> object:
     """Return a supplied document in draft 2020-12, or raise `Unsupported` for its dialect."""
-    if (draft := older(document)) is not None:
-        return upgrade(document, draft)
-    if isinstance(document, dict) and document.get("$schema", DRAFT) != DRAFT:
+    draft = older(document)
+    if draft is None and isinstance(document, dict) and document.get("$schema", DRAFT) != DRAFT:
         msg = f"$schema {document['$schema']!r}: this dialect is not supported"
         raise UnsupportedDialect(msg)
-    return _upgrade(document, None, root=True) if _check_nesting(document) else document
+    return upgrade(document, draft)

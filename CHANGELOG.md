@@ -12,6 +12,12 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   the `$ref` alone: `{"$ref": "#/definitions/to", "format": "email"}` admits any string of `to`,
   `assert_format=True` or not. 0.0.19 lists nothing there.
 
+### Changed
+
+- `upgrade(document, None)` returns a draft 2020-12 document itself where no schema inside names an older
+  draft, and 0.0.19 returns a copy. `upgrade(document, older(document))` is the document a `Compiler`
+  reads, whatever its draft, and a part of a current one is the object the caller holds.
+
 ## [0.0.19] - 2026-12-26
 
 A release that reads each schema in the draft it is written in, wherever it stands: inside a document

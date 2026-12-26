@@ -978,6 +978,8 @@ def test_each_schema_object_is_written_once(monkeypatch, draft) -> None:
         held: dict[str, Any] = {"allOf": [{"title": "allOf"}], "items": {"title": "items"}}
         if draft is not None:
             held["items"] = [held["items"]]
+        else:
+            held["items"]["$schema"] = DRAFTS[7]
         held |= {name: {"title": name} for name in ones}
         held |= {name: {"a": {"title": name}} for name in maps}
         for names in (list(held), list(reversed(held))):
@@ -986,6 +988,16 @@ def test_each_schema_object_is_written_once(monkeypatch, draft) -> None:
             upgrade(schema, draft)
             titles = [one.get("title", "") for one in read if isinstance(one, dict)]
             assert sorted(titles) == sorted(["", *held])
+
+
+def test_a_current_document_naming_no_older_draft_is_upgraded_to_itself() -> None:
+    """Each part of it is the object a `Compiler` of the document knows by its place."""
+    inner = {"$id": "https://example.com/inner", "$schema": DRAFTS[None], "minimum": 0}
+    for schema in ({}, True, {"$defs": {"inner": inner}, "$ref": "https://example.com/inner"}):
+        assert upgrade(schema, older(schema)) is schema
+    mixed = {"$defs": {"inner": {**inner, "$schema": DRAFTS[4], "exclusiveMinimum": True}}}
+    part: Any = upgrade(mixed, older(mixed))
+    assert not Compiler(part).compile(part["$defs"]["inner"]).is_valid(0)
 
 
 @pytest.mark.parametrize("draft", [7, 6, 4])

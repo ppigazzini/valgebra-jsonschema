@@ -1106,7 +1106,8 @@ class Compiler:
         """Return whether no two schemas share a value, as one count over their texts tells.
 
         Sets no two of which meet hold as many members together as their union does: the kinds
-        of the schemas, the values each lists, or the ones each lists for a key all require.
+        of the schemas, the values each lists, or the ones each lists for a key all require. Strings
+        that open with texts none of which opens another are apart too.
         `meeting` asks it of a pair, and ``n`` schemas are ``n * (n - 1) / 2`` pairs.
         """
         if _disjoint([one.kinds for one in told]):
@@ -1114,6 +1115,9 @@ class Compiler:
         listed = [one.listed for one in told if one.listed is not None]
         if len(listed) == len(told):
             return _disjoint(listed)
+        if all(one.kinds == _STRING_ALONE for one in told):
+            texts = list(itertools.takewhile(bool, map(_opens_with, told)))
+            return len(texts) == len(told) and _none_opens_another(texts)
         if any(one.kinds != _OBJECT_ALONE for one in told):
             return False
         keys = [
@@ -4085,6 +4089,15 @@ class _Keyed(NamedTuple):
     def match(self, key: str) -> bool:
         """Return whether a pattern matches ``key``: none does where no opening opens it."""
         return f"{key}\n".startswith(self.openings) and self.keys.is_valid(key)
+
+
+def _opens_with(told: _Outline) -> str:
+    """Return a text each string of ``told`` opens with, as a ``pattern`` shows, or an empty one.
+
+    Texts that open one string open each other, and the last of them in order is the longest.
+    """
+    patterns = [schema["pattern"] for schema, _ in told.met if "pattern" in schema]
+    return max(["", *map(_opening, patterns)])
 
 
 def _none_opens_another(openings: Iterable[str]) -> bool:

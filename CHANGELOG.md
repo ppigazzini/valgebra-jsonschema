@@ -30,8 +30,9 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   beside sixteen patterns takes 2,200 instructions, and 33,700 on 0.0.19.
 - `finite` reads each listed value once: an `enum` of 200 words takes 1.9 million instructions, and 50 on
   0.0.19.
-- A `oneOf` of two formats over strings asks once a process whether they share one, and takes 0.23 of what
-  it does on 0.0.19 at best.
+- A `oneOf` of more than three strings whose patterns open with texts of their own compiles without
+  asking valgebra of a pair: 32 branches in 2.2 million instructions, and 12.4 on 0.0.19. A `oneOf` of two
+  formats over strings asks once a process whether they share one, and takes 0.23 of what it does there at best.
 - A check of an `email`, `hostname`, `ipv6`, `time` or `date-time` takes 0.11 to 0.33 of what it does on
   0.0.19: each asks the pattern of its grammar.
 - `upgrade(document, None)` returns a draft 2020-12 document itself where no schema inside names an older

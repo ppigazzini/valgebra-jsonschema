@@ -504,6 +504,10 @@ def test_an_asserted_format_tells_of_no_sample():
     assert asserting.samples == 0
 
 
+def _text(pattern: str) -> dict[str, Any]:
+    return {"type": "string", "pattern": pattern}
+
+
 @pytest.mark.parametrize(
     ("schemas", "apart"),
     [
@@ -519,6 +523,17 @@ def test_an_asserted_format_tells_of_no_sample():
         ([_EMU, {"$ref": "#/$defs/cat"}, {"$ref": "#/$defs/dog"}], False),
         ([{"$ref": "#/$defs/cat"}, _EMU, {"$ref": "#/$defs/dog"}], False),
         ([{"$ref": "#/$defs/cat"}, {"$ref": "#/$defs/dog"}, _EMU], False),
+        # Strings are told by the texts their patterns open with.
+        ([_text("^a-"), _text("^b-"), _text("^c")], True),
+        ([_text("^a-"), _text("^b-"), _text("^a-b")], False),
+        ([_text("^a"), _text("^b"), _text("^ab")], False),
+        ([_text("^a"), _text("^b"), _text("^c$")], False),
+        ([_text("^a"), _text("^b"), _text("c")], False),
+        ([_text("^a"), _text("^b"), {"type": "string"}], False),
+        # The longest text of several patterns one string matches.
+        ([{"allOf": [_text("^a"), _text("^ab")]}, _text("^ac"), _text("^b")], True),
+        # A pattern asserts nothing of a number.
+        ([{"pattern": "^a"}, {"pattern": "^b"}, {"pattern": "^c"}], False),
     ],
 )
 def test_schemas_no_two_of_which_meet_are_told_by_one_count(schemas, apart):
@@ -526,6 +541,15 @@ def test_schemas_no_two_of_which_meet_are_told_by_one_count(schemas, apart):
     assert compiler.apart(told) is apart
     if apart:
         assert all(_is_empty(a, b) for i, a in enumerate(schemas) for b in schemas[:i])
+
+
+def test_a_one_of_of_many_patterns_asks_valgebra_of_no_pair():
+    schema = {"oneOf": [_text(f"^w{at:02}-") for at in range(12)]}
+    compiler = Compiler(schema)
+    compiled = compiler.compile(schema)
+    assert compiler.asked == {}
+    assert compiled.is_valid("w07-a")
+    assert not compiled.is_valid("w12-a")
 
 
 def _closed(*names: str, patterns: tuple[str, ...] = (), **beside: Any) -> dict[str, Any]:

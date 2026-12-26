@@ -301,6 +301,12 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
   (`Compiler.apart`, `_disjoint`,
   `test_schemas_no_two_of_which_meet_are_told_by_one_count`). The sample compiles in 742 million
   instructions, and 748 pair by pair.
+- **Strings are told apart by the texts they open with, sorted once.** Two strings that open with two
+  texts differ where neither text opens the other, and among sorted texts one that opens another
+  opens the next, so n branches of a `pattern` each take one sort where valgebra would read
+  n(n - 1)/2 pairs (`_opens_with`, `_none_opens_another`,
+  `test_a_one_of_of_many_patterns_asks_valgebra_of_no_pair`). Eight such branches compile in 596,000
+  instructions, and 1,147,000 a pair at a time; 32 in 2.2 million, and 12.4.
 - **Listed values are kept by what tells them apart.** One Python value is one type, equality and
   sign, so a table drops a value listed twice where a list compares it with each kept before it
   (`finite`, `test_the_values_listed_are_read_once_each_however_many_stand_beside_them`). An `enum`
@@ -441,6 +447,11 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
 - **A format of a long pattern as a set**, which would decide `uri` inside `uri-reference`. A failure
   prints the pattern, at some 60 instructions a character, and `reworded` reads it back: a refused
   `email` is worded in 121,600 instructions, and 15,500 through a function.
+- **String branches told apart a pair at a time by the texts they open with.** It asks valgebra of 72
+  pairs over JSONSchemaBench where 98 are asked, and costs each pair it does not settle: two of its
+  documents compile in 7% more.
+- **A compiler's tables made at their first use.** That spares at most 6,700 of the 43,900
+  instructions the smallest schema compiles in, and 0.3% of a document of the sample.
 - **The nesting check in one call of C**, by the text `json` writes of the document or by the types of
   each object's values, `_LEAVES.issuperset(map(type, …))`: a tool of three parameters is read in
   31,000 instructions either way, where the walk takes 24,000. Its objects hold two values or three,

@@ -6998,7 +6998,7 @@ class TestLocated:
         assert compiler.keywords_failed(value, ())[0] == (beside, f"/allOf/0/{beside}")
         assert compiler.located(failure, value)["keywordLocation"] == "/allOf/1/type"
 
-    #: VJ-10's arm: a joint behind a reference, a mode one of two branches.
+    #: A robot arm's record: a joint behind a reference, a mode one of two branches.
     ARM: ClassVar[dict[str, Any]] = {
         "type": "object",
         "properties": {

@@ -117,8 +117,8 @@ On Python 3.11 or later, from PyPI, with valgebra, a Rust extension published as
 pip install valgebra-jsonschema
 ```
 
-Every `0.0.x` release of the ecosystem may change what an earlier one answered, so a deployment
-pins the set a release was tested with: the
+Every `0.0.x` release, valgebra's or this package's, may change what an earlier one answered, so a
+deployment pins the set a release was tested with: the
 [`constraints.txt`](https://github.com/ppigazzini/valgebra-jsonschema/blob/main/constraints.txt)
 at its tag holds valgebra and every other dependency at the versions the suite and the studies
 ran on, `pip install valgebra-jsonschema==0.0.20 -c constraints.txt`.

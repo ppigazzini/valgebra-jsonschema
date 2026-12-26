@@ -459,8 +459,7 @@ within 2.5% of each other.
   document of a few kilobytes cost time without bound. On a chain of n definitions each applying
   the next twice, through `allOf` or `anyOf`, a fresh `below` read the 2^n paths to the last,
   261 ms at n = 14 on 0.0.13 and twice as long for each definition more; a caller reading a
-  schema it does not trust waited on it, as valgebra-planning 0.0.15 does reading a tool's
-  arguments from a server's tool list. `below` reads a reference's target once a step under one
+  schema it does not trust waited on it. `below` reads a reference's target once a step under one
   dynamic scope, however many branches reach it, and steps and compiles that reading once, so the
   chain of 14 reads in 0.17 ms and a definition more costs a step. Branches of a JSON document
   meet only at a reference's target. Every reading of the corpus study's 4,555 compiled schemas,
@@ -719,9 +718,8 @@ five rounds on CPython 3.15, against two environments of 0.0.8 on valgebra 0.0.3
 - `admitted(schema)` words what a schema admits, one phrase for each value or branch, from the
   four readers: each listed value as its JSON text, a number as `a number from 0.2 to 0.6`, a
   string as `a string of 1 to 300 characters matching ^[a-z]+$`, an object by its kind, and `None`
-  past them, a `format` among them. Two adopters each wrote these words by hand; on one robot's
-  input schemas the phrases join into both, `one of "mug", "bottle", "box"` and `"mug", "bottle"
-  or "box"`, and word the `minLength` one of them left out.
+  past them, a `format` among them. Joining the phrases is the caller's, as `one of "mug",
+  "bottle", "box"` or as `"mug", "bottle" or "box"`.
 - `Compiler.at(location)` returns the schema object holding the keyword a location along the
   evaluation path names, each `$ref` on the way resolved as evaluation resolved it, which a plain
   JSON Pointer walk does not do (draft 2020-12, section 12.3.1): the object python-jsonschema
@@ -981,7 +979,6 @@ draft shows wrong.
   `allOf` narrows drew no member. A required key `properties` does not name is drawn from
   `additionalProperties`, a pattern holding a group, an alternation or `.` is drawn inside it,
   and a schema naming no `type` draws the container kind its keywords read beside the scalars.
-  On fishtest's six output schemas, 215 of 240 draws are members, against 88.
 
 ### Changed
 

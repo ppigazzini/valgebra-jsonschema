@@ -115,8 +115,7 @@ serves it, with the lock and every study, and [the gate](../../AGENTS.md#tooling
 that moves a count shows before valgebra's cut. `constraints.txt` moves with the lock, exported
 again by the command its header names, and `test_the_tested_set_is_the_lock_s` holds its pins to
 the lock's: at a release's tag it is the set the release was tested with, which the README tells a
-deployment to pin. This package is the second of
-[the release order](https://github.com/ppigazzini/valgebra-planning/blob/main/docs/dev/releasing.md#the-release-order).
+deployment to pin. No release here waits on a package built on this one, or is read against one.
 
 **Performance, of the code that changed and of no other.** The window's diff names it:
 

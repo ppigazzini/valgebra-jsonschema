@@ -399,9 +399,7 @@ and a fragment, as `https://example.com/joint#/maximum`. `admitted(schema)` word
 object admits, one phrase for each value or branch, from `constants`, `branches`, `interval` and
 `length`: `['"mug"', '"bottle"', '"box"']`, `['a number from 0.2 to 0.6']`, `['a string of 1 to
 300 characters']`, and `None` for a schema those readers do not read. Joining the phrases, `or`
-between them or `one of` before them, is the caller's, and so is writing `*` for a key a client
-sent that the contract does not declare: valgebra-planning's `contract_names` reads both of a
-tool's schemas for it.
+between them or `one of` before them, is the caller's.
 A file in TOML or YAML is parsed by the library that owns the
 format, and the value it returns checked with `validate`, which reads only what `json.loads`
 could return: a TOML date is no JSON value, and no schema admits it. `assert_format=True`

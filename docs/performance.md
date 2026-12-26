@@ -56,7 +56,7 @@ reference points, the sets built, the pairs of branches compared, the parts of a
 bounded by the document, whatever values are asked about: a location through a recursion is walked
 again each time. Reading what eight string keys, each under a `maxLength`, hold with `below` takes 660,000
 instructions on one compiler and 1,012,000 on a new one for each key, and naming with `located` the
-keyword a `filter` of two branches fails for four values takes 2,215,000 on one compiler and 3,161,000
+keyword a `filter` of two branches fails for four values takes 1,084,000 on one compiler and 2,035,000
 on a new one for each value: a compiler reads its whole document once, to refuse one that names an
 older draft inside.
 A compiler answers one thread at a time, since a question compiles on stacks it holds: a server
@@ -345,6 +345,14 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
   question. Its set is kept by the object, the part and the base around it (`_holds`), so the
   next value asked pays the check alone, and the compiler keeps nothing for it
   (`test_a_compiler_compiles_each_part_it_asks_a_value_of_once`).
+- **A failure's code says which keywords to ask first.** A pattern's mismatch is of `pattern`,
+  `format`, `const` or `enum`, so `located` asks those of the value and stops at the first that
+  refuses it, and asks the rest only where none does (`_OF_CODE`,
+  `test_a_failure_is_named_by_asking_the_keywords_its_code_is_of_first`).
+- **The schemas on a failure's path are walked once.** The walk that finds those of the value keeps
+  those of each value around it, where a missing key is named and a `const` refusing the value whole
+  (`Compiler._sites`, `test_a_failure_is_named_by_one_walk_of_the_schemas_on_its_path`). A failure
+  eight keys deep is named in 168,000 instructions, and 547,000 with a walk for each.
 - **A failure's text is searched for what it can hold.** `reworded` reads the patterns a schema wrote
   only for a failure naming one, and keeps what a text of formats reads as by the text
   (`Compiler.reworded`, `_formats_worded`). A wrong type beside sixteen patterns is worded in 2,200

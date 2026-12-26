@@ -23,6 +23,9 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 ### Changed
 
+- `Compiler.located` takes 0.27 to 0.84 of what it does on 0.0.19, by the schema: it asks first the
+  keywords the failure's code is of, and walks the schemas on the failure's path once. Four failures of
+  a `filter` of two branches are named in 1,084,000 instructions on one compiler, and 2,220,000 there.
 - `Compiler.reworded` looks for the schema's patterns only in a failure that names one: a wrong type
   beside sixteen patterns takes 2,200 instructions, and 33,700 on 0.0.19.
 - `finite` reads each listed value once: an `enum` of 200 words takes 1.9 million instructions, and 50 on
@@ -40,6 +43,11 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 - `finite(schema)` with no root given reads the references of an `allOf` member in the whole schema.
   0.0.19 reads them in the member, so it lists no value of a schema that admits one, or raises
   `Unsupported`.
+- `keywords_failed` and `located` name the `const` or `enum` listing an object or an array, and the
+  `unevaluated*` holding a schema, for a failure inside the value it refuses: `{"const": {"a": 1}}`
+  refuses `{"a": 2}` by `const`. 0.0.19 names no keyword.
+- `located` names the `not` that refuses a value, and the `type`, `const`, `enum` or `format` valgebra's
+  code is of, where another keyword refuses the value too. 0.0.19 names the first of them.
 - `format: email` admits an address literal whose numbers are written in three digits, as
   `a@[127.000.000.001]`, which RFC 5321's section 4.1.3 gives and 0.0.19 refuses.
 - `ignored_keywords(schema, ("format",))` lists a `format` beside a `$ref` in drafts 4, 6 and 7, which read

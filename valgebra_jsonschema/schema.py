@@ -461,7 +461,7 @@ _KINDS: Mapping[str, object] = {
 class _Site(NamedTuple):
     """A subschema met on the way to a value, and what `Compiler.keywords_failed` names it by."""
 
-    node: object
+    node: Any
     #: The base URI around it.
     base: str
     #: Its location along the evaluation path, and the applicator that led to it.
@@ -2617,25 +2617,63 @@ class Compiler:
         others' out (Attouche et al. 2024, §4.3). A key the object lacks is named by the
         ``required`` or ``dependentRequired`` asking for it, one refused as it stands by
         ``propertyNames`` or ``unevaluatedProperties``, and a value no schema admits by the
-        applicator of its ``false``. A failure no keyword made, as one valgebra reports of a
+        applicator of its ``false``. Where none is found there, the value is a part of one read
+        whole, by a ``const`` or an ``enum`` listing an object or an array or by an
+        ``unevaluated*`` holding a schema, and the ones that refuse the nearest such value are
+        named, as the location of a ``const`` is its own whatever differs inside it. A failure no
+        keyword made, as one valgebra reports of a
         branch that does not apply, is named by none, and the list is empty.
         """
+        sites = self._sites(instance, path)
+        failed = [*self._refusing(sites), *self._missing(sites, path)]
+        return failed or self._refusing_around(sites)
+
+    def _sites(self, instance: object, path: Sequence[object]) -> list[tuple[_Site, int]]:
+        """Return each schema object read on the way to ``path``, and the steps left at it."""
         if not self._root_read:
             self._read_root()
-        root, steps = _Site(self.root, "", "", "", instance), list(path)
-        failed: list[tuple[str, str]] = []
-        for site in self._applying(root, steps):
+        return list(self._applying(_Site(self.root, "", "", "", instance), tuple(path)))
+
+    def _refusing(
+        self, sites: Sequence[tuple[_Site, int]], among: frozenset[str] | None = None
+    ) -> Iterator[tuple[str, str]]:
+        """Yield each keyword that refuses the value a path ends at, of ``among`` where given."""
+        for site, left in sites:
+            if left:
+                continue
             if isinstance(site.node, dict):
-                failed += [
-                    (keyword, f"{site.where}/{_escaped(keyword)}")
-                    for keyword in sorted(site.node, key=lambda name: _RANK.get(name, _ASSERTED))
-                    if self._refuses(site, keyword)
-                ]
-            elif site.node is False and site.by:
-                failed.append((site.by, site.where))
-        for site in self._applying(root, steps[:-1]) if steps else ():
-            failed += self._step_failed(site, steps[-1])
-        return failed
+                asked = [name for name in site.node if name not in _REFUSING_NONE]
+                if among is not None:
+                    asked = [name for name in asked if name in among]
+                if asked[1:]:
+                    asked.sort(key=_place)
+                for keyword in asked:
+                    if self._refuses(site, keyword):
+                        yield keyword, f"{site.where}/{_escaped(keyword)}"
+            elif among is None and site.node is False and site.by:
+                yield site.by, site.where
+
+    def _missing(
+        self, sites: Sequence[tuple[_Site, int]], path: Sequence[object]
+    ) -> Iterator[tuple[str, str]]:
+        """Yield each keyword that refuses the value around a path's last step for that step."""
+        for site, left in sites:
+            if left == 1:
+                yield from self._step_failed(site, path[-1])
+
+    def _refusing_around(self, sites: Sequence[tuple[_Site, int]]) -> list[tuple[str, str]]:
+        """Return each keyword that refuses the nearest value read whole around a path's end."""
+        for nearest in sorted({left for _, left in sites if left}):
+            failed = [
+                (keyword, f"{site.where}/{keyword}")
+                for site, left in sites
+                if left == nearest
+                for keyword in _READING_WHOLE
+                if keyword in site.node and self._refuses(site, keyword)
+            ]
+            if failed:
+                return failed
+        return []
 
     def located(self, failure: Mapping[str, object], instance: object) -> dict[str, object]:
         """Return a failure valgebra reports, with the keyword that made it and its location.
@@ -2654,11 +2692,16 @@ class Compiler:
         if failure.get("code") in _NO_KEYWORD:
             return out
         path = failure.get("path")
-        found = self.keywords_failed(instance, path if isinstance(path, tuple) else ())
-        if found:
-            # Two keywords that fail at one place make a failure each, told by its code.
-            named = _OF_CODE.get(failure.get("code"), frozenset())
-            made = next((one for one in found if one[0] in named), found[0])
+        steps = path if isinstance(path, tuple) else ()
+        sites = self._sites(instance, steps)
+        # Two keywords that fail at one place make a failure each, told by its code, so the ones
+        # that make this code are asked first, and the rest where none of them refuses.
+        made = next(self._refusing(sites, _OF_CODE.get(failure.get("code"))), None)
+        if made is None:
+            made = next(itertools.chain(self._refusing(sites), self._missing(sites, steps)), None)
+        if made is None:
+            made = next(iter(self._refusing_around(sites)), None)
+        if made is not None:
             out["keyword"], out["keywordLocation"] = made
             walked = self._walked(made[1])
             if walked[1] is not None:
@@ -2827,22 +2870,27 @@ class Compiler:
         return self._placed
 
     def _applying(
-        self, site: _Site, path: list[object], seen: frozenset[int] = frozenset()
-    ) -> Iterator[_Site]:
-        """Yield the schema objects whose failures, on the value at ``path``, are the site's own."""
+        self, site: _Site, path: tuple[object, ...], seen: frozenset[int] = frozenset()
+    ) -> Iterator[tuple[_Site, int]]:
+        """Yield each schema object on the way to ``path``, and how many steps are left at it.
+
+        The failures of the ones with none left, on the value at ``path``, are the site's own, and
+        a schema that is ``true`` or ``false`` is yielded there alone.
+        """
         node = site.node
         if not isinstance(node, dict):
             if not path:
-                yield site
+                yield site, 0
             return
         if id(node) in seen:
             return
-        seen |= {id(node)}
-        site = site._replace(base=_within(site.base, node))
-        if not path:
-            yield site
-        for child in self._in_place(site):
-            yield from self._applying(child, path, seen)
+        if "$id" in node:
+            site = site._replace(base=_within(site.base, node))
+        yield site, len(path)
+        if not _APPLIED_IN_PLACE.isdisjoint(node):
+            seen |= {id(node)}
+            for child in self._in_place(site):
+                yield from self._applying(child, path, seen)
         below = _at(site.value, path[0]) if path else _ABSENT
         if below is _ABSENT:
             return
@@ -2907,16 +2955,12 @@ class Compiler:
     def _refuses(self, site: _Site, keyword: str) -> bool:
         """Return whether ``keyword`` refuses the site's value, its siblings' failures left out."""
         node, base, _, _, value = site
-        if not isinstance(node, dict) or keyword in _ENTERED:
-            return False
-        # `format` is read as the compiler reads it (draft 2020-12, section 7.2.2): one that
-        # asserts refuses as its own keyword, and one that annotates refuses no value.
-        if keyword in ANNOTATIONS and keyword != "format":
-            return False
-        # The keywords as the document holds them, an older draft's marked (`_Older`).
-        named = _BESIDE.get(keyword, ())
-        beside = {name: held for name, held in node.items() if name in named}
         held = node[keyword]
+        named = _BESIDE.get(keyword)
+        if named is None and keyword != "dependencies":
+            return self._holds(node, keyword, {keyword: held}, base, value) is False
+        # The keywords as the document holds them, an older draft's marked (`_Older`).
+        beside = {name: node[name] for name in node if name in named} if named else {}
         if keyword == "dependencies":
             # Its arrays of names refuse as this keyword; its subschemas are walked into.
             held = {key: names for by, key, names in _dependent_names_of(node) if by == keyword}
@@ -2927,8 +2971,6 @@ class Compiler:
     def _step_failed(self, site: _Site, step: object) -> list[tuple[str, str]]:
         """Return each keyword of a schema object that refuses its value for ``step`` itself."""
         node, base, where, _, value = site
-        if not isinstance(node, dict):
-            return []
         found: list[str] = []
         if _at(value, step) is not _ABSENT:
             if (
@@ -5002,12 +5044,24 @@ _EVALUATING = (
     *("$dynamicRef", "if", "then", "else", "dependentSchemas", "dependencies"),
 )
 
+#: The keywords that refuse a value for its kind.
+_OF_KINDS = frozenset({"type", "const", "enum"})
+
 #: The keywords that make a failure of each code, where the code tells them from the others.
 _OF_CODE: Mapping[object, frozenset[str]] = {
+    "bool_type": _OF_KINDS,
+    "dict_type": _OF_KINDS,
+    "list_type": _OF_KINDS,
+    "none_type": _OF_KINDS,
+    "string_type": _OF_KINDS,
+    "unexpected_match": frozenset({"not"}),
     "too_short": frozenset({"minLength", "minItems", "minProperties"}),
     "too_long": frozenset({"maxLength", "maxItems", "maxProperties"}),
-    "string_pattern_mismatch": frozenset({"pattern", "const", "enum"}),
+    "string_pattern_mismatch": frozenset({"pattern", "const", "enum", "format"}),
 }
+
+#: The keywords that refuse a value whole for a part of it no keyword of the document reads.
+_READING_WHOLE = ("const", "enum", "unevaluatedProperties", "unevaluatedItems")
 
 #: The keywords a keyword depends on, beside which it is compiled to be named.
 _BESIDE: Mapping[str, tuple[str, ...]] = {
@@ -5033,6 +5087,22 @@ _RANK: Mapping[str, int] = {
     "items": 4,
     "unevaluatedItems": 4,
 }
+
+
+def _place(keyword: str) -> int:
+    """Return where `Compiler.keywords_failed` names a keyword among those of its object."""
+    return _RANK.get(keyword, _ASSERTED)
+
+
+#: The keywords that refuse no value of their own: the ones walked into, the ones that name a
+#: schema, and the annotations. A ``format`` is read as the compiler reads it (draft 2020-12,
+#: section 7.2.2): one that asserts refuses as its own keyword, and one that annotates none.
+_REFUSING_NONE = _ENTERED | (ANNOTATIONS - {"format"}) | {"$id", "$anchor", "$dynamicAnchor"}
+
+#: The keywords that apply a subschema to the value their own object reads (`_in_place`).
+_APPLIED_IN_PLACE = frozenset(
+    {"allOf", "$ref", "anyOf", "oneOf", "if", "dependentSchemas", "dependencies"}
+)
 
 
 def _escaped(token: str) -> str:

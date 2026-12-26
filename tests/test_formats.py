@@ -15,6 +15,7 @@ from valgebra import ValidationError, Validator
 from valgebra_jsonschema import (
     INTEGER_FORMATS,
     Compiler,
+    Keyword,
     Unsupported,
     compile_schema,
     formats,
@@ -329,6 +330,26 @@ def test_a_failure_naming_a_format_twice_is_worded_at_each():
     expected = str(worded["expected"])
     assert expected.count("a string of format 'uuid'") == 2
     assert worded["message"] == f"expected {expected}, got 'no' [union_error]"
+
+
+def test_a_failure_of_a_format_is_located_at_it_past_a_keyword_that_fails_too():
+    schema = {"type": "string", "x-even": True, "format": "date"}
+    even = Keyword("string", lambda text, _: len(text) % 2 == 0)
+    compiler = Compiler(schema, assert_format=True, keywords={"x-even": even})
+    with pytest.raises(ValidationError) as refused:
+        compiler.compile(schema).validate("odd")
+    failure = refused.value.errors[0]
+    assert failure["code"] == "string_pattern_mismatch"
+    assert compiler.keywords_failed("odd", ()) == [("x-even", "/x-even"), ("format", "/format")]
+    assert compiler.located(failure, "odd")["keyword"] == "format"
+
+
+def test_a_not_that_refuses_is_the_keyword_named_past_a_format_that_fails_too():
+    schema = {"type": "string", "format": "date", "not": {"minLength": 1}}
+    compiler, failure = _refused(schema, "x")
+    assert failure["code"] == "unexpected_match"
+    assert compiler.keywords_failed("x", ()) == [("format", "/format"), ("not", "/not")]
+    assert compiler.located(failure, "x")["keyword"] == "not"
 
 
 @pytest.mark.parametrize("name", sorted(PREDICATES))

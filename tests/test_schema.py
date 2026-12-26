@@ -11,7 +11,7 @@ import re
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import replace
 from fractions import Fraction
 from typing import Annotated, Any, ClassVar
@@ -6976,6 +6976,28 @@ class TestLocated:
         }
         assert found == named
 
+    @pytest.mark.parametrize(
+        ("kind", "code", "beside", "value"),
+        [
+            ("boolean", "bool_type", "maxProperties", {"a": 1}),
+            ("object", "dict_type", "maxItems", [1]),
+            ("array", "list_type", "maxProperties", {"a": 1}),
+            ("null", "none_type", "maxProperties", {"a": 1}),
+            ("string", "string_type", "maxProperties", {"a": 1}),
+        ],
+    )
+    def test_a_value_of_another_kind_is_named_by_the_type_in_whichever_schema_it_is(
+        self, kind: str, code: str, beside: str, value: object
+    ):
+        schema = {"allOf": [{beside: 0}, {"type": kind}]}
+        compiler = Compiler(schema)
+        with pytest.raises(ValidationError) as refused:
+            compiler.compile(schema).validate(value)
+        failure = refused.value.errors[0]
+        assert failure["code"] == code
+        assert compiler.keywords_failed(value, ())[0] == (beside, f"/allOf/0/{beside}")
+        assert compiler.located(failure, value)["keywordLocation"] == "/allOf/1/type"
+
     #: VJ-10's arm: a joint behind a reference, a mode one of two branches.
     ARM: ClassVar[dict[str, Any]] = {
         "type": "object",
@@ -7339,6 +7361,55 @@ class TestLocated:
             ("unevaluatedItems", "/unevaluatedItems")
         ]
 
+    @pytest.mark.parametrize(
+        ("schema", "value", "path", "named"),
+        [
+            ({"const": {"a": 1}}, {"a": 2}, "a", ["/const"]),
+            ({"const": {"a": 1}}, {}, "a", ["/const"]),
+            ({"const": {"a": 1}}, {"a": 1, "b": 1}, "b", ["/const"]),
+            ({"enum": [{"a": 1}, {"a": 3}]}, {"a": 2}, "a", ["/enum"]),
+            ({"items": {"const": {"a": [1]}}}, [{"a": [2]}], (0, "a", 0), ["/items/const"]),
+            (
+                {"unevaluatedProperties": {"unevaluatedProperties": False}},
+                {"a": {"b": 1}},
+                "ab",
+                ["/unevaluatedProperties"],
+            ),
+            ({"unevaluatedItems": {"required": ["k"]}}, [{}], (0, "k"), ["/unevaluatedItems"]),
+            # Each that refuses the value it is a part of, in the order the schemas apply.
+            (
+                {"allOf": [{"const": {"a": 1}}, {"enum": [{}]}]},
+                {"a": 2},
+                "a",
+                ["0/const", "1/enum"],
+            ),
+            # The nearest value refused whole, and none where a keyword reads the part itself.
+            (
+                {"const": {"a": {"b": 1}}, "properties": {"a": {"const": {"b": 1}}}},
+                {"a": {"b": 2}},
+                "ab",
+                ["/properties/a/const"],
+            ),
+            (
+                {"const": {"a": 1}, "properties": {"a": {"type": "string"}}},
+                {"a": 2},
+                "a",
+                ["/properties/a/type"],
+            ),
+            # A constant that holds made no failure, nor does a schema of no keyword.
+            ({"const": {"a": 1}, "maxProperties": 0}, {"a": 1}, "a", []),
+            ({"properties": {"a": True}}, {"a": {"b": 1}}, "ab", []),
+        ],
+    )
+    def test_a_part_of_a_value_read_whole_is_named_by_the_keyword_reading_it(
+        self, schema: dict[str, Any], value: object, path: Sequence[object], named: list[str]
+    ):
+        # valgebra's path enters a constant and a value left unevaluated, where no keyword is.
+        failed = [where for _, where in Compiler(schema).keywords_failed(value, path)]
+        assert failed == [f"/allOf/{at}" if at[0] != "/" else at for at in named]
+        for keyword, where in Compiler(schema).keywords_failed(value, path):
+            assert where.endswith(f"/{keyword}")
+
     def test_a_step_neither_a_key_nor_an_index_reaches_no_subschema(self):
         # No JSON object holds a key that is no string, and valgebra's path names a key by
         # its text; a caller's own path holding one reads no keyword.
@@ -7421,6 +7492,113 @@ class TestLocated:
                 "type": "integer"
             }
         assert list(compiler._walks) == [once]
+
+    def test_a_failure_is_named_by_asking_the_keywords_its_code_is_of_first(self):
+        schema = {"type": "string", "title": "t", "$id": "u:x", "pattern": "^a", "maxLength": 2}
+        for value, named in (("b", "pattern"), ("aaa", "maxLength"), (1, "type")):
+            compiler = Compiler(schema)
+            with pytest.raises(ValidationError) as refused:
+                compiler.compile(schema).validate(value)
+            assert compiler.located(refused.value.errors[0], value)["keyword"] == named
+            assert {part for _, part, _ in compiler._parted} == {named}
+        # Every keyword is asked where all are to be named, but one that refuses nothing.
+        compiler = Compiler(schema)
+        failed = compiler.keywords_failed("bbb", ())
+        assert failed == [("pattern", "/pattern"), ("maxLength", "/maxLength")]
+        assert {part for _, part, _ in compiler._parted} == {"type", "pattern", "maxLength"}
+
+    def test_a_schema_that_is_true_is_named_by_no_applicator(self):
+        schema = {"properties": {"a": True}, "patternProperties": {"^a": False}}
+        failed = Compiler(schema).keywords_failed({"a": 1}, ("a",))
+        assert failed == [("patternProperties", "/patternProperties/^a")]
+
+    def test_a_failure_no_keyword_of_its_code_made_is_named_by_the_first_that_refuses(self):
+        schema = {"type": "object", "propertyNames": {"pattern": "^a"}, "pattern": "^b"}
+        compiler = Compiler(schema)
+        failure = {"code": "string_pattern_mismatch", "path": ("b",)}
+        assert compiler.located(failure, {"b": 1})["keyword"] == "propertyNames"
+
+    def test_the_keywords_that_refuse_a_value_come_before_the_ones_that_refuse_its_name(self):
+        named = {"propertyNames": {"maxLength": 0}, "additionalProperties": {"type": "string"}}
+        assert Compiler(named).keywords_failed({"b": 1}, ("b",)) == [
+            ("type", "/additionalProperties/type"),
+            ("propertyNames", "/propertyNames"),
+        ]
+
+    def test_a_failure_of_a_code_another_keyword_makes_is_named_by_the_one_that_refuses(self):
+        compiler = Compiler({"type": "array", "contains": {"type": "integer"}})
+        with pytest.raises(ValidationError) as refused:
+            compiler.compile(compiler.root).validate(["a"])
+        found = compiler.located(refused.value.errors[0], ["a"])
+        assert found["code"] == "unexpected_match"
+        assert found["keywordLocation"] == "/contains"
+
+    def test_one_keyword_of_two_schemas_is_asked_of_each(self):
+        schema = {"allOf": [{"contains": {"type": "string"}}, {"contains": {"type": "integer"}}]}
+        assert Compiler(schema).keywords_failed([1], ()) == [("contains", "/allOf/0/contains")]
+
+    def test_a_relative_identifier_on_the_path_is_resolved_against_the_one_around_it(self):
+        schema = {
+            "$id": "http://e/a/",
+            "$defs": {"c": {"$id": "http://e/a/b/c", "type": "integer"}},
+            "properties": {"x": {"$id": "b/", "$ref": "c"}},
+        }
+        failed = Compiler(schema).keywords_failed({"x": "s"}, ("x",))
+        assert failed == [("type", "/properties/x/$ref/type")]
+
+    @pytest.mark.parametrize(
+        ("schema", "value", "step", "named"),
+        [
+            (
+                {"propertyNames": {"maxLength": 0}, "unevaluatedProperties": False},
+                {"b": 1},
+                "b",
+                ["propertyNames", "unevaluatedProperties"],
+            ),
+            ({"const": ["a"], "unevaluatedItems": False}, ["b"], 0, ["unevaluatedItems"]),
+        ],
+        ids=["a key", "an item"],
+    )
+    def test_a_part_left_unevaluated_is_named_by_the_keyword_that_refuses_it(
+        self, schema, value, step, named
+    ):
+        failed = Compiler(schema).keywords_failed(value, (step,))
+        assert failed == [(keyword, f"/{keyword}") for keyword in named]
+
+    def test_a_key_that_is_missing_is_named_by_the_object_that_lacks_it_alone(self):
+        schema = {"required": ["k"], "properties": {"a": {"required": ["k"]}}}
+        failed = Compiler(schema).keywords_failed({"a": {}}, ("a", "k"))
+        assert failed == [("required", "/properties/a/required")]
+
+    def test_a_failure_inside_a_constant_is_located_at_it(self):
+        schema = {"properties": {"a": {"const": {"b": 1}}}}
+        compiler = Compiler(schema)
+        with pytest.raises(ValidationError) as refused:
+            compiler.compile(schema).validate({"a": {"b": 2}})
+        found = compiler.located(refused.value.errors[0], {"a": {"b": 2}})
+        assert found["path"] == ("a", "b")
+        assert found["keywordLocation"] == "/properties/a/const"
+
+    def test_a_failure_is_named_by_one_walk_of_the_schemas_on_its_path(self, monkeypatch):
+        schema = {"type": "integer"}
+        value: object = "x"
+        for _ in range(5):
+            schema, value = {"type": "object", "properties": {"a": schema}}, {"a": value}
+        entered = []
+        children = Compiler._children_at
+        monkeypatch.setattr(
+            Compiler, "_children_at", lambda *read: entered.append(read[2]) or children(*read)
+        )
+        compiler = Compiler(schema)
+        assert compiler.keywords_failed(value, ("a",) * 5)[0][0] == "type"
+        assert entered == ["a"] * 5
+        # A part of a value read whole is named from the same walk.
+        entered.clear()
+        whole = Compiler({"properties": {"a": {"const": {"b": 1}}}})
+        assert whole.keywords_failed({"a": {"b": 2}}, ("a", "b")) == [
+            ("const", "/properties/a/const")
+        ]
+        assert entered == ["a", "b"]
 
     def test_a_compiler_compiles_each_part_it_asks_a_value_of_once(self):
         # A failure is named by asking the value of parts of each schema object, one keyword

@@ -13,6 +13,11 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   0.0.18 it is read as draft 2020-12's, and a value its own draft refuses may be admitted: with a draft-04
   `"x-a": {"not": {"const": 1}}`, whose `const` is an annotation there, `{"$ref": "#/x-a"}` admits `2`.
   An `items` array or a draft-04 `exclusiveMinimum: true` there, which 0.0.18 refuses to compile, is read.
+- Every method of a `Compiler` made of an older draft's document raises `Unsupported` and names `upgrade`,
+  as compiling its root does, and so does one made of a document that names an older draft inside. In
+  0.0.1 to 0.0.18 a part of the first, `Compiler(root).compile(root["properties"]["a"])`, and the second
+  are read as draft 2020-12, and a value the part's own draft refuses may be admitted.
+  `Compiler(upgrade(root, older(root)))` reads both, and `compile_schema` is as before.
 
 ### Changed
 

@@ -220,6 +220,10 @@ resolves a reference against the base URI of the schema object holding it, as it
 without `within` it resolves against the root's. An object the document does not hold, or holds
 under two bases, reads from the root's.
 
+A `Compiler` reads draft 2020-12 alone. Every method of one made of an older document, or of a document
+naming an older draft anywhere inside, raises `Unsupported`: `Compiler(upgrade(root, older(root)))` reads
+both, and the parts are then the ones of what `upgrade` returned.
+
 ```python
 from valgebra_jsonschema import Compiler
 

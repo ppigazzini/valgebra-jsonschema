@@ -163,6 +163,12 @@ def older(schema: object) -> int | None:
     return OLDER.get(uri) if isinstance(uri, str) else None
 
 
+def _through_upgrade(draft: int) -> str:
+    """Return why a schema of an older draft is refused where one of draft 2020-12 is read."""
+    name = "2019-09" if draft == DRAFT2019 else f"0{draft}"
+    return f"a draft-{name} document is read through `upgrade` first, as `compile_schema` reads it"
+
+
 #: Draft 2020-12 keywords translated to sets: exactly, or as an opaque predicate
 #: (`Compiler.opaque` records which), or read as part of a sibling's group; and
 #: ``dependencies``, which its meta-schema still defines.
@@ -1498,8 +1504,8 @@ class Compiler:
         if not isinstance(schema, dict):
             msg = f"a schema is an object or a boolean, got {type(schema).__name__}"
             raise Unsupported(msg)
-        if schema is self.root and not self._root_read:
-            self._read_root(schema)
+        if not self._root_read:
+            self._read_root()
         try:
             return self._compile_object(schema, among)
         except _DynamicScope:
@@ -1514,23 +1520,25 @@ class Compiler:
             # An `$id` that is no URI, read before any keyword is.
             raise _past_valgebras_limit(exc) from exc
 
-    def _read_root(self, root: dict[str, Any]) -> None:
-        """Refuse a root this compiler does not read, and record one it does.
+    def _read_root(self) -> None:
+        """Refuse a document this compiler does not read, and record one it does.
 
-        A root a reference names, as ``{"$ref": "#"}`` does, compiles again as a target, and
-        the document is fixed for the compiler's life: what passed once passes again.
+        Read as draft 2020-12, an older document asserts what its draft ignores, the siblings of
+        a ``$ref`` and the keywords later drafts added, and so does an older schema inside one.
+        Whatever reads the document asks this first, a part of it or a location in it as the
+        root itself, and once: the document is fixed for the compiler's life.
         """
+        root = self.root
         if not self.nesting_read:
             if (draft := older(root)) is not None:
-                # Read as 2020-12, an older document asserts what its draft ignores: the
-                # siblings of a `$ref`, the keywords later drafts added.
-                name = "2019-09" if draft == DRAFT2019 else f"0{draft}"
+                raise Unsupported(_through_upgrade(draft))
+            if _check_nesting(root) and _written_from(root) is None:
                 msg = (
-                    f"a draft-{name} document compiles through `upgrade` (`compile_schema` does it)"
+                    "a document naming an older draft inside is read through "
+                    "`upgrade(document, None)` first, as `compile_schema` reads it"
                 )
                 raise Unsupported(msg)
-            _check_nesting(root)
-        if root.get("$schema", DRAFT) != DRAFT:
+        if isinstance(root, dict) and root.get("$schema", DRAFT) != DRAFT:
             msg = (
                 f"$schema {root['$schema']!r}: this dialect is not supported; "
                 "drafts 2020-12, 2019-09, 07, 06 and 04 are"
@@ -2070,12 +2078,11 @@ class Compiler:
         """
         if resource is self.root:
             return True
-        dialect = self.root.get("$schema", DRAFT) if isinstance(self.root, dict) else DRAFT
         stack: list[object] = [resource]
         while stack:
             here = stack.pop()
             if isinstance(here, dict) and (here is resource or "$id" not in here):
-                if here.get("$schema", dialect) != dialect:
+                if here.get("$schema", DRAFT) != DRAFT:
                     return False
                 stack.extend(_subschemas(here))
         return True
@@ -2458,6 +2465,8 @@ class Compiler:
         bases, it resolves against the root's, as a pointer from the root, an anchor and an
         absolute URI read.
         """
+        if not self._root_read:
+            self._read_root()
         if within is None or within is self.root or not isinstance(within, dict):
             return self._locate(reference, self._root_base)[0]
         # An object held under two bases has no one base of its own, and reads the root's.
@@ -2492,7 +2501,8 @@ class Compiler:
         Each reading has its scope, and the set is the union and the meet of theirs. Raises
         `Unsupported` where a subschema it reads is refused, as `compile` does.
         """
-        self._root_checked()
+        if not self._root_read:
+            self._read_root()
         if not self._dynamic_scope:
             self._walking = True
             try:
@@ -2533,7 +2543,8 @@ class Compiler:
         root of no record names none a member holds. Raises `Unsupported` where `compile` does,
         a document of an older draft included, which reads through `upgrade` first.
         """
-        self._root_checked()
+        if not self._root_read:
+            self._read_root()
         if intersection(self.compile(self.root), OBJECT).is_empty():
             return {}
         names: set[str] = set()
@@ -2581,6 +2592,8 @@ class Compiler:
         applicator of its ``false``. A failure no keyword made, as one valgebra reports of a
         branch that does not apply, is named by none, and the list is empty.
         """
+        if not self._root_read:
+            self._read_root()
         root, steps = _Site(self.root, "", "", "", instance), list(path)
         failed: list[tuple[str, str]] = []
         for site in self._applying(root, steps):
@@ -2651,6 +2664,8 @@ class Compiler:
         keeps no more than its document bounds. A location refused is walked again, and
         refused again.
         """
+        if not self._root_read:
+            self._read_root()
         if (walked := self._walks.get(location)) is None:
             found, absolute, again = self._walk(location)
             walked = (found, absolute)
@@ -2928,16 +2943,6 @@ class Compiler:
         if "additionalProperties" in node and not matched and not children:
             children.append((node["additionalProperties"], "additionalProperties"))
         return children
-
-    def _root_checked(self) -> None:
-        """Refuse a root `compile` refuses before reading any keyword of it."""
-        if (draft := older(self.root)) is not None:
-            name = "2019-09" if draft == DRAFT2019 else f"0{draft}"
-            msg = f"a draft-{name} document is read through `upgrade` first"
-            raise Unsupported(msg)
-        if isinstance(self.root, dict) and self.root.get("$schema", DRAFT) != DRAFT:
-            msg = f"$schema {self.root['$schema']!r}: this dialect is not supported"
-            raise UnsupportedDialect(msg)
 
     def _step(
         self,
@@ -4854,6 +4859,8 @@ _HOLDS_IN_SOME = {**_HOLDS, "additionalItems": "schema"}
 #: What each keyword's value must be for the draft 2020-12 meta-schema to admit it. A count
 #: is checked where it is read (`_count`), a subschema where it is compiled.
 _SHAPES: Mapping[str, Callable[[object], bool]] = {
+    # The document's is read by `_read_root`: this one is of a schema object it does not hold.
+    "$schema": lambda v: not isinstance(v, str) or v not in OLDER,
     "type": _is_type,
     "enum": lambda v: isinstance(v, list),
     "required": lambda v: _are_names(v) and len(set(v)) == len(v),  # ty: ignore[invalid-argument-type]
@@ -4906,6 +4913,8 @@ def _checked(schema: dict[str, Any]) -> list[str]:
             msg = f"keyword {keyword!r} holds {value!r:.60}, as no schema may"
             if keyword in _FLAGS and isinstance(value, _Older):
                 msg = f"keyword {keyword!r} holds {value:.60}, as no draft-04 schema may"
+            if keyword == "$schema":
+                msg = _through_upgrade(OLDER[value])
             raise Unsupported(msg)
         if group is not None and group not in read:
             read.append(group)

@@ -2518,11 +2518,11 @@ def test_a_draft_07_document_compiles_only_through_upgrade():
         "definitions": {"s": {"type": "string"}},
         "properties": {"x": {"$ref": "#/definitions/s", "maxLength": 1}},
     }
-    with pytest.raises(Unsupported, match=r"^a draft-07 document compiles through `upgrade`"):
+    with pytest.raises(Unsupported, match=r"^a draft-07 document is read through `upgrade`"):
         Compiler(schema).compile(schema)
     assert compile_schema(schema).is_valid({"x": "abc"})
     newer = {**schema, "$schema": "https://json-schema.org/draft/2019-09/schema"}
-    with pytest.raises(Unsupported, match=r"^a draft-2019-09 document compiles through"):
+    with pytest.raises(Unsupported, match=r"^a draft-2019-09 document is read through"):
         Compiler(newer).compile(newer)
 
 
@@ -2799,7 +2799,7 @@ def test_a_root_a_reference_names_is_refused_as_one_compiled():
         "$schema": "http://json-schema.org/draft-07/schema#",
         "properties": {"a": {"$ref": "#"}},
     }
-    with pytest.raises(Unsupported, match="a draft-07 document compiles through `upgrade`"):
+    with pytest.raises(Unsupported, match="a draft-07 document is read through `upgrade`"):
         Compiler(older).compile(older["properties"]["a"])
 
 
@@ -3072,23 +3072,8 @@ def test_an_integral_step_past_the_exact_ones_is_its_integer():
     assert s.is_valid(2e30)
 
 
-@pytest.mark.parametrize(
-    ("root", "schema"),
-    [
-        (True, {"$id": "http://e/x", "type": "string"}),
-        (
-            {"$schema": "http://json-schema.org/draft-07/schema#"},
-            {
-                "$id": "http://e/x",
-                "$schema": "http://json-schema.org/draft-07/schema#",
-                "type": "string",
-            },
-        ),
-    ],
-    ids=["a root that is no object", "a root naming another dialect"],
-)
-def test_an_embedded_resource_in_the_roots_dialect_reads_as_its_keywords_do(root, schema):
-    s = Compiler(root).compile(schema)
+def test_an_embedded_resource_in_the_roots_dialect_reads_as_its_keywords_do():
+    s = Compiler(True).compile({"$id": "http://e/x", "type": "string"})
     assert s.is_valid("a")
     assert not s.is_valid(1)
 
@@ -4141,7 +4126,7 @@ def test_below_reads_no_keyword_it_cannot_narrow_by_as_narrowing():
     # `not` and a lone `if` constrain the field, but no subschema holds what they leave.
     for schema in ({"not": {"properties": {"f": {"type": "string"}}}}, {"if": True, "then": {}}):
         assert Compiler(schema).below(("f",)).is_equivalent(compile_schema(True))
-    with pytest.raises(Unsupported, match=r"^a draft-07 document is read through `upgrade` first$"):
+    with pytest.raises(Unsupported, match=r"^a draft-07 document is read through `upgrade` first"):
         Compiler({"$schema": "http://json-schema.org/draft-07/schema#"}).below(("f",))
     newer = {"$schema": "https://json-schema.org/draft/2019-09/schema"}
     with pytest.raises(Unsupported, match=r"^a draft-2019-09 document is read through"):
@@ -4367,7 +4352,7 @@ def test_properties_lists_no_key_of_a_root_holding_values_but_no_object():
 
 def test_properties_reads_an_older_draft_through_upgrade_and_refuses_what_compile_does():
     older = {"$schema": "http://json-schema.org/draft-07/schema#", "properties": {"a": {}}}
-    with pytest.raises(Unsupported, match=r"^a draft-07 document is read through `upgrade` first$"):
+    with pytest.raises(Unsupported, match=r"^a draft-07 document is read through `upgrade` first"):
         Compiler(older).properties()
     assert list(Compiler(upgrade(older, 7)).properties()) == ["a"]
     looping = {"$defs": {"x": {"$ref": "#/$defs/x"}}, "$ref": "#/$defs/x"}

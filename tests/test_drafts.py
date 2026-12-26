@@ -5,6 +5,7 @@ import itertools
 import json
 import random
 import re
+from collections.abc import Callable
 from typing import Any
 from urllib.parse import quote
 
@@ -17,6 +18,7 @@ from valgebra import ValidationError
 from valgebra_jsonschema import (
     Compiler,
     Unsupported,
+    UnsupportedDialect,
     compile_schema,
     ignored_keywords,
     older,
@@ -761,6 +763,71 @@ def test_a_schema_no_keyword_reads_is_read_beside_a_reference_and_under_its_own_
                 document = {"http://example.com/s": {"x-a": value}}
                 reference = {"$ref": f"http://example.com/s#/x-a/{step}"}
                 assert _asked(reference, documents=document) == READ[read]
+
+
+#: Each way a `Compiler` reads its document, asked of the part under the property `a`.
+READERS: dict[str, Callable[[Compiler, dict[str, Any]], object]] = {
+    "compile": lambda c, _: c.compile(c.root),
+    "compile a part": lambda c, part: c.compile(part),
+    "compile_closed": lambda c, part: c.compile_closed(part),
+    "below": lambda c, _: c.below(("a",)),
+    "properties": lambda c, _: c.properties(),
+    "keywords_failed": lambda c, _: c.keywords_failed({"a": 1}, ("a",)),
+    "at": lambda c, _: c.at("/properties/a"),
+    "resolve": lambda c, _: c.resolve("#/$defs/i"),
+}
+
+
+@pytest.mark.parametrize("reader", READERS)
+def test_a_compiler_reads_no_part_of_a_document_as_a_draft_it_is_not_of(reader) -> None:
+    """Drafts 7, 6 and 4 ignore the siblings of a `$ref`, and read as 2020-12's they assert."""
+    read = READERS[reader]
+    held = {"$defs": {"i": {"type": "integer"}}}
+    part = {"allOf": [{"$ref": "#/$defs/i", "minimum": 5}]}
+    for draft in (2019, 7, 6, 4):
+        named = "2019-09" if draft == 2019 else f"0{draft}"
+        root = {"$schema": DRAFTS[draft], "properties": {"a": part}, **held}
+        with pytest.raises(
+            Unsupported, match=f"^a draft-{named} document is read through `upgrade`"
+        ):
+            read(Compiler(root), part)
+        inner = {"$schema": DRAFTS[draft], **part}
+        root = {"properties": {"a": inner}, **held}
+        for document in (root, {"$schema": DRAFTS[None], **root}):
+            with pytest.raises(Unsupported, match=r"through `upgrade\(document, None\)` first"):
+                read(Compiler(document), inner)
+            # Rewritten, it is read, and so is a value of it that names a draft and is no schema.
+            upgraded: Any = upgrade({**document, "default": {"$schema": DRAFTS[draft]}}, None)
+            read(Compiler(upgraded), upgraded["properties"]["a"])
+    with pytest.raises(UnsupportedDialect):
+        read(Compiler({"$schema": "http://example.com/dialect", "properties": {"a": part}}), part)
+
+
+def test_a_compiler_reads_no_schema_beside_its_document_as_a_draft_it_is_not_of() -> None:
+    part = {"$schema": DRAFTS[7], "prefixItems": [{"type": "integer"}]}
+    for schema in (part, {"not": part}):
+        with pytest.raises(Unsupported, match=r"^a draft-07 document is read through `upgrade`"):
+            Compiler(True).compile(schema)
+    for named in (5, [], "http://example.com/dialect"):
+        assert Compiler(True).compile({"$schema": named, "minimum": 1}).is_valid(1)
+
+
+def test_a_compiler_reads_the_nesting_of_its_document_once(monkeypatch) -> None:
+    read: list[object] = []
+    nesting = schema_module._check_nesting
+
+    def recorded(document):
+        read.append(document)
+        return nesting(document)
+
+    monkeypatch.setattr(schema_module, "_check_nesting", recorded)
+    part = {"type": "integer"}
+    compiler = Compiler({"properties": {"a": part}, "$defs": {"i": part}})
+    for _ in range(2):
+        for reader in READERS.values():
+            reader(compiler, part)
+        assert read == [compiler.root]
+        compiler = compiler.replace(by_clauses=False, by_predicate=False)
 
 
 def test_a_supplied_document_is_read_as_it_stands_and_held_to_the_same_depth() -> None:

@@ -24,6 +24,7 @@ from valgebra_jsonschema import (
 from valgebra_jsonschema._valgebra import Regex
 from valgebra_jsonschema.formats import (
     AROUND,
+    DRAWN,
     INSIDE,
     LANGUAGES,
     PREDICATES,
@@ -237,6 +238,16 @@ def test_a_function_s_format_lies_between_two_patterns(name: str):
     assert inside.relation_to(_strings(name)) == "subset"
     assert _strings(name).relation_to(around) == "subset"
     assert PREDICATES.keys() == INSIDE.keys() == AROUND.keys()
+
+
+def test_each_pattern_a_format_is_drawn_from_lies_in_it():
+    """So a draw of a format alone is a string of it, whatever the stream says."""
+    assert DRAWN.keys() == PREDICATES.keys() | LANGUAGES.keys()
+    drawn = {name: Validator(Annotated[str, Regex(text)]) for name, text in DRAWN.items()}
+    assert all(drawn[name].relation_to(_strings(name)) == "subset" for name in DRAWN)
+    # An IRI's keeps letters no URI holds.
+    assert drawn["iri"].relation_to(_strings("uri")) == "not_subset"
+    assert drawn["iri-reference"].relation_to(_strings("uri-reference")) == "not_subset"
 
 
 def test_two_formats_of_functions_are_related():

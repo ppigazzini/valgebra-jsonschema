@@ -191,8 +191,14 @@ INSIDE: Mapping[str, str] = MappingProxyType(
         "time": _CLOCK,
         "uri": _ABSOLUTE.replace("<u>", ""),
         "uri-reference": _EITHER.replace("<u>", ""),
-        "uri-template": r"(?:[!#$&-;=?-\[\]_a-z~]|%[0-9A-Fa-f]{2}|\{[a-z]+\})*",
+        "uri-template": r"(?:[!#$&-;=?-Z\[\]_a-z~]|%[0-9A-Fa-f]{2}|\{[a-z]+\})*",
     }
+)
+
+#: For each format of strings, the pattern a sampler draws one from: the format's own, or the one
+#: `INSIDE` gives, its letters past ASCII three of them, since a sampler writes a class out.
+DRAWN: Mapping[str, str] = MappingProxyType(
+    {**LANGUAGES, **{name: text.replace(_LETTERS, "éИ日") for name, text in INSIDE.items()}}
 )
 
 #: The formats that hold every string of each of these (draft 2020-12, validation, section 7.3.5).

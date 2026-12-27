@@ -6,6 +6,12 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `Sampler` takes `assert_format`, as `compile_schema` does, and draws a `format` that asserts as one.
+  Each of the sixteen formats of strings and the eight of integers is drawn on the first try, and beside
+  a `pattern` a try is drawn from one of the two.
+
 ### Changed
 
 - A relation through a `format` read by a function is decided by two patterns the function stands

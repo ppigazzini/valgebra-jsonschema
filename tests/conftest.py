@@ -16,12 +16,12 @@ from weakref import WeakValueDictionary
 
 import pytest
 
-from valgebra_jsonschema import patterns, schema
+from valgebra_jsonschema import patterns, sample, schema
 
 #: The functions of the package that keep what they answer.
 _CACHED = [
     held
-    for module in (patterns, schema)
+    for module in (patterns, sample, schema)
     for held in vars(module).values()
     if hasattr(held, "cache_clear") and held.__module__ == module.__name__
 ]

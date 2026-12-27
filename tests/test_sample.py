@@ -3,12 +3,14 @@
 import hashlib
 import json
 import random
+from collections.abc import Collection
 from typing import Any
 
 import pytest
 
-from valgebra_jsonschema import Unsupported, compile_schema
+from valgebra_jsonschema import INTEGER_FORMATS, Unsupported, compile_schema
 from valgebra_jsonschema import sample as sample_module
+from valgebra_jsonschema.formats import DRAWN
 from valgebra_jsonschema.sample import Sampler
 
 TAG = {"enum": ["a", "b"]}
@@ -279,6 +281,79 @@ def test_a_lazy_count_draws_as_the_greedy_one():
 def test_the_empty_string_a_pattern_draws_is_drawn_as_it_is(pattern):
     # Read flat, and by the group reader: "" matches, and a text drawn in its place would not.
     assert _drawn({"type": "string", "minLength": 0, "pattern": pattern}, tries=1) == [""]
+
+
+def _of_formats(schema: object, *, asserted: bool | Collection[str] = True) -> list[Any]:
+    # One try a seed, each the first the sampler proposes.
+    samplers = [Sampler(schema, random.Random(n), assert_format=asserted) for n in range(20)]
+    return [v for sampler in samplers for v in sampler.draw(schema, 1)]
+
+
+@pytest.mark.parametrize("name", [*DRAWN, *INTEGER_FORMATS])
+def test_a_format_that_asserts_is_drawn_on_the_first_try(name):
+    # An integer format is drawn whole from a `number` too, and inside its own range.
+    kind = "number" if name in INTEGER_FORMATS else "string"
+    assert len(_of_formats({"type": kind, "format": name})) == 20
+
+
+@pytest.mark.parametrize(
+    "beside",
+    [
+        # Drawn from the pattern: no scheme a URI's own draw writes is this one.
+        {"format": "uri", "pattern": "^mailto:"},
+        # Drawn from the format: the pattern's own draw is "Z", no date and no time.
+        {"format": "date-time", "pattern": "Z$"},
+        {"format": "email", "minLength": 9, "maxLength": 14},
+        {"format": "hostname", "pattern": "[.]", "maxLength": 8},
+    ],
+)
+def test_a_format_is_drawn_with_the_pattern_or_the_length_beside_it(beside):
+    schema = {"type": "string", **beside}
+    drawn = Sampler(schema, random.Random(0), assert_format=True).draw(schema)
+    assert drawn
+    holds = compile_schema(schema, assert_format=True)
+    assert all(holds.is_valid(value) for value in drawn)
+
+
+def test_an_integer_format_is_drawn_inside_the_bounds_beside_it():
+    drawn = _of_formats({"type": "integer", "format": "uint8", "minimum": 250})
+    assert len(drawn) == 20
+    assert set(drawn) <= set(range(250, 256))
+    assert set(_of_formats({"type": "integer", "format": "int8", "maximum": -127})) == {-128, -127}
+
+
+def test_a_format_that_annotates_is_not_drawn_as_one():
+    uuid, byte = {"type": "string", "format": "uuid"}, {"type": "integer", "format": "uint8"}
+    is_uuid = compile_schema(uuid, assert_format=True).is_valid
+    assert not any(is_uuid(value) for value in _of_formats(uuid, asserted=False))
+    assert not any(is_uuid(value) for value in _drawn(uuid))
+    # Given names, those assert and any other annotates.
+    assert len(_of_formats(uuid, asserted={"uuid"})) == 20
+    assert not any(is_uuid(value) for value in _of_formats(uuid, asserted=INTEGER_FORMATS))
+    assert all(0 <= value < 256 for value in _of_formats(byte, asserted=INTEGER_FORMATS))
+    assert not all(0 <= value < 256 for value in _of_formats(byte, asserted=False))
+
+
+def test_a_format_of_another_kind_or_not_read_leaves_the_draw():
+    # An integer format admits any string, and one this package reads nowhere annotates.
+    assert _of_formats({"type": "string", "format": "int64"})
+    for name in ("idn-email", ["uuid"]):
+        assert _of_formats({"type": "string", "format": name}, asserted=False)
+    assert _of_formats({"type": "integer", "format": "uuid"})
+
+
+def test_a_format_asserts_wherever_the_schema_holds_it():
+    link = {"$defs": {"L": {"format": "uri"}}, "$ref": "#/$defs/L", "type": "string"}
+    schema = {
+        "type": "object",
+        "required": ["at", "links"],
+        "properties": {
+            "at": {"allOf": [{"type": "string"}, {"format": "date-time"}]},
+            "links": {"type": "array", "items": {"$ref": "#/$defs/L"}, "minItems": 2},
+        },
+        "$defs": {"L": {"type": "string", "format": "uri"}},
+    }
+    assert len(_of_formats(link)) == len(_of_formats(schema)) == 20
 
 
 def test_a_word_boundary_in_a_group_is_read_as_nothing():

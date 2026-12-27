@@ -275,7 +275,9 @@ and a required key's member is drawn under the conjunction of every constraint o
 (Attouche et al. 2022, §6.3.2). So the sampler merges an `allOf` with the schema around it, an
 `anyOf` or `oneOf` branch with its siblings and a reference's target with the keywords beside it,
 keyword by keyword, and draws a required key no `properties` names from `additionalProperties`.
-Membership in the compiled set judges every value drawn, so a merge that keeps too much costs a
+A `format` that asserts is drawn from the pattern inside it, which
+[a test between two sets](#a-test-between-two-sets) proves of the format, or from a `pattern` beside
+it. Membership in the compiled set judges every value drawn, so a merge that keeps too much costs a
 rejection and never a wrong witness. **[LOAD-BEARING: conjunctions-merged]**
 
 IMPLEMENTED-BY: sample.py, sample.py::Sampler._object

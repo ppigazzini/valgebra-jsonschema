@@ -58,6 +58,7 @@ PAPERS = {
     "Attouche et al. 2026": "JSS_Attouche2025_AnnotationEliminationModernJSONSchema",
     "Baazizi et al. 2023": "JSS_Baazizi2022_NegationClosureJSONSchema",
     "Habib et al. 2021": "JSS_Habib2021_DataCompatibilityBugsJSONSubschema_ISSTA",
+    "Castagna and Duboc 2024": "SST_Castagna2024_GuardAnalysisElixir",
     "Frisch et al. 2008": "SST_Frisch2008_SemanticSubtyping_JACM",
     "Viotti and Mior 2025": "JSS_Viotti2025_Blaze_PVLDB",
 }

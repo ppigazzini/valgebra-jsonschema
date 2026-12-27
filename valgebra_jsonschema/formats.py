@@ -123,6 +123,87 @@ _GRAMMARS: Mapping[str, str] = MappingProxyType(
     }
 )
 
+# The days of each month, a February of every year 29, which `_DATE` counts by the year.
+_SOME_DATE = (
+    "[0-9]{4}-(?:(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9])"
+    "|(?:0[13-9]|1[0-2])-30|(?:0[13578]|1[02])-31)"
+)
+_SOME_LABEL = "[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?"
+# The characters of RFC 3986 and of RFC 3987, whose brackets stand in an authority alone.
+_ANY = "(?:[!$&-;=?-Z_a-z~]|%[0-9A-Fa-f]{2})*"
+_HOSTED = r"(?://(?:[!$&-.0-;=@-Z\[\]_a-z~]|%[0-9A-Fa-f]{2})*)?"
+_ANY_WIDE = r'(?:[^\x00-\x20"#%<>\[\\\]^`{|}]|%[0-9A-Fa-f]{2})*'
+_HOSTED_WIDE = r'(?://(?:[^\x00-\x20"#%/<>?\\^`{|}]|%[0-9A-Fa-f]{2})*)?'
+_SCHEME = "[A-Za-z][A-Za-z0-9+.-]*:"
+# A relative reference's first segment, which no colon stands in.
+_FIRST = "(?:[!$&-.0-9;=@-Z_a-z~]|%[0-9A-Fa-f]{2})*"
+_FIRST_WIDE = r'(?:[^\x00-\x20"#%/:<>?\[\\\]^`{|}]|%[0-9A-Fa-f]{2})*'
+
+#: For each of `PREDICATES`, a pattern matching every string of the format, short enough to
+#: write in a failure. What it matches beside them the function refuses.
+AROUND: Mapping[str, str] = MappingProxyType(
+    {
+        "date-time": f"{_SOME_DATE}[Tt]{_TIME}",
+        "email": (
+            r"(?:[!#-'*+/-9=?A-Z^-~-]+(?:\.[!#-'*+/-9=?A-Z^-~-]+)*"
+            rf'|"[ -~]*")@(?:{_SOME_LABEL}(?:\.{_SOME_LABEL})*|\[[!-~]+\])'
+        ),
+        "hostname": _HOSTNAME,
+        "ipv6": rf"(?:{_HEX}{{0,4}}:){{2,8}}(?:{_HEX}{{0,4}}|{_IPV4})",
+        "iri": f"{_SCHEME}{_HOSTED_WIDE}{_ANY_WIDE}(?:#{_ANY_WIDE})?",
+        "iri-reference": (
+            f"(?:{_SCHEME}{_HOSTED_WIDE}{_ANY_WIDE}"
+            f"|{_HOSTED_WIDE}{_FIRST_WIDE}(?:[/?]{_ANY_WIDE})?)(?:#{_ANY_WIDE})?"
+        ),
+        "time": _TIME,
+        "uri": f"{_SCHEME}{_HOSTED}{_ANY}(?:#{_ANY})?",
+        "uri-reference": (
+            f"(?:{_SCHEME}{_HOSTED}{_ANY}|{_HOSTED}{_FIRST}(?:[/?]{_ANY})?)(?:#{_ANY})?"
+        ),
+        "uri-template": r'(?:[^\x00-\x20"%<>\\^`{|}]|%[0-9A-Fa-f]{2}|\{[^ {}]+\})*',
+    }
+)
+
+_WORD = "[A-Za-z0-9](?:[A-Za-z0-9-]{0,14}[A-Za-z0-9])?"
+_WORDS = rf"{_WORD}(?:\.{_WORD}){{0,3}}"
+_UP_TO_3 = f"(?:{_GROUP}:){{0,2}}"
+_CLOCK = rf"{_HOUR_MINUTE}:[0-5][0-9]{_ZONE}"
+# A reference with no user, no address in brackets and no escape, `<u>` as the grammars' is.
+_NAME = "[<u>A-Za-z0-9._~!$&'()*+,;=@-]"
+_STEP = "[<u>A-Za-z0-9._~!$&'()*+,;=:@-]"
+_STEPS = f"(?:/{_STEP}*)*"
+_AT = f"//[A-Za-z0-9._~-]*(?::[0-9]*)?{_STEPS}|/(?:{_STEP}+{_STEPS})?"
+_AFTER = r"(?:\?[A-Za-z0-9._~!$&'()*+,;=:@/?-]*)?(?:#[A-Za-z0-9._~!$&'()*+,;=:@/?-]*)?"
+_ABSOLUTE = f"{_SCHEME}(?:{_AT}|{_STEP}+{_STEPS}|){_AFTER}"
+_EITHER = f"{_ABSOLUTE}|(?:{_AT}|{_NAME}+{_STEPS}|){_AFTER}"
+_LETTERS = r"\x{c0}-\x{d7ff}"
+
+#: For each of `PREDICATES`, a pattern each match of which is a string of the format, the form most
+#: of them are written in. No function is asked of one.
+INSIDE: Mapping[str, str] = MappingProxyType(
+    {
+        "date-time": f"[0-9]{{4}}-(?:0[1-9]|1[0-2])-(?:0[1-9]|1[0-9]|2[0-8])[Tt]{_CLOCK}",
+        "email": rf"[A-Za-z0-9^_+-]+(?:\.[A-Za-z0-9^_+-]+)*@{_WORDS}",
+        "hostname": _WORDS,
+        "ipv6": f"(?:{_GROUP}:){{7}}{_GROUP}|(?:{_UP_TO_3}{_GROUP})?::(?:{_UP_TO_3}{_GROUP})?",
+        "iri": _ABSOLUTE.replace("<u>", _LETTERS),
+        "iri-reference": _EITHER.replace("<u>", _LETTERS),
+        "time": _CLOCK,
+        "uri": _ABSOLUTE.replace("<u>", ""),
+        "uri-reference": _EITHER.replace("<u>", ""),
+        "uri-template": r"(?:[!#$&-;=?-\[\]_a-z~]|%[0-9A-Fa-f]{2}|\{[a-z]+\})*",
+    }
+)
+
+#: The formats that hold every string of each of these (draft 2020-12, validation, section 7.3.5).
+WIDER: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {
+        "iri": ("iri-reference",),
+        "uri": ("iri", "uri-reference", "iri-reference"),
+        "uri-reference": ("iri-reference",),
+    }
+)
+
 
 @functools.cache
 def written(name: str) -> Validator[Any]:
@@ -136,7 +217,6 @@ def written(name: str) -> Validator[Any]:
 
 
 _DAY_MINUTES = 24 * 60
-_SHORTEST_DATE_TIME = len("2000-01-01T00:00:00Z")
 
 
 def _ends_a_utc_day(time: str) -> bool:
@@ -158,15 +238,8 @@ def _is_time(text: str) -> bool:
 
 
 def _is_date_time(text: str) -> bool:
-    """Return whether ``text`` is RFC 3339's ``date-time``, whose time is the twelfth on.
-
-    A text shorter than any is refused before its pattern is asked.
-    """
-    return (
-        len(text) >= _SHORTEST_DATE_TIME
-        and written("date-time").is_valid(text)
-        and (text[17] != "6" or _ends_a_utc_day(text[11:]))
-    )
+    """Return whether ``text`` is RFC 3339's ``date-time``, its time the twelfth character on."""
+    return written("date-time").is_valid(text) and (text[17] != "6" or _ends_a_utc_day(text[11:]))
 
 
 def _is_hostname(text: str) -> bool:
@@ -179,15 +252,9 @@ def _is_hostname(text: str) -> bool:
 
 
 def _is_email(text: str) -> bool:
-    """Return whether ``text`` is an RFC 5321 ``Mailbox``, its domain no longer than a hostname.
-
-    A text with no ``@``, most of the ones refused, is refused before its pattern is asked.
-    """
-    return (
-        "@" in text
-        and written("email").is_valid(text)
-        and len(text) - text.rindex("@") - 1 <= _MAX_HOSTNAME
-    )
+    """Return whether ``text`` is an RFC 5321 ``Mailbox``, its domain no longer than a hostname."""
+    domain = len(text) - text.rfind("@") - 1
+    return domain <= _MAX_HOSTNAME and written("email").is_valid(text)
 
 
 def _is_ipv6(text: str) -> bool:

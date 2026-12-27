@@ -148,8 +148,10 @@ uv run python tools/edits.py --check docs/studies/edits.json
 Every sixth schema of the corpus above, edited once at one place: an optional property added, a
 requirement dropped, a string added to an `enum`, a `maxLength` or a `maximum` raised by one. Each
 edit asks whether the old schema lies inside the new and whether the new lies inside the old, what
-a release gate asks of a change. The same questions go to a second decision procedure, the
-`jsonschema-rs` package 0.67.0, as a check on each answer.
+a release gate asks of a change. Every schema of the corpus holding a `format` read by
+[a function](compiler.md#format-on-request) is asked the same with its formats asserted, and with
+that format dropped, or changed into another of the ten, at one place. The same questions go to a
+second decision procedure, the `jsonschema-rs` package 0.67.0, as a check on each answer.
 
 | edit | questions | proven | refuted | undecided | second decided | second alone | contradicted |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -158,7 +160,10 @@ a release gate asks of a change. The same questions go to a second decision proc
 | enum widened | 898 | 456 | 442 | 0 | 894 | 0 | 0 |
 | maxLength raised | 256 | 131 | 125 | 0 | 190 | 0 | 0 |
 | maximum raised | 160 | 83 | 77 | 0 | 160 | 0 | 0 |
-| all | 6318 | 3173 | 3144 | 1 | 6206 | 0 | 0 |
+| one of these, formats asserted | 2922 | 1461 | 1459 | 2 | 2805 | 0 | 0 |
+| format dropped | 1132 | 567 | 565 | 0 | 1108 | 0 | 0 |
+| format changed | 1132 | 116 | 1015 | 1 | 971 | 0 | 0 |
+| all | 11504 | 5317 | 6183 | 4 | 11090 | 0 | 0 |
 
 - The two contradict each other on none of the questions both decide. A study holding a
   contradiction is refused when it is read and when it is written.

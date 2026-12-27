@@ -363,6 +363,11 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
   only for a failure naming one, and keeps what a text of formats reads as by the text
   (`Compiler.reworded`, `_formats_worded`). A wrong type beside sixteen patterns is worded in 2,200
   instructions, and 33,700 with every pattern looked for.
+- **A failure's set is read where its message names it.** A message says `expected` first where the
+  set stands, so `reworded` reads the text there, and searches the message for it only under a path
+  that says the word (`test_a_message_is_renamed_beside_a_path_that_says_expected`). CPython prepares a
+  search for a text of more than a hundred characters: a refused `uri` is worded in 9,400
+  instructions, and 11,500 with its set searched for.
 - **A path is read once a step.** `below` reads each reference's target once a step under one
   dynamic scope, however many branches reach it, so a chain of n definitions each applying the
   next twice costs n readings and not 2ⁿ
@@ -427,13 +432,15 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
 - **A long pattern is asked by a function, and printed by none.** A failure prints each pattern of
   the set that refused, and a union those of every branch: an `email` refused where `null` is the
   other branch is worded in 239,700 instructions with its 1,814 characters in the set, and in 24,100
-  as a function asking them. The function costs a relation through it, so a format whose pattern is
-  whole in some 200 characters is a set (`LANGUAGES`, `PREDICATES`,
-  `test_a_format_a_function_holds_is_opaque`).
-- **What a function can refuse without its pattern, it does.** A text with no `@` is no `email`, and
-  one under twenty characters no `date-time`, so 1,300 instructions refuse the first, and an `email`
-  takes 3,600. Its grammar is a pattern valgebra reads into an automaton once a process (`written`,
-  `test_a_text_too_short_or_with_no_at_is_refused_with_no_pattern_asked`).
+  as a function asking them. A format whose pattern is whole in some 200 characters is a set
+  (`LANGUAGES`, `PREDICATES`, `test_a_format_a_function_holds_is_opaque`).
+- **A function is asked of the strings two patterns leave.** One matches the form most strings of
+  the format are written in, and one every string of the format, so valgebra answers for the rest
+  with no call of Python: a valid `email` takes 3,066 instructions, and 4,626 where the function is
+  asked of each. The two decide the relations the function leaves open (`INSIDE`, `AROUND`,
+  `test_a_function_is_asked_of_the_strings_between_its_patterns`). A failure names them beside the
+  function, so the set an `email` or `null` is refused by is named in 432 characters, and in 51 by
+  the function alone.
 - **Two formats are told apart once a process.** No string is of an `email` and of an `ipv6`, which
   valgebra proves from the two patterns, and the answer is kept by the two names (`Compiler.hold`,
   `_apart`, `test_two_formats_are_asked_of_once_a_process_and_not_by_a_compile`). A `oneOf` of the
@@ -444,7 +451,7 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
 
 ## Measured and not taken
 
-- **A format of a long pattern as a set**, which would decide `uri` inside `uri-reference`. A failure
+- **A format of a long pattern as a set**, which would decide `iri` inside `uri-template`. A failure
   prints the pattern, at some 60 instructions a character, and `reworded` reads it back: a refused
   `email` is worded in 121,600 instructions, and 15,500 through a function.
 - **String branches told apart a pair at a time by the texts they open with.** It asks valgebra of 72

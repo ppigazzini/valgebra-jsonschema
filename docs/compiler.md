@@ -87,7 +87,7 @@ assertion does.
 |---|---|
 | `int8`, `int16`, `int32`, `int64`, `uint8`, `uint16`, `uint32`, `uint64` | the integers of that width, as the [OpenAPI Format Registry](https://spec.openapis.org/registry/format/) gives them: a range, so a relation through it is decided |
 | `date`, `duration`, `ipv4`, `json-pointer`, `relative-json-pointer`, `uuid` | a regular language, so a relation through it is decided |
-| `date-time`, `email`, `hostname`, `ipv6`, `iri`, `iri-reference`, `time`, `uri`, `uri-reference`, `uri-template` | a function of the string, exact on membership and [opaque](#opaque-keywords) to a relation: it asks the pattern of the grammar, and what the pattern leaves open |
+| `date-time`, `email`, `hostname`, `ipv6`, `iri`, `iri-reference`, `time`, `uri`, `uri-reference`, `uri-template` | a function of the string, exact on membership and [opaque](#opaque-keywords), between two patterns valgebra asks and relates: each match of the first is of the format, and the second matches each string of it, so a relation is `undecided` only where it turns on the strings between them |
 
 Each language is the grammar its specification gives: RFC 3339 for the dates and times, RFC 1123,
 4291 and 5321 for the names and addresses, RFC 3986, 3987 and 6570 for the references, RFC 6901
@@ -103,8 +103,13 @@ URI = compile_schema({"type": "string", "format": "uri"}, assert_format=True)
 assert DATE.relation_to(compile_schema({"type": "string", "maxLength": 10})) == "subset"
 assert URI.is_valid("https://example.com/a?b#c")
 assert not URI.is_valid("example.com/a b")
-assert URI.relation_to(compile_schema({"type": "string", "pattern": ":"})) == "undecided"
+assert URI.relation_to(compile_schema({"type": "string", "pattern": ":"})) == "subset"
+IRI = compile_schema({"type": "string", "format": "iri"}, assert_format=True)
+assert URI.relation_to(IRI) == "subset" and IRI.relation_to(URI) == "not_subset"
 ```
+
+Each inclusion draft 2020-12 states between formats is proven (validation, section 7.3.5): a `uri`
+is an `iri` and a `uri-reference`, and each of these an `iri-reference`.
 
 Any other format is refused, `idn-email`, `idn-hostname` and `regex` among the draft's, since the
 assertion left out would admit what the schema refuses.
@@ -321,7 +326,7 @@ The strings of a `const` or an `enum` are one pattern too, which reads as the st
 `a string matching 'celsius|fahrenheit'`.
 `Compiler.reworded` returns a failure with each pattern this compiler wrote named in the schema's
 text, and those strings as constants, `one of: the literal 'celsius', the literal 'fahrenheit'`, in
-`expected` and in `message`. A `format` that asserts, which a failure gives as its pattern or as
+`expected` and in `message`. A `format` that asserts, which a failure gives as its patterns and
 the function that reads it, is named `a string of format 'uri'`. `Compiler.patterns` holds what the
 schema writes for each text.
 
@@ -388,7 +393,7 @@ settles is decided:
 |---|---|
 | `patternProperties`, in a schema past valgebra's limit | the clauses its patterns split the keys into are what passes it |
 | `propertyNames`, but `true`, `false`, one spelling its names out, one reading only `pattern`, `minLength`, `maxLength`, `type`, and a reference to any of these | a key is narrowed by words or listed, and no other schema names them |
-| `format`, under `assert_format`, of the ten [read by a function](#format-on-request) | a failure prints a pattern whole, and theirs run to ten thousand characters, or leave a test open: a leap second ends a UTC day, and a domain has 253 characters at most |
+| `format`, under `assert_format`, of the ten [read by a function](#format-on-request) | a failure prints a pattern whole, and theirs run to ten thousand characters, or leave a test open: a leap second ends a UTC day, and a domain has 253 characters at most. The two patterns the function stands between decide most relations |
 | `uniqueItems` | needs equality across elements |
 | `minContains` past one, `maxContains` past zero | need counting |
 | `multipleOf` with a fractional step not in halves | `0.0075 % 0.0001` is not zero in binary floating point |

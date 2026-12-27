@@ -114,7 +114,7 @@ ORDER_V3 = {
 
 def check(old: object, new: object, role: str) -> int:
     """Return a CI step's exit status for a change: 0 compatible, 1 a break, 2 undecided."""
-    before, after = compile_schema(old), compile_schema(new)
+    before, after = (compile_schema(schema, assert_format=True) for schema in (old, new))
     inner, outer = (before, after) if role == "request" else (after, before)
     return {"subset": 0, "not_subset": 1, "undecided": 2}[inner.relation_to(outer)]
 
@@ -134,7 +134,14 @@ assert check(RANK, LISTED, "request") == 1  # by an instance of a subclass of in
 assert all(compile_schema(LISTED).is_valid(rank) for rank in (1, 2))  # every rank JSON writes
 SIZE = {"type": "string", "pattern": "^[sml]$"}
 assert check(SIZE, {"enum": ["s", "m", "l"]}, "request") == 0
+LINK = {"type": "string", "format": "uri"}
+assert check(LINK, {"type": "string", "format": "uri-reference"}, "request") == 0
+assert check(LINK, {"type": "string", "format": "date-time"}, "request") == 1
+assert check({"type": "string"}, LINK, "request") == 1  # an old client sends "/orders/1"
 ```
+
+`assert_format=True` reads each `format` as an assertion, which is what a service checking it
+makes of it. Without it a `format` annotates, and a change of one is no change of the set.
 
 `ORDER_V3` holds as a response because the first version is open: it admits a `currency` of any
 value already, so every new response is one an old client reads.

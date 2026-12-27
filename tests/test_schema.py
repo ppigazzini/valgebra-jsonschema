@@ -5236,6 +5236,25 @@ class TestPatternWording:
         assert compiler.reworded(twice)["message"] == twice["message"]
         assert compiler.reworded(twice)["expected"] == "a string matching '^a$'"
 
+    def test_a_message_is_renamed_beside_a_path_that_says_expected(self):
+        fields = {"expected k": {"type": "string", "pattern": "^a$"}}
+        compiler, failure = _failed({"type": "object", "properties": fields}, {"expected k": "b"})
+        label, message = failure["expected"], failure["message"]
+        assert isinstance(label, str)
+        assert isinstance(message, str)
+        assert message.index("expected ") < message.index(f"expected {label}")
+        named = compiler.reworded(failure)["message"]
+        assert named == message.replace(label, "a string matching '^a$'")
+        # A message of a caller's that holds no span is kept, and its set is named.
+        for other in ("", "expected ", "refused"):
+            kept = compiler.reworded({**failure, "message": other})
+            assert (kept["message"], kept["expected"]) == (other, "a string matching '^a$'")
+        # Under such a path too, a value spelling the whole span leaves two.
+        span = f"expected {label}, got "
+        _, twice = _failed({"type": "object", "properties": fields}, {"expected k": span})
+        assert str(twice["message"]).count(span) == 2
+        assert compiler.reworded(twice)["message"] == twice["message"]
+
     def test_a_failure_naming_no_expected_text_is_kept_as_given(self):
         # valgebra words every failure's `expected`; a caller's mapping without one names no
         # pattern to rename, and comes back as a copy.

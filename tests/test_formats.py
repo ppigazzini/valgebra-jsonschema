@@ -7,7 +7,7 @@ import itertools
 import json
 import random
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 import pytest
 from valgebra import ValidationError, Validator
@@ -21,7 +21,16 @@ from valgebra_jsonschema import (
     formats,
     read_tool,
 )
-from valgebra_jsonschema.formats import LANGUAGES, PREDICATES, READ, written
+from valgebra_jsonschema._valgebra import Regex
+from valgebra_jsonschema.formats import (
+    AROUND,
+    INSIDE,
+    LANGUAGES,
+    PREDICATES,
+    READ,
+    WIDER,
+    written,
+)
 from valgebra_jsonschema.schema import _apart
 from valgebra_jsonschema.suite import run_formats
 
@@ -214,10 +223,79 @@ def test_a_format_a_function_holds_is_opaque(name: str):
     compiler = Compiler({}, assert_format=True)
     built = compiler.compile({"type": "string", "format": name})
     assert compiler.opaque == ({f"format {name}"} if name in PREDICATES else set())
-    # Whether a string outside it exists is a question a function leaves open.
-    told = compile_schema({"type": "string"}).relation_to(built)
-    assert told == ("undecided" if name in PREDICATES else "not_subset")
     assert built.relation_to(compile_schema({"type": "string"})) == "subset"
+    assert compile_schema({"type": "string"}).relation_to(built) == "not_subset"
+
+
+@pytest.mark.parametrize("name", sorted(PREDICATES))
+def test_a_function_s_format_lies_between_two_patterns(name: str):
+    """The three proofs a relation through the format rests on, over the grammar it asks."""
+    inside, around = (Validator(Annotated[str, Regex(told[name])]) for told in (INSIDE, AROUND))
+    assert inside.relation_to(written(name)) == "subset"
+    assert written(name).relation_to(around) == "subset"
+    # What the function asks past its grammar, a length and a leap second, no match inside needs.
+    assert inside.relation_to(_strings(name)) == "subset"
+    assert _strings(name).relation_to(around) == "subset"
+    assert PREDICATES.keys() == INSIDE.keys() == AROUND.keys()
+
+
+def test_two_formats_of_functions_are_related():
+    """The inclusions JSON Schema states are proven, and what no table says is by the patterns."""
+    told = {pair: _related(*pair) for pair in itertools.permutations(sorted(PREDICATES), 2)}
+    assert all(told[one, wide] == "subset" for one, wider in WIDER.items() for wide in wider)
+    # A template with no expression is most of a reference's characters.
+    over_ascii = {"date-time", "ipv6", "time", "uri", "uri-reference"}
+    proven = {(one, "uri-template") for one in over_ascii}
+    proven |= {(one, wide) for one, wider in WIDER.items() for wide in wider}
+    named = {("hostname", wide) for wide in ("iri-reference", "uri-reference", "uri-template")}
+    assert {pair for pair, answer in told.items() if answer == "subset"} == proven | named
+    # The two an IRI's characters leave open, past the ones its patterns name.
+    left = {pair for pair, answer in told.items() if answer == "undecided"}
+    assert left == {("iri", "uri-template"), ("iri-reference", "uri-template")}
+
+
+def _related(one: str, other: str) -> str:
+    return _strings(one).relation_to(_strings(other))
+
+
+def test_each_grammar_a_table_names_wider_is():
+    for name, wider in WIDER.items():
+        for wide in wider:
+            assert written(name).relation_to(written(wide)) == "subset"
+            # A meet of functions finds each wider format's own among them.
+            assert set(WIDER.get(wide, ())) <= set(wider)
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "functions"),
+    [
+        ("uri", "https://example.org/a?b=c#d", []),
+        ("uri", "example org", []),
+        ("uri", "a:[b", []),
+        ("uri", "http://[::ffff:01.2.3.4]", ["uri"]),
+        ("uri", "http://ann@example.org", ["uri", "iri", "uri-reference", "iri-reference"]),
+        ("iri-reference", "//[::ffff:192.168.0.01]/p", ["iri-reference"]),
+        ("email", "ann.lee@example.org", []),
+        ("email", "ann.lee", []),
+        ("email", "a@[1.2.3]", ["email"]),
+        ("date-time", "2026-12-27T10:00:00.5+01:00", []),
+        ("date-time", "2026-02-30T10:00:00Z", []),
+        ("date-time", "2026-02-29T10:00:00Z", ["date-time"]),
+    ],
+)
+def test_a_function_is_asked_of_the_strings_between_its_patterns(
+    monkeypatch, name: str, text: str, functions: list[str]
+):
+    asked: list[str] = []
+
+    def told(one: str) -> Validator[Any]:
+        asked.append(one)
+        return written(one)
+
+    built = _strings(name)
+    monkeypatch.setattr(formats, "written", told)
+    built.is_valid(text)
+    assert sorted(asked) == sorted(functions)
 
 
 @pytest.mark.parametrize(
@@ -255,11 +333,11 @@ def _refused(schema: dict[str, Any], value: object) -> tuple[Compiler, dict[str,
 @pytest.mark.parametrize("name", OVER_STRINGS)
 def test_a_failure_of_a_format_is_worded_by_its_name(name: str):
     compiler, failure = _refused({"type": "string", "format": name}, "~ no")
-    code = "string_pattern_mismatch" if name in LANGUAGES else "predicate_failed"
-    assert failure["code"] == code
+    assert failure["code"] == "string_pattern_mismatch"
     worded = compiler.reworded(failure)
     assert worded["expected"] == f"a string of format '{name}'"
-    assert worded["message"] == f"expected a string of format '{name}', got '~ no' [{code}]"
+    told = f"expected a string of format '{name}', got '~ no' [string_pattern_mismatch]"
+    assert worded["message"] == told
 
 
 @pytest.mark.parametrize("name", OVER_STRINGS)
@@ -270,11 +348,42 @@ def test_a_format_that_may_be_null_is_worded_by_its_name(name: str):
     assert compiler.reworded(failure)["expected"] == expected
 
 
+#: For each format a function reads, a text the pattern around it takes and the format refuses.
+_ALMOST = {
+    "date-time": "2026-02-29T10:00:00Z",
+    "email": "a@[1.2.3]",
+    "hostname": "a." * 127 + "b",
+    "ipv6": "1::2::3",
+    "iri": "a://[b",
+    "iri-reference": "//[b",
+    "time": "10:00:60Z",
+    "uri": "a://b:c",
+    "uri-reference": "//b:c",
+    "uri-template": "{a,,b}",
+}
+
+
 @pytest.mark.parametrize("name", sorted(PREDICATES))
-def test_a_failure_of_a_format_with_a_long_grammar_writes_none_of_it(name: str):
+def test_a_text_the_function_alone_refuses_is_worded_by_the_format(name: str):
+    text, one = _ALMOST[name], {"type": "string", "format": name}
+    assert Validator(Annotated[str, Regex(AROUND[name])]).is_valid(text)
+    said = f"a string of format '{name}'"
+    compiler, failure = _refused(one, text)
+    assert failure["code"] == "union_error"
+    assert compiler.reworded(failure)["expected"] == said
+    compiler, failure = _refused({"properties": {"at": {"format": name}}}, {"at": text})
+    assert compiler.reworded(failure)["expected"] == f"one of: not str, str and {said}"
+    compiler, failure = _refused({"anyOf": [one, {"type": "null"}]}, text)
+    assert compiler.reworded(failure)["expected"] == f"one of: None, str and (str and {said})"
+
+
+@pytest.mark.parametrize("name", sorted(PREDICATES))
+def test_a_failure_of_a_format_a_function_reads_names_its_patterns_alone(name: str):
+    """A grammar runs to 9,932 characters, and a failure writes the two patterns at most."""
     schema = {"anyOf": [{"type": "string", "format": name}, {"type": "null"}]}
     _, failure = _refused(schema, "~ no")
-    assert len(failure["message"]) < 100
+    assert len(failure["message"]) < len(AROUND[name]) + len(INSIDE[name]) + 350
+    assert len(AROUND[name]) < 360
 
 
 def test_each_format_a_failure_holds_is_worded_by_its_name():
@@ -358,11 +467,10 @@ def test_a_function_takes_the_strings_of_its_grammar_alone(name: str):
         assert PREDICATES[name](text) is written(name).is_valid(text)
 
 
-def test_a_text_too_short_or_with_no_at_is_refused_with_no_pattern_asked(monkeypatch):
+def test_a_name_past_the_longest_is_refused_with_no_pattern_asked(monkeypatch):
     monkeypatch.setattr(formats, "written", lambda name: pytest.fail(f"asked {name}"))
-    assert not PREDICATES["email"]("ann.lee")
-    assert not PREDICATES["date-time"]("2026-12-26")
     assert not PREDICATES["hostname"]("a" * 254)
+    assert not PREDICATES["email"]("a@" + "a" * 254)
 
 
 def test_a_hostname_is_at_most_253_characters():

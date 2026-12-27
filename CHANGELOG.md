@@ -6,6 +6,20 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- A relation through a `format` read by a function is decided by two patterns the function stands
+  between, one whose every match is of the format and one that matches every string of it. Of 5,186
+  questions one-step edits of the corpus's schemas ask with their formats asserted, 3 are left
+  `undecided`, where 0.0.20 leaves 1,919. Each inclusion JSON Schema states between formats is proven:
+  a `uri` is an `iri` and a `uri-reference`, and each of these an `iri-reference`. No answer about a
+  value moves, and `Compiler.opaque` names the ten formats as before.
+- A failure of one of the ten holds a pattern, and its code is `string_pattern_mismatch`, or
+  `union_error` where the function alone refuses the text, where on 0.0.20 it is `predicate_failed`.
+  `Compiler.reworded` words each as it does there, `a string of format 'uri'`.
+- A valid `email` is checked in 3,066 instructions, and 4,626 on 0.0.20: a string in the form most are
+  written in is taken by a pattern, with no call of Python.
+
 ## [0.0.20] - 2026-12-26
 
 A release that reads seven more formats, `uri` among them, and names a failure's keyword in more cases

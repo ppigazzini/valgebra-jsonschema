@@ -53,6 +53,36 @@
    "second_decided": 160,
    "second_alone": 0,
    "contradicted": 0
+  },
+  {
+   "edit": "one of these, formats asserted",
+   "questions": 2922,
+   "proven": 1461,
+   "refuted": 1459,
+   "undecided": 2,
+   "second_decided": 2805,
+   "second_alone": 0,
+   "contradicted": 0
+  },
+  {
+   "edit": "format dropped",
+   "questions": 1132,
+   "proven": 567,
+   "refuted": 565,
+   "undecided": 0,
+   "second_decided": 1108,
+   "second_alone": 0,
+   "contradicted": 0
+  },
+  {
+   "edit": "format changed",
+   "questions": 1132,
+   "proven": 116,
+   "refuted": 1015,
+   "undecided": 1,
+   "second_decided": 971,
+   "second_alone": 0,
+   "contradicted": 0
   }
  ]
 }

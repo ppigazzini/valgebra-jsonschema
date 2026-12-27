@@ -63,6 +63,7 @@ from valgebra_jsonschema._valgebra import (
     NOT_BOOL,
     Asked,
     Regex,
+    ValidationError,
     Validator,
     anything,
     complement,
@@ -78,7 +79,16 @@ from valgebra_jsonschema._valgebra import (
     union,
 )
 from valgebra_jsonschema.errors import Unsupported, UnsupportedDialect
-from valgebra_jsonschema.formats import INTEGER_FORMATS, LANGUAGES, PREDICATES, READ, written
+from valgebra_jsonschema.formats import (
+    AROUND,
+    INSIDE,
+    INTEGER_FORMATS,
+    LANGUAGES,
+    PREDICATES,
+    READ,
+    WIDER,
+    written,
+)
 from valgebra_jsonschema.patterns import Written, search, words
 
 #: The floats ``json.loads`` returns for a JSON number: every float but NaN. RFC 8259 §6 has
@@ -1372,7 +1382,8 @@ class Compiler:
         set's span occurs once. The strings of a ``const`` or an ``enum`` are one pattern too
         (`_strings_set`), named as the literals they are: ``one of: the literal 'celsius', the
         literal 'fahrenheit'`` for ``a string matching 'celsius|fahrenheit'``. A ``format`` that
-        asserts is named too, ``a string of format 'email'`` for ``a passing _is_email``. A text
+        asserts is named too, ``a string of format 'email'`` for the patterns and the function
+        it is read by. A text
         two patterns translate to, as ``\d`` and ``[0-9]`` do, or a pattern and a list of
         strings, and a part a lookaround is read as are named as valgebra gave them, and so is
         every other key. A constant of the schema spelling such a label is renamed with it.
@@ -1391,9 +1402,14 @@ class Compiler:
         out["expected"] = named
         message = out.get("message")
         if isinstance(message, str):
-            around = message.split(f"expected {expected}, got ")
-            if len(around) == _ONE_SPAN:
-                out["message"] = f"expected {named}, got ".join(around)
+            span = f"expected {expected}, got "
+            # The span stands where the message first says "expected", but where the path says it.
+            at = message.find("expected ")
+            if not message.startswith(span, at):
+                at = message.find(span)
+            after = message[at + len(span) :]
+            if at >= 0 and span not in after:
+                out["message"] = f"{message[:at]}expected {named}, got {after}"
         return out
 
     def _patterns_worded(self, expected: str) -> str:
@@ -3831,32 +3847,75 @@ def _integers(name: str) -> Validator[Any]:
 
 @functools.cache
 def _asked(name: str) -> Validator[Any]:
-    """Return the strings a format's function takes, built once a process.
+    """Return the strings of a format a function reads, built once a process.
+
+    A function is held between two sets, as a guard no type states is held between the values it
+    surely accepts and the ones it possibly does (Castagna and Duboc 2024, §3.1): each string
+    `INSIDE` matches is of the format and `AROUND` matches each string of the format, so a
+    relation either pattern settles is decided, and the function is asked of the strings between
+    them alone. The set is still the function's, so no answer about a value turns on a pattern.
 
     A set is a value: every schema asserting one format holds one set, and the guard around it
     costs a microsecond.
     """
-    return opaque(str, PREDICATES[name])
+    return intersection(Annotated[str, Regex(AROUND[name])], _alternatives(name))
+
+
+@functools.cache
+def _alternatives(name: str) -> Validator[Any]:
+    """Return what `_asked` holds inside the pattern around a format: a match, or the function's.
+
+    A string of the format is one of each wider format, so its function is met with theirs and
+    a relation finds the wider one's among them. A string its own refuses is asked of no other.
+    """
+    functions = [opaque(str, PREDICATES[one]) for one in (name, *WIDER.get(name, ()))]
+    return union(Annotated[str, Regex(INSIDE[name])], intersection(*functions))
+
+
+@functools.cache
+def _asked_worded() -> tuple[tuple[str, str], ...]:
+    """Return each text valgebra gives a format a function reads, by what the schema says.
+
+    A failure names the set whole where it is a branch or a field, its alternatives where the
+    pattern around it matched, and that pattern where it did not. Each text is read off a
+    failure of valgebra's, whose order the parts stand in.
+    """
+    told = []
+    for name in PREDICATES:
+        said = f"a string of format {name!r}"
+        whole = _expected_of(union(None, _asked(name))).removeprefix("one of: None, ")
+        told += [
+            (f"str and {whole}", f"str and (str and {said})"),
+            (whole, f"str and {said}"),
+            (_expected_of(_alternatives(name)), said),
+            (_matching(AROUND[name]), said),
+        ]
+    # The longest first, since a text may stand in another.
+    return tuple(sorted(told, key=lambda pair: -len(pair[0])))
+
+
+def _expected_of(admitted: Validator[Any]) -> str:
+    """Return the text a failure of ``admitted``, a set of strings and ``null``, names it by."""
+    told = ""
+    try:
+        admitted.validate(0)
+    except ValidationError as refused:
+        told = str(refused.errors[0]["expected"])
+    return told
 
 
 @functools.lru_cache(maxsize=4096)
 def _formats_worded(expected: str) -> str:
     """Return the set a failure names, each format over strings in it by its name.
 
-    valgebra names a format's pattern by its text, and its function by its name, which no
-    keyword of a caller's prints: each is read off the failure's text alone. A name sorts after
-    the one that opens it, so ``uri-reference`` is read before ``uri``.
+    valgebra names a pattern by its text and a function by its name, which no keyword of a
+    caller's prints: each format is read off the failure's text alone.
     """
     for name, pattern in LANGUAGES.items():
         expected = expected.replace(_matching(pattern), f"a string of format {name!r}")
-    for name in sorted(PREDICATES, reverse=True):
-        test = f"a passing _is_{name.replace('-', '_')}"
-        expected = expected.replace(test, f"a string of format {name!r}")
+    for given, said in _asked_worded():
+        expected = expected.replace(given, said)
     return expected
-
-
-#: How many parts the one place a failure's message names its set cuts it in.
-_ONE_SPAN = 2
 
 
 #: The formats over strings.

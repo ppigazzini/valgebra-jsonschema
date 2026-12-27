@@ -111,14 +111,14 @@ different texts, where `a` and `b` found anywhere both match `ab`.
 
 **Tell the branches of a `oneOf` apart by a required `const`.** The schema's text then shows them
 disjoint, and a check goes to the one the value names. Where the branches cannot overlap, `anyOf`
-is the same set and compiles for three quarters as much, since nothing asks whether two of them
+is the same set and compiles for two thirds as much, since nothing asks whether two of them
 meet.
 
 | Eight object branches of one or two keys | Instructions to compile | To check a value of the sixth |
 |---|---:|---:|
-| `anyOf`, a required `const` in each | 913,000 | 2,500 |
-| `oneOf`, a required `const` in each | 1,266,000 | 2,500 |
-| `oneOf`, a required key of its own in each | 2,238,000 | 6,600 |
+| `anyOf`, a required `const` in each | 781,000 | 2,500 |
+| `oneOf`, a required `const` in each | 1,130,000 | 2,500 |
+| `oneOf`, a required key of its own in each | 2,097,000 | 6,600 |
 
 Closing the objects tells them apart too, where no two name a key alike: `"additionalProperties":
 false` on eight objects of one optional key each is checked in 3,900 instructions.
@@ -287,6 +287,12 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
   parameters, a string of one character or more, an integer between two bounds and a list of strings,
   compiles in 178,000 instructions, and 268,000 with each read a keyword at a time; an object of twenty
   strings, each of one character or more, in 446,000, and 1,039,000.
+- **An array or an object of one group is read with no table.** `items` beside `"type": "array"`, and
+  `properties`, `required` and `additionalProperties` beside `"type": "object"`, are one group whose set
+  lies inside the kind, so the set is the group's and no meet is asked for (`Compiler._contained`,
+  `test_an_array_or_an_object_of_its_own_keywords_is_the_set_of_their_group`). An object of twenty
+  objects of two keys compiles in 1,570,000 instructions, and 1,906,000 read a keyword at a time; one of
+  twenty lists of strings in 717,000, and 1,046,000.
 - **The text tells whether two branches of a `oneOf` meet.** A proof that two sets meet is the
   longest valgebra gives, and the schemas most often show it: one reads the kinds each branch
   admits, the keys it requires, the values it lists for a key, and which of seven small values,

@@ -80,9 +80,9 @@ The strings under a `pattern` or a length lie in `string`, an array of `items` i
 of `properties` in `object`; the values an `enum`, a `const` or a choice of them lists lie in the kinds
 where each value does (Frisch et al. 2008, §4.1). **[LOAD-BEARING: one-refinement-a-kind]**
 
-IMPLEMENTED-BY: schema.py::_of_length, schema.py::_implied
+IMPLEMENTED-BY: schema.py::_of_length, schema.py::_implied, schema.py::Compiler._contained
 
-HELD-BY: test_the_keywords_of_a_kind_are_one_refinement_of_it, test_a_kind_the_rest_implies_is_not_met, test_the_kind_a_keyword_lies_inside_is_not_met_again, test_the_keywords_of_a_string_are_met_whatever_is_beside_them, test_two_keywords_of_a_kind_a_value_fails_are_each_named
+HELD-BY: test_the_keywords_of_a_kind_are_one_refinement_of_it, test_an_array_or_an_object_of_its_own_keywords_is_the_set_of_their_group, test_a_kind_the_rest_implies_is_not_met, test_the_kind_a_keyword_lies_inside_is_not_met_again, test_the_keywords_of_a_string_are_met_whatever_is_beside_them, test_two_keywords_of_a_kind_a_value_fails_are_each_named
 
 ## Keywords read together
 

@@ -1655,7 +1655,11 @@ class Compiler:
         if len(self._bases) == 1:
             return None
         if "$ref" not in schema:
-            return self._refined(schema)
+            named = schema.get("type", _UNTYPED)
+            if type(named) is not str or (self.assert_format is not False and "format" in schema):
+                return None
+            read = self._refined if named not in _CONTAINING else self._contained
+            return read(schema, named)
         if (
             not schema.keys() <= _REFERENCE_ALONE
             or self._dynamic_scope
@@ -1670,19 +1674,42 @@ class Compiler:
         finally:
             self._typed.pop()
 
-    def _refined(self, schema: dict[Any, Any]) -> Validator[Any] | None:
+    def _contained(self, schema: dict[Any, Any], named: str) -> Validator[Any] | None:
+        """Return the set of an array or object of its kind's own keywords, or None for another.
+
+        It holds the ``type`` ``named`` and keywords of one group beside annotations
+        (`_CONTAINING`). The group's set lies inside the kind (`_implied`), so their meet is the
+        group's set (Frisch et al. 2008, §4.1). None is returned too for a value no schema may
+        hold, which `_compile_object` refuses, and under a dynamic scope, which the object a
+        compile starts at enters.
+        """
+        keywords, shapes, reader = _CONTAINING[named]
+        if self._dynamic_scope or not schema.keys() <= keywords:
+            return None
+        for keyword, shape in shapes:
+            if keyword in schema and not shape(schema[keyword]):
+                return None
+        self.compiled += 1
+        self._shaped[id(schema)] = schema
+        self._typed.append(_NAMED_ALONE[named])
+        try:
+            return reader(self, schema)
+        except Unsupported:
+            raise
+        except ValueError as exc:
+            raise _past_valgebras_limit(exc) from exc
+        finally:
+            self._typed.pop()
+
+    def _refined(self, schema: dict[Any, Any], named: str) -> Validator[Any] | None:
         """Return the set of a schema object refining one kind of scalar, or None for another.
 
-        It holds one ``type`` and one refinement of it beside annotations (`_REFINING`), so its
-        set is told by few values, and kept for the process by them. None is returned too for a
-        value no schema may hold and for one valgebra refuses: `_compile_object` words both.
+        It holds the ``type`` ``named`` and one refinement of it beside annotations
+        (`_REFINING`), so its set is told by few values, and kept for the process by them. None is
+        returned too for a value no schema may hold and for one valgebra refuses:
+        `_compile_object` words both.
         """
-        named = schema.get("type", _UNTYPED)
-        if type(named) is not str or (readers := _REFINING.get(named)) is None:
-            return None
-        if self.assert_format is not False and "format" in schema:
-            return None
-        for keywords, reader in readers:
+        for keywords, reader in _REFINING.get(named, ()):
             if not schema.keys() <= keywords:
                 continue
             try:
@@ -5467,6 +5494,23 @@ _KEYWORDS: Mapping[str, tuple[Callable[[object], bool] | None, str | None]] = {
     keyword: (_SHAPES.get(keyword), _READS.get(keyword, keyword)) for keyword in (*_SHAPES, *_READS)
 }
 
+
+#: The keywords that beside the ``type`` of an array or of an object, and annotations, are one
+#: group (`Compiler._contained`), the shape of each one's value and the reader of the group.
+_CONTAINING: Mapping[
+    str,
+    tuple[
+        frozenset[str],
+        Sequence[tuple[str, Callable[[object], bool]]],
+        Callable[[Compiler, dict[str, Any]], Validator[Any]],
+    ],
+] = {
+    named: (_KIND_AND_FORMAT.union(own), [(keyword, _SHAPES[keyword]) for keyword in own], reader)
+    for named, own, reader in (
+        ("array", ("items",), _items),
+        ("object", ("properties", "required", "additionalProperties"), _object),
+    )
+}
 
 #: The types of a length and of a bound a reader takes: any other is `_checked`'s to refuse, or
 #: `_count`'s to read.

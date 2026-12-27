@@ -33,9 +33,9 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   `["", ""]` does on 0.0.20, and `Compiler.located` names `uniqueItems` for it. An array of unique
   objects of three required keys compiles in 518,000 instructions, and 356,000 on 0.0.20, and three
   unique strings are checked in 6,500, and 5,900; a list of 40 takes the same 650 more.
-- A schema object of one `type` beside its lengths, its order bounds or a `pattern`, and an `enum` or a
-  `const` of strings, compiles in fewer instructions: a tool of three parameters in 178,000, and 268,000
-  on 0.0.20.
+- A schema object of one `type` beside its lengths, its order bounds, a `pattern`, `items` or the keywords
+  of an object, and an `enum` or a `const` of strings, compiles in fewer instructions: a tool of three
+  parameters in 162,000, and 268,000 on 0.0.20.
 - `ignored_keywords` lists the same keywords in fewer instructions: those of `sarif-2.1.0.json` in 8.6
   million, and 13.5 on 0.0.20.
 

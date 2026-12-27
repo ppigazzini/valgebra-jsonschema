@@ -11,6 +11,7 @@ import re
 import subprocess
 import sys
 import time
+import unittest.mock
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import replace
 from fractions import Fraction
@@ -3141,6 +3142,86 @@ def test_a_refinement_no_schema_may_hold_is_refused_in_the_words_of_its_keyword(
     for _ in range(2):
         with pytest.raises(Unsupported, match=words):
             compile_schema({"properties": {"a": schema}})
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"type": "array", "items": {"type": "string", "minLength": 1}},
+        {"type": "array", "items": {"minLength": 1}, "title": "t"},
+        {"type": "array", "items": False},
+        {"type": "object", "properties": {"a": {"enum": ["x"]}, "b?": True}, "required": ["b?"]},
+        {"type": "object", "properties": {"a": {"minimum": 1}}, "additionalProperties": False},
+        {"type": "object", "required": ["a", "b"], "additionalProperties": {"type": "null"}},
+    ],
+)
+def test_an_array_or_an_object_of_its_own_keywords_is_the_set_of_their_group(schema):
+    compiler, slowly = _inside(schema), _inside(schema)
+    built = compiler._at_once(schema)
+    parts, met = slowly._compile_object(schema)
+    assert repr(built) == repr(schema_module._whole(parts, met=met))
+    assert (compiler.compiled, compiler.patterns) == (slowly.compiled, slowly.patterns)
+    assert compiler._shaped == slowly._shaped
+    assert compiler._shaped[id(schema)] is schema
+    assert (compiler._typed, compiler._escaped) == ([], [])
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"type": "array", "items": {}, "minItems": 1},
+        {"type": "object", "patternProperties": {"a": True}},
+        {"type": "object", "properties": {}, "$id": "x"},
+        {"type": ["array"], "items": {}},
+    ],
+)
+def test_a_container_of_another_group_s_keywords_is_read_whole(schema):
+    compiler = _inside(schema)
+    assert compiler._at_once(schema) is None
+    assert (compiler.compiled, compiler._shaped) == (0, {})
+
+
+def test_a_container_under_a_dynamic_scope_is_read_whole():
+    schema = {"type": "array", "items": {}}
+    compiler = _inside(schema)
+    compiler._dynamic_scope = True
+    assert compiler._at_once(schema) is None
+
+
+@pytest.mark.parametrize(
+    ("beside", "words"),
+    [
+        ({"type": "array", "items": [{}]}, "keyword 'items' holds"),
+        ({"type": "object", "properties": {"a": 1}}, "keyword 'properties' holds"),
+        ({"type": "object", "required": ["a", "a"]}, "keyword 'required' holds"),
+        ({"type": "object", "additionalProperties": None}, "keyword 'additionalProperties' holds"),
+        ({"type": "array", "items": {}, "format": "date"}, None),
+        ({"type": "array", "items": {}, "format": "none"}, "keyword 'format' holds 'none'"),
+    ],
+)
+def test_a_container_s_keyword_no_schema_may_hold_is_refused_in_its_words(beside, words):
+    root = {"properties": {"a": beside}}
+    if words is None:
+        assert compile_schema(root, assert_format=True).is_valid({"a": [1]})
+        return
+    with pytest.raises(Unsupported, match=words):
+        compile_schema(root, assert_format=True)
+
+
+def test_a_container_valgebra_refuses_is_refused_as_past_its_limit(monkeypatch):
+    schema = {"type": "array", "items": {}}
+    keywords, shapes, _ = schema_module._CONTAINING["array"]
+    for refusal, words in (
+        (ValueError("too large"), "^valgebra refuses the schema: too large$"),
+        (Unsupported("a keyword"), "^a keyword$"),
+    ):
+        reader = unittest.mock.Mock(side_effect=refusal)
+        monkeypatch.setitem(schema_module._CONTAINING, "array", (keywords, shapes, reader))
+        compiler = _inside(schema)
+        with pytest.raises(Unsupported, match=words):
+            compiler._at_once(schema)
+        reader.assert_called_once_with(compiler, schema)
+        assert compiler._typed == []
 
 
 def test_a_refinement_asked_alone_refuses_an_older_document():

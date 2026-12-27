@@ -16,8 +16,8 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 - A relation through a `format` read by a function is decided by two patterns the function stands
   between, one whose every match is of the format and one that matches every string of it. Of 5,912
-  questions one-step edits of the corpus's schemas ask with their formats asserted, 5 are left
-  `undecided`, where 0.0.20 leaves 2,060. Each inclusion JSON Schema states between formats is proven:
+  questions one-step edits of the corpus's schemas ask with their formats asserted, 2 are left
+  `undecided`, where 0.0.20 leaves 2,058. Each inclusion JSON Schema states between formats is proven:
   a `uri` is an `iri` and a `uri-reference`, and each of these an `iri-reference`. No answer about a
   value moves, and `Compiler.opaque` names the ten formats as before.
 - A failure of one of the ten holds a pattern, and its code is `string_pattern_mismatch`, or
@@ -37,6 +37,8 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   of an object, a count of its items or keys among them, and an `enum` or a `const` of strings, compiles in fewer instructions: a tool of three
   parameters in 161,000, and 268,000 on 0.0.20. So does a `type` beside a keyword outside the
   vocabularies the document has held once: twenty strings under an `x-order` in 310,000, and 742,000.
+- The least valgebra is 0.0.45, which decides more of what a schema compiles to here: of the 13,340
+  questions one-step edits of the corpus ask, 7 are left `undecided`, and 10 on 0.0.44.
 - `ignored_keywords` lists the same keywords in fewer instructions: those of `sarif-2.1.0.json` in 8.6
   million, and 13.5 on 0.0.20.
 

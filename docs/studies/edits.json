@@ -68,8 +68,8 @@
    "edit": "one of these, formats asserted",
    "questions": 3648,
    "proven": 1827,
-   "refuted": 1818,
-   "undecided": 3,
+   "refuted": 1820,
+   "undecided": 1,
    "second_decided": 3505,
    "second_alone": 0,
    "contradicted": 0
@@ -87,11 +87,11 @@
   {
    "edit": "format changed",
    "questions": 1132,
-   "proven": 127,
+   "proven": 128,
    "refuted": 1003,
-   "undecided": 2,
+   "undecided": 1,
    "second_decided": 972,
-   "second_alone": 1,
+   "second_alone": 0,
    "contradicted": 0
   }
  ]

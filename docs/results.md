@@ -161,10 +161,10 @@ second decision procedure, the `jsonschema-rs` package 0.67.0, as a check on eac
 | maxLength raised | 256 | 131 | 125 | 0 | 190 | 0 | 0 |
 | maximum raised | 160 | 83 | 77 | 0 | 160 | 0 | 0 |
 | uniqueItems added | 1110 | 558 | 548 | 4 | 1096 | 3 | 0 |
-| one of these, formats asserted | 3648 | 1827 | 1818 | 3 | 3505 | 0 | 0 |
+| one of these, formats asserted | 3648 | 1827 | 1820 | 1 | 3505 | 0 | 0 |
 | format dropped | 1132 | 567 | 565 | 0 | 1109 | 0 | 0 |
-| format changed | 1132 | 127 | 1003 | 2 | 972 | 1 | 0 |
-| all | 13340 | 6252 | 7078 | 10 | 12888 | 4 | 0 |
+| format changed | 1132 | 128 | 1003 | 1 | 972 | 0 | 0 |
+| all | 13340 | 6253 | 7080 | 7 | 12888 | 3 | 0 |
 
 - The two contradict each other on none of the questions both decide. A study holding a
   contradiction is refused when it is read and when it is written.

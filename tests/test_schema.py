@@ -3044,6 +3044,111 @@ def test_a_type_alone_is_the_set_kept_for_it():
     assert compiler._at_once({"type": "string", "minLength": 1}) is None
 
 
+#: Schema objects of one refinement each, a value of each and one that is none.
+_ONE_REFINEMENT: tuple[tuple[dict[str, Any], object, object], ...] = (
+    ({"type": "string", "minLength": 2}, "ab", "a"),
+    ({"type": "string", "maxLength": 1}, "a", "ab"),
+    ({"type": "string", "minLength": 1, "maxLength": 2}, "a", "abc"),
+    ({"type": "string", "pattern": "^a"}, "ab", "b"),
+    ({"type": "string", "enum": ["a", "b", "a"]}, "b", "c"),
+    ({"type": "string", "const": "a"}, "a", "b"),
+    ({"enum": ["a", "b"]}, "b", 1),
+    ({"const": "a"}, "a", None),
+    ({"type": "integer", "minimum": 1}, 1.0, 0),
+    ({"type": "integer", "maximum": 1.0}, 1, 2),
+    ({"type": "number", "exclusiveMinimum": 0}, 0.5, 0),
+    ({"type": "number", "exclusiveMaximum": 1.5}, 1, 1.5),
+)
+
+
+def _inside(schema: dict[str, Any], **options: Any) -> Compiler:
+    """Return a compiler with a compile of a schema object holding ``schema`` under way."""
+    compiler = Compiler({"properties": {"a": schema}}, **options)
+    compiler._bases.append("")
+    return compiler
+
+
+@pytest.mark.parametrize(("schema", "value", "other"), _ONE_REFINEMENT)
+def test_one_refinement_of_a_scalar_is_read_at_once_and_kept(schema, value, other):
+    beside = {"title": "t", "description": "d", "format": "date"}
+    compiler = _inside(schema)
+    built = compiler._at_once(schema)
+    assert built is compiler._at_once({**beside, **schema}) is _inside(schema)._at_once(schema)
+    assert built is not None
+    assert (built.is_valid(value), built.is_valid(other)) == (True, False)
+    # It is the set, the size and the record a compile keyword by keyword makes of it.
+    slowly = _inside(schema)
+    parts, met = slowly._compile_object(schema)
+    assert repr(built) == repr(schema_module._whole(parts, met=met))
+    assert slowly.patterns == compiler.patterns
+    assert (slowly.compiled, compiler.compiled) == (1, 2)
+    assert compiler._shaped[id(schema)] is schema
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"type": "string", "minLength": 1, "pattern": "a"},
+        {"type": "string", "enum": ["a", "b"], "const": "a"},
+        {"enum": ["a", "b"], "const": "a"},
+        {"enum": ["a", 1]},
+        {"enum": []},
+        {"const": 1},
+        {"type": ["string", "null"], "minLength": 1},
+        {"type": "string", "minLength": 1.0},
+        {"type": "string", "minLength": 1, "x-mine": 1},
+        {"type": "integer", "minimum": 1, "multipleOf": 2},
+        {"type": "boolean", "minLength": 1},
+        {"minLength": 1},
+    ],
+)
+def test_a_schema_of_more_than_one_refinement_is_read_whole(schema):
+    compiler = _inside(schema)
+    assert compiler._at_once(schema) is None
+    assert (compiler.compiled, compiler._shaped, compiler.patterns) == (0, {}, {})
+
+
+def test_a_format_that_asserts_is_no_annotation_beside_a_refinement():
+    dated = {"type": "string", "maxLength": 10, "format": "date"}
+    for asserting, at_once in ((False, True), (True, False), (("date",), False)):
+        built = _inside(dated, assert_format=asserting)._at_once(dated)
+        assert (built is not None) is at_once
+        s = compile_schema({"properties": {"a": dated}}, assert_format=asserting)
+        assert s.is_valid({"a": "soon"}) is at_once
+        assert s.is_valid({"a": "2026-12-27"})
+    assert _inside(dated, assert_format=True)._at_once({"type": "string", "maxLength": 10})
+
+
+@pytest.mark.parametrize(
+    ("schema", "words"),
+    [
+        ({"type": "string", "minLength": None}, "minLength None is not a non-negative integer"),
+        ({"type": "string", "maxLength": True}, "maxLength True is not a non-negative integer"),
+        ({"type": "string", "minLength": -1}, "minLength -1 is not a non-negative integer"),
+        ({"type": "string", "minLength": 2**63}, "valgebra refuses the schema: min_length"),
+        ({"type": "string", "pattern": 1}, "keyword 'pattern' holds 1, as no schema may"),
+        ({"type": "string", "pattern": "("}, "pattern '\\(' holds an unclosed group"),
+        ({"type": "string", "enum": "ab"}, "keyword 'enum' holds 'ab', as no schema may"),
+        ({"enum": 1}, "keyword 'enum' holds 1, as no schema may"),
+        ({"type": "integer", "minimum": None}, "keyword 'minimum' holds None, as no schema may"),
+        ({"type": "number", "maximum": True}, "keyword 'maximum' holds True, as no schema may"),
+        ({"type": "", "enum": ["a"]}, "keyword 'type' holds '', as no schema may"),
+    ],
+)
+def test_a_refinement_no_schema_may_hold_is_refused_in_the_words_of_its_keyword(schema, words):
+    # Once to be refused and again beside what is kept of the first.
+    compile_schema({"properties": {"a": {"type": "integer", "minimum": 1, "maximum": 1}}})
+    for _ in range(2):
+        with pytest.raises(Unsupported, match=words):
+            compile_schema({"properties": {"a": schema}})
+
+
+def test_a_refinement_asked_alone_refuses_an_older_document():
+    compiler = Compiler({"$schema": "http://json-schema.org/draft-07/schema#"})
+    with pytest.raises(Unsupported, match="read through `upgrade` first"):
+        compiler.compile({"type": "string", "minLength": 1})
+
+
 def test_a_chain_of_references_nests_as_deep_as_any_other_keyword():
     def chain(n: int) -> dict[str, Any]:
         defs = {f"d{i}": {"$ref": f"#/$defs/d{i + 1}"} for i in range(n)}

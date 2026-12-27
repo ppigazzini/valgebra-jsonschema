@@ -116,9 +116,9 @@ meet.
 
 | Eight object branches of one or two keys | Instructions to compile | To check a value of the sixth |
 |---|---:|---:|
-| `anyOf`, a required `const` in each | 961,000 | 2,500 |
-| `oneOf`, a required `const` in each | 1,309,000 | 2,500 |
-| `oneOf`, a required key of its own in each | 2,224,000 | 6,600 |
+| `anyOf`, a required `const` in each | 913,000 | 2,500 |
+| `oneOf`, a required `const` in each | 1,266,000 | 2,500 |
+| `oneOf`, a required key of its own in each | 2,238,000 | 6,600 |
 
 Closing the objects tells them apart too, where no two name a key alike: `"additionalProperties":
 false` on eight objects of one optional key each is checked in 3,900 instructions.
@@ -279,6 +279,14 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
   `test_a_type_alone_is_the_set_kept_for_it`,
   `test_a_type_or_a_reference_alone_is_refused_as_beside_another_keyword`). The sample compiles in
   742 million instructions, and 819 with every schema read whole.
+- **A scalar under one refinement is read at once.** A `type` beside its lengths, its order bounds or
+  a `pattern`, and an `enum` or a `const` of strings, is told by few values, so its set is kept for the
+  process by them, and the object that writes them passes no table of groups (`Compiler._refined`,
+  `test_one_refinement_of_a_scalar_is_read_at_once_and_kept`,
+  `test_a_refinement_no_schema_may_hold_is_refused_in_the_words_of_its_keyword`). A tool of three
+  parameters, a string of one character or more, an integer between two bounds and a list of strings,
+  compiles in 178,000 instructions, and 268,000 with each read a keyword at a time; an object of twenty
+  strings, each of one character or more, in 446,000, and 1,039,000.
 - **The text tells whether two branches of a `oneOf` meet.** A proof that two sets meet is the
   longest valgebra gives, and the schemas most often show it: one reads the kinds each branch
   admits, the keys it requires, the values it lists for a key, and which of seven small values,

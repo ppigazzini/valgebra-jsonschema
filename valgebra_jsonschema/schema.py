@@ -482,8 +482,14 @@ class _Site(NamedTuple):
     value: object
 
 
-#: No value: what a step that leads nowhere in an instance answers.
-_ABSENT = object()
+class _Absent:
+    """The type of `_ABSENT` alone, so no value a document or its caller holds is of it."""
+
+    __slots__ = ()
+
+
+#: No value: what a step that leads nowhere in an instance answers, and a keyword not written.
+_ABSENT = _Absent()
 
 
 def _at(value: object, step: object) -> object:
@@ -1646,10 +1652,12 @@ class Compiler:
                 built = _any_of_kinds(tuple(named)) if _is_type(named) else None
             self.compiled += built is not None
             return built
+        if len(self._bases) == 1:
+            return None
+        if "$ref" not in schema:
+            return self._refined(schema)
         if (
-            "$ref" not in schema
-            or not schema.keys() <= _REFERENCE_ALONE
-            or len(self._bases) == 1
+            not schema.keys() <= _REFERENCE_ALONE
             or self._dynamic_scope
             or not isinstance(schema["$ref"], str)
         ):
@@ -1661,6 +1669,31 @@ class Compiler:
             return self.ref(schema["$ref"])
         finally:
             self._typed.pop()
+
+    def _refined(self, schema: dict[Any, Any]) -> Validator[Any] | None:
+        """Return the set of a schema object refining one kind of scalar, or None for another.
+
+        It holds one ``type`` and one refinement of it beside annotations (`_REFINING`), so its
+        set is told by few values, and kept for the process by them. None is returned too for a
+        value no schema may hold and for one valgebra refuses: `_compile_object` words both.
+        """
+        named = schema.get("type", _UNTYPED)
+        if type(named) is not str or (readers := _REFINING.get(named)) is None:
+            return None
+        if self.assert_format is not False and "format" in schema:
+            return None
+        for keywords, reader in readers:
+            if not schema.keys() <= keywords:
+                continue
+            try:
+                built = reader(self, schema)
+            except ValueError:
+                return None
+            if built is not None:
+                self.compiled += 1
+                self._shaped[id(schema)] = schema
+            return built
+        return None
 
     def _parts(
         self, schema: object, among: frozenset[str] | None = None
@@ -5432,6 +5465,75 @@ _READS: Mapping[str, str | None] = {
 #: The shape each keyword's value has, or None for any, and its group, one lookup for the two.
 _KEYWORDS: Mapping[str, tuple[Callable[[object], bool] | None, str | None]] = {
     keyword: (_SHAPES.get(keyword), _READS.get(keyword, keyword)) for keyword in (*_SHAPES, *_READS)
+}
+
+
+#: The types of a length and of a bound a reader takes: any other is `_checked`'s to refuse, or
+#: `_count`'s to read.
+_LENGTHS_READ = frozenset({int, _Absent})
+_BOUNDS_READ = frozenset({int, float, _Absent})
+
+
+def _sized_string(_c: Compiler, s: dict[str, Any]) -> Validator[Any] | None:
+    least, most = s.get("minLength", _ABSENT), s.get("maxLength", _ABSENT)
+    return _strings_between(least, most) if {type(least), type(most)} <= _LENGTHS_READ else None
+
+
+@functools.lru_cache(maxsize=4096)
+def _strings_between(least: object, most: object) -> Validator[Any]:
+    """Return the strings between two lengths, either `_ABSENT`, kept as `_literal_set`."""
+    lengths = {"minLength": least, "maxLength": most}
+    held = {keyword: length for keyword, length in lengths.items() if length is not _ABSENT}
+    return Validator(_of_length(str, held, "minLength", "maxLength"))
+
+
+def _matched_string(c: Compiler, s: dict[str, Any]) -> Validator[Any] | None:
+    return search(s["pattern"], c.patterns) if type(s["pattern"]) is str else None
+
+
+def _listed_string(c: Compiler, s: dict[str, Any]) -> Validator[Any] | None:
+    listed = s["enum"] if "enum" in s else [s["const"]]
+    strings = isinstance(listed, list) and set(map(type, listed)) == {str}
+    return _strings_set(tuple(listed), c.patterns) if strings else None
+
+
+def _bounded_number(_c: Compiler, s: dict[str, Any]) -> Validator[Any] | None:
+    held = [s.get(keyword, _ABSENT) for keyword in _BOUNDS]
+    return _numbers_between(s["type"], *held) if _BOUNDS_READ.issuperset(map(type, held)) else None
+
+
+@functools.lru_cache(maxsize=4096)
+def _numbers_between(named: str, *held: Any) -> Validator[Any]:
+    """Return the numbers of a kind within the bounds of `_BOUNDS`, each `_ABSENT` or a number.
+
+    Two spellings of a bound are one key of the table, and one bound (`_bound`).
+    """
+    markers = [
+        marker(_bound(value))
+        for marker, value in zip(_BOUNDS.values(), held, strict=True)
+        if value is not _ABSENT
+    ]
+    return intersection(_number(*markers), KINDS[named])
+
+
+#: The key of `_REFINING` for a schema object with no ``type``, which none may name.
+_UNTYPED = ""
+#: What reads a schema object of one ``type``, or of none, and one refinement at once
+#: (`Compiler._refined`): the keywords such an object holds, and the reader of their values.
+_REFINING: Mapping[
+    str,
+    Sequence[tuple[frozenset[str], Callable[[Compiler, dict[str, Any]], Validator[Any] | None]]],
+] = {
+    _UNTYPED: tuple(
+        (_KIND_AND_FORMAT - {"type"} | {keyword}, _listed_string) for keyword in ("enum", "const")
+    ),
+    "string": (
+        (_KIND_AND_FORMAT | {"enum"}, _listed_string),
+        (_KIND_AND_FORMAT | {"minLength", "maxLength"}, _sized_string),
+        (_KIND_AND_FORMAT | {"pattern"}, _matched_string),
+        (_KIND_AND_FORMAT | {"const"}, _listed_string),
+    ),
+    **dict.fromkeys(("integer", "number"), ((_KIND_AND_FORMAT.union(_BOUNDS), _bounded_number),)),
 }
 
 

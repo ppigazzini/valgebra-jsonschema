@@ -6,6 +6,16 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.0.21] - 2026-12-27
+
+A release that decides most relations through a `format` a function reads, refutes an array inside the
+same array of unique items, and compiles the schemas a document holds most for less. Each count below is
+of instructions, read on CPython 3.15 beside 0.0.20, both on valgebra 0.0.45.
+
+- 330 schemas of JSONSchemaBench compile in 800 million, and 872 on 0.0.20; with their formats asserted in
+  806, and 861. Importing the package takes 226 million, and 217, most of the rise a collection of Python's
+  that falls inside it.
+
 ### Added
 
 - `Sampler` takes `assert_format`, as `compile_schema` does, and draws a `format` that asserts as one.
@@ -37,7 +47,8 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   value costs instructions: an array of unique objects of three required keys compiles in 255,000, and
   218,000 on 0.0.20; three strings under `items` of a string are checked in 6,600, and 5,900, a list of
   40 taking the same 600 more; and twelve strings under no `items` in 11,400, and 11,000. `uniqueItems`
-  beside a `type` alone compiles in 79,000, and 87,000.
+  beside a `type` alone compiles in 79,000, and 87,000, and `sarif-2.1.0.json`, which holds 97 of them, in
+  112 million, and 109.
 - A schema object of one `type` beside its lengths, its order bounds, a `pattern`, `items` or the keywords
   of an object, a count of its items or keys among them, and an `enum` or a `const` of strings, compiles
   in fewer instructions: a tool of three parameters in 159,000, and 267,000 on 0.0.20. So does a `type`
@@ -1149,7 +1160,8 @@ A release of the user guide, with no change to the compiler: every schema compil
   records. Of the containment test suite's 10890 questions, 7048 are proven, 3560 refuted,
   246 undecided and 36 refused.
 
-[Unreleased]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.20...HEAD
+[Unreleased]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.21...HEAD
+[0.0.21]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.20...v0.0.21
 [0.0.20]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.19...v0.0.20
 [0.0.19]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.18...v0.0.19
 [0.0.18]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.17...v0.0.18

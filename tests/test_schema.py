@@ -2949,6 +2949,48 @@ def test_a_keyword_outside_the_vocabularies_is_met_once_and_kept_as_an_annotatio
     assert built == compile_schema({"properties": bare})
 
 
+def test_a_reading_at_once_is_asked_of_the_objects_it_may_read(monkeypatch):
+    asked = []
+    for reading in ("_refined", "_contained"):
+        kept = getattr(Compiler, reading)
+        monkeypatch.setattr(
+            Compiler,
+            reading,
+            lambda self, schema, named, kept=kept: (
+                asked.append(schema) or kept(self, schema, named)
+            ),
+        )
+    text, null = {"type": "string"}, {"type": "null"}
+    several = {"a": {"anyOf": [text, null]}, "b": {"allOf": [text, {"not": null}]}, "c": {}}
+    several |= {"d": {"type": ["string", "null"], "maxLength": 1}, "e": {"minLength": 1}}
+    compile_schema({"properties": several})
+    assert asked == []
+    told = {"a": {"enum": ["x"]}, "b": {"const": "x"}, "c": {"type": "array", "items": text}}
+    compile_schema({"properties": told})
+    assert asked == list(told.values())
+
+
+def test_the_first_refinement_an_object_holds_tells_the_one_reader_asked(monkeypatch):
+    asked = []
+    row = [
+        (keyword, keywords, lambda *_, keyword=keyword: asked.append(keyword))
+        for keyword, keywords, _ in schema_module._REFINING["string"]
+    ]
+    monkeypatch.setitem(schema_module._REFINING, "string", row)
+    told = {"enum": ["a"], "minLength": 1, "maxLength": 2, "pattern": "a", "const": "a"}
+    for keyword, value in told.items():
+        compile_schema({"properties": {"a": {"type": "string", keyword: value}}})
+    assert asked == list(told)
+    # Every annotation at once leaves it the one refinement it is.
+    beside = dict.fromkeys(schema_module._KIND_AND_FORMAT, "s") | {"type": "string"}
+    compile_schema({"properties": {"a": {**beside, "enum": ["a"]}}})
+    assert asked.pop() == "enum"
+    # Two refinements are read keyword by keyword, and no reader is asked.
+    compile_schema({"properties": {"a": {"type": "string", "enum": ["a"], "const": "a"}}})
+    compile_schema({"properties": {"a": {"type": "string", "minLength": 1, "pattern": "a"}}})
+    assert asked == list(told)
+
+
 def test_the_unknown_keywords_of_a_document_are_kept_in_one_set():
     # A copy for each would read a document of `n` such keywords in `n` squared.
     compiler = Compiler({"type": "string", "x-a": 1})

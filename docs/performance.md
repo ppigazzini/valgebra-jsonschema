@@ -116,9 +116,9 @@ meet.
 
 | Eight object branches of one or two keys | Instructions to compile | To check a value of the sixth |
 |---|---:|---:|
-| `anyOf`, a required `const` in each | 781,000 | 2,500 |
-| `oneOf`, a required `const` in each | 1,130,000 | 2,500 |
-| `oneOf`, a required key of its own in each | 2,097,000 | 6,600 |
+| `anyOf`, a required `const` in each | 760,000 | 2,500 |
+| `oneOf`, a required `const` in each | 1,102,000 | 2,500 |
+| `oneOf`, a required key of its own in each | 2,087,000 | 6,600 |
 
 Closing the objects tells them apart too, where no two name a key alike: `"additionalProperties":
 false` on eight objects of one optional key each is checked in 3,900 instructions.
@@ -282,7 +282,7 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
   as `x-order`, is an annotation wherever one document holds it, so a compile reads it as one from the
   second `type` it stands beside
   (`test_a_keyword_outside_the_vocabularies_is_met_once_and_kept_as_an_annotation`): twenty strings
-  holding one compile in 326,000 instructions, and 742,000 with each read whole.
+  holding one compile in 310,000 instructions, and 742,000 with each read whole.
 - **A scalar under one refinement is read at once.** A `type` beside its lengths, its order bounds or
   a `pattern`, and an `enum` or a `const` of strings, is told by few values, so its set is kept for the
   process by them, and the object that writes them passes no table of groups (`Compiler._refined`,
@@ -290,7 +290,11 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
   `test_a_refinement_no_schema_may_hold_is_refused_in_the_words_of_its_keyword`). A tool of three
   parameters, a string of one character or more, an integer between two bounds and a list of strings,
   compiles in 178,000 instructions, and 268,000 with each read a keyword at a time; an object of twenty
-  strings, each of one character or more, in 446,000, and 1,039,000.
+  strings, each of one character or more, in 446,000, and 1,039,000. The first keyword held that tells a
+  refinement names the one reader asked, and an object of none, as an `anyOf`, asks no reader
+  (`test_a_reading_at_once_is_asked_of_the_objects_it_may_read`,
+  `test_the_first_refinement_an_object_holds_tells_the_one_reader_asked`): twenty `anyOf` of a string
+  or `null` compile in 1,083,000 instructions, and 1,224,000 with each reader's keywords compared.
 - **An array or an object of one group is read with no table.** `items` beside `"type": "array"`, and
   `properties`, `required` and `additionalProperties` beside `"type": "object"`, are one group whose set
   lies inside the kind, so the set is the group's and no meet is asked for (`Compiler._contained`,

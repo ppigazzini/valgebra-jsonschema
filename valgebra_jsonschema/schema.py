@@ -415,13 +415,17 @@ def _implied(
     """
     if _IMPLYING.isdisjoint(schema):
         return parts
-    kinds = _type(c, schema)
     implied = not _INSIDE.get(typed, frozenset()).isdisjoint(schema) and (
         "patternProperties" not in schema or c.by_clauses
     )
-    if not implied and (listed := _listing(schema)) is not None:
-        implied = all(map(kinds.is_valid, listed))
-    return [part for part in parts if part is not kinds] if implied else parts
+    if not implied:
+        listed = _listing(schema)
+        if listed is None:
+            return parts
+    kinds = _type(c, schema)
+    if implied or all(map(kinds.is_valid, listed)):
+        return [part for part in parts if part is not kinds]
+    return parts
 
 
 def _body(parts: list[object]) -> Validator[Any]:
@@ -1079,7 +1083,7 @@ class Compiler:
             return _HOLDS_ALL if schema is True else _HOLDS_NONE
         if (kept := self._outlines.get((id(schema), base))) is not None:
             return kept
-        if schema.keys() <= self._beside_a_kind and isinstance(named := schema.get("type"), str):
+        if self._beside_a_kind.issuperset(schema) and isinstance(named := schema.get("type"), str):
             return _OF_KIND.get(named, _UNREAD)
         if len(schema) == 1 and hops and isinstance(named := schema.get("$ref"), str):
             return self.outline(*self._locate(named, base), hops - 1)
@@ -1648,25 +1652,31 @@ class Compiler:
         """
         if schema is self.root or len(self._typed) >= MAX_SCHEMA_DEPTH:
             return None
-        if schema.keys() <= (self._beside_a_kind if "type" in schema else self._beside_none):
-            if "type" not in schema:
-                built = JSON
-            elif type(named := schema["type"]) is str:
-                built = KINDS.get(named)
-            else:
-                built = _any_of_kinds(tuple(named)) if _is_type(named) else None
-            self.compiled += built is not None
-            return built
+        # None where no reader is asked, as for an `anyOf`, which none takes.
+        named = None
+        if "type" in schema:
+            named = schema["type"]
+            if self._beside_a_kind.issuperset(schema):
+                if type(named) is str:
+                    built = KINDS.get(named)
+                else:
+                    built = _any_of_kinds(tuple(named)) if _is_type(named) else None
+                self.compiled += built is not None
+                return built
+        elif self._beside_none.issuperset(schema):
+            self.compiled += 1
+            return JSON
+        elif "enum" in schema or "const" in schema:
+            named = _UNTYPED
         if len(self._bases) == 1:
             return None
         if "$ref" not in schema:
-            named = schema.get("type", _UNTYPED)
             if type(named) is not str or (self.assert_format is not False and "format" in schema):
                 return None
             read = self._refined if named not in _CONTAINING else self._contained
             return read(schema, named)
         if (
-            not schema.keys() <= _REFERENCE_ALONE
+            not _REFERENCE_ALONE.issuperset(schema)
             or self._dynamic_scope
             or not isinstance(schema["$ref"], str)
         ):
@@ -1689,7 +1699,7 @@ class Compiler:
         compile starts at enters.
         """
         keywords, shapes, reader = _CONTAINING[named]
-        if self._dynamic_scope or not schema.keys() <= keywords:
+        if self._dynamic_scope or not keywords.issuperset(schema):
             return None
         for keyword, shape in shapes:
             if keyword in schema and not shape(schema[keyword]):
@@ -1714,9 +1724,12 @@ class Compiler:
         returned too for a value no schema may hold and for one valgebra refuses:
         `_compile_object` words both.
         """
-        for keywords, reader in _REFINING.get(named, ()):
-            if not schema.keys() <= keywords:
+        for keyword, keywords, reader in _REFINING.get(named, ()):
+            # The first one held decides: no object of two refinements is read here.
+            if keyword not in schema:
                 continue
+            if not keywords.issuperset(schema):
+                return None
             try:
                 built = reader(self, schema)
             except ValueError:
@@ -1816,8 +1829,10 @@ class Compiler:
             # schema's nesting keeps this walk inside Python's.
             msg = f"the schema nests past {MAX_SCHEMA_DEPTH} levels, valgebra's depth limit"
             raise Unsupported(msg)
-        named = schema.get("type")
-        own = _NAMED_ALONE[named] if isinstance(named, str) else frozenset(named or ()) or None
+        own = None
+        if "type" in schema:
+            named = schema["type"]
+            own = _NAMED_ALONE[named] if isinstance(named, str) else frozenset(named)
         parts: list[object] = []
         self._typed.append(among if own is None else own)
         self._escaped.append(False)
@@ -5578,21 +5593,34 @@ def _numbers_between(named: str, *held: Any) -> Validator[Any]:
 #: The key of `_REFINING` for a schema object with no ``type``, which none may name.
 _UNTYPED = ""
 #: What reads a schema object of one ``type``, or of none, and one refinement at once
-#: (`Compiler._refined`): the keywords such an object holds, and the reader of their values.
+#: (`Compiler._refined`): a keyword telling the refinement, the keywords an object of it holds,
+#: and the reader of their values.
 _REFINING: Mapping[
     str,
-    Sequence[tuple[frozenset[str], Callable[[Compiler, dict[str, Any]], Validator[Any] | None]]],
+    Sequence[
+        tuple[str, frozenset[str], Callable[[Compiler, dict[str, Any]], Validator[Any] | None]]
+    ],
 ] = {
-    _UNTYPED: tuple(
-        (_KIND_AND_FORMAT - {"type"} | {keyword}, _listed_string) for keyword in ("enum", "const")
-    ),
-    "string": (
-        (_KIND_AND_FORMAT | {"enum"}, _listed_string),
-        (_KIND_AND_FORMAT | {"minLength", "maxLength"}, _sized_string),
-        (_KIND_AND_FORMAT | {"pattern"}, _matched_string),
-        (_KIND_AND_FORMAT | {"const"}, _listed_string),
-    ),
-    **dict.fromkeys(("integer", "number"), ((_KIND_AND_FORMAT.union(_BOUNDS), _bounded_number),)),
+    named: [(keyword, beside.union(own), reader) for own, reader in refinements for keyword in own]
+    for named, beside, refinements in (
+        (
+            _UNTYPED,
+            _KIND_AND_FORMAT - {"type"},
+            ((("enum",), _listed_string), (("const",), _listed_string)),
+        ),
+        (
+            "string",
+            _KIND_AND_FORMAT,
+            (
+                (("enum",), _listed_string),
+                (("minLength", "maxLength"), _sized_string),
+                (("pattern",), _matched_string),
+                (("const",), _listed_string),
+            ),
+        ),
+        ("integer", _KIND_AND_FORMAT, ((tuple(_BOUNDS), _bounded_number),)),
+        ("number", _KIND_AND_FORMAT, ((tuple(_BOUNDS), _bounded_number),)),
+    )
 }
 
 

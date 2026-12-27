@@ -852,6 +852,7 @@ class Compiler:
         "_around",
         "_bases",
         "_beside_a_kind",
+        "_beside_none",
         "_bound",
         "_by_clauses",
         "_by_predicate",
@@ -934,8 +935,12 @@ class Compiler:
         #: Which ``format`` values assert, which draft 2020-12 leaves to the caller's request:
         #: every one, none, or the ones named, any other an annotation beside them.
         self.assert_format: bool | frozenset[str] = _asserting(assert_format)
-        #: The keywords a schema object may hold and be one kind whole (`_at_once`).
-        self._beside_a_kind = _KIND_AND_FORMAT if self.assert_format is False else _KIND_ALONE
+        #: The keywords a schema object may hold and be one kind whole, or every value
+        #: (`_at_once`): beside a ``type``, with each one outside the vocabularies a compile has
+        #: met, and read as an annotation (`_annotates`).
+        self._beside_none = self._beside_a_kind = (
+            _KIND_AND_FORMAT if self.assert_format is False else _KIND_ALONE
+        )
         self.opaque: set[str] = set()
         #: The schema's texts of each pattern compiled whole, and the strings of each ``const``
         #: and ``enum``, by the text valgebra was given for it, which a failure names; `reworded`
@@ -1643,7 +1648,7 @@ class Compiler:
         """
         if schema is self.root or len(self._typed) >= MAX_SCHEMA_DEPTH:
             return None
-        if schema.keys() <= self._beside_a_kind:
+        if schema.keys() <= (self._beside_a_kind if "type" in schema else self._beside_none):
             if "type" not in schema:
                 built = JSON
             elif type(named := schema["type"]) is str:
@@ -1861,16 +1866,19 @@ class Compiler:
                 if keyword in self.keywords:
                     parts.append(self._registered(keyword, schema.get(keyword)))
                     continue
-                if keyword in REFUSED and self._reads_recursion(keyword):
-                    raise Unsupported(_no_recursion(keyword, schema[keyword]))
-                if keyword == "additionalItems" and "prefixItems" in schema:
+                if keyword in REFUSED:
+                    if self._reads_recursion(keyword):
+                        raise Unsupported(_no_recursion(keyword, schema[keyword]))
+                elif keyword == "additionalItems" and "prefixItems" in schema:
                     # Beside an `items` that is one schema, or none, every draft ignores it. The
                     # author of one beside `prefixItems` meant the items past the prefix.
                     msg = (
                         "keyword 'additionalItems' beside 'prefixItems': draft 2020-12 has 'items'"
                     )
                     raise Unsupported(msg)
-                # An annotation, as `ignored_keywords` lists it.
+                else:
+                    # An annotation, as `ignored_keywords` lists it, wherever the document holds it.
+                    self._annotates(keyword)
                 continue
             if keyword == "$id" and self._inert(schema):
                 continue
@@ -1881,6 +1889,13 @@ class Compiler:
                 parts.insert(0, part)
             else:
                 parts.append(part)
+
+    def _annotates(self, keyword: str) -> None:
+        """Read ``keyword`` as an annotation beside every ``type`` from here on (`_at_once`)."""
+        if not isinstance(self._beside_a_kind, set):
+            # Copied by the first, since most documents hold none.
+            self._beside_a_kind = set(self._beside_a_kind)
+        self._beside_a_kind.add(keyword)
 
     def _reads_recursion(self, keyword: str) -> bool:
         """Return whether a recursion keyword not read here may mean something in the documents.

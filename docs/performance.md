@@ -278,7 +278,11 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
   the set kept for it and passes no table of groups (`Compiler._at_once`,
   `test_a_type_alone_is_the_set_kept_for_it`,
   `test_a_type_or_a_reference_alone_is_refused_as_beside_another_keyword`). The sample compiles in
-  742 million instructions, and 819 with every schema read whole.
+  742 million instructions, and 819 with every schema read whole. A keyword outside the vocabularies,
+  as `x-order`, is an annotation wherever one document holds it, so a compile reads it as one from the
+  second `type` it stands beside
+  (`test_a_keyword_outside_the_vocabularies_is_met_once_and_kept_as_an_annotation`): twenty strings
+  holding one compile in 326,000 instructions, and 742,000 with each read whole.
 - **A scalar under one refinement is read at once.** A `type` beside its lengths, its order bounds or
   a `pattern`, and an `enum` or a `const` of strings, is told by few values, so its set is kept for the
   process by them, and the object that writes them passes no table of groups (`Compiler._refined`,

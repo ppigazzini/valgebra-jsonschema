@@ -2926,6 +2926,67 @@ def test_a_reference_alone_is_read_without_the_keywords_around_it(monkeypatch):
     assert read == [root, target]
 
 
+def test_a_keyword_outside_the_vocabularies_is_met_once_and_kept_as_an_annotation(monkeypatch):
+    read = []
+    compile_object = Compiler._compile_object
+    monkeypatch.setattr(
+        Compiler,
+        "_compile_object",
+        lambda self, schema, *among: read.append(schema) or compile_object(self, schema, *among),
+    )
+    marked = {name: {"type": "string", "x-order": name} for name in "abc"}
+    told = {"d": {"x-order": 4, "type": ["integer", "null"]}}
+    # A keyword met elsewhere is another, and a keyword of a vocabulary is read all the same.
+    others = {
+        "f": {"type": "string", "x-new": 1},
+        "g": {"type": "string", "x-order": 1, "not": True},
+    }
+    root = {"properties": {**marked, **told, **others}}
+    built = compile_schema(root)
+    assert read == [root, marked["a"], others["f"], others["g"]]
+    plain = {name: {"type": "string"} for name in "abcf"}
+    bare = {**plain, "d": {"type": ["integer", "null"]}, "g": False}
+    assert built == compile_schema({"properties": bare})
+
+
+def test_the_unknown_keywords_of_a_document_are_kept_in_one_set():
+    # A copy for each would read a document of `n` such keywords in `n` squared.
+    compiler = Compiler({"type": "string", "x-a": 1})
+    compiler.compile(compiler.root)
+    kept = compiler._beside_a_kind
+    compiler.compile({"type": "string", "x-b": 1})
+    assert compiler._beside_a_kind is kept
+    assert kept == schema_module._KIND_AND_FORMAT | {"x-a", "x-b"}
+
+
+def test_a_branch_of_an_unknown_keyword_alone_is_the_set_it_is_where_first_met():
+    listed, marked = {"enum": ["", 1]}, {"x-mark": 1}
+    first = compile_schema({"oneOf": [listed, marked]})
+    again = compile_schema({"allOf": [marked, {"oneOf": [listed, marked]}]})
+    assert repr(again) == repr(first)
+
+
+def test_a_registered_keyword_is_read_in_each_schema_object_that_holds_it():
+    keywords = {"x-in": Keyword("number", lambda number, of: number in of)}
+    held = {name: {"type": "integer", "x-as": 0, "x-in": [n]} for n, name in enumerate("abc")}
+    s = compile_schema({"properties": held}, keywords=keywords)
+    assert s.is_valid({"a": 0, "b": 1, "c": 2})
+    assert not any(s.is_valid({name: 3}) for name in "abc")
+
+
+def test_a_recursion_keyword_an_older_document_leaves_unread_is_refused_beside_it():
+    older = {
+        "$schema": "https://json-schema.org/draft/2019-09/schema",
+        "properties": {"a": {"type": "string", "$recursiveAnchor": True}},
+    }
+    documents = {"http://example.com/older": older}
+    schema = {"allOf": [{"$ref": "http://example.com/older"}]}
+    assert not compile_schema(schema, documents=documents).is_valid({"a": 1})
+    beside = {"properties": {"b": {"type": "string", "$recursiveAnchor": True}}}
+    with pytest.raises(Unsupported, match=re.escape("'$recursiveAnchor' is not supported")):
+        compile_schema({**schema, **beside}, documents=documents)
+
+
 def test_a_branch_is_read_under_the_base_it_is_met_at():
     # One object under two resources, whose `$ref` names a schema of each.
     shared = {"oneOf": [{"$ref": "#/$defs/x", "maximum": 9}, {"type": "null"}]}

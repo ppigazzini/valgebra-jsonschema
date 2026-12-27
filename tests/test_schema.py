@@ -2987,7 +2987,7 @@ def test_the_first_refinement_an_object_holds_tells_the_one_reader_asked(monkeyp
     assert asked.pop() == "enum"
     # Two refinements are read keyword by keyword, and no reader is asked.
     compile_schema({"properties": {"a": {"type": "string", "enum": ["a"], "const": "a"}}})
-    compile_schema({"properties": {"a": {"type": "string", "minLength": 1, "pattern": "a"}}})
+    compile_schema({"properties": {"a": {"type": "string", "minLength": 1, "const": "a"}}})
     assert asked == list(told)
 
 
@@ -3192,7 +3192,8 @@ def test_one_refinement_of_a_scalar_is_read_at_once_and_kept(schema, value, othe
 @pytest.mark.parametrize(
     "schema",
     [
-        {"type": "string", "minLength": 1, "pattern": "a"},
+        {"type": "string", "minLength": 1.0, "pattern": "a"},
+        {"type": "string", "maxLength": None, "pattern": "a"},
         {"type": "string", "enum": ["a", "b"], "const": "a"},
         {"enum": ["a", "b"], "const": "a"},
         {"enum": ["a", 1]},
@@ -3210,6 +3211,20 @@ def test_a_schema_of_more_than_one_refinement_is_read_whole(schema):
     compiler = _inside(schema)
     assert compiler._at_once(schema) is None
     assert (compiler.compiled, compiler._shaped, compiler.patterns) == (0, {}, {})
+
+
+def test_a_pattern_under_lengths_is_read_at_once_as_it_is_read_whole():
+    for schema, held, refused in (
+        ({"type": "string", "minLength": 2, "maxLength": 3, "pattern": "^a"}, "ab", "a"),
+        ({"maxLength": 3, "pattern": "^a", "type": "string"}, "ab", "abcd"),
+    ):
+        compiler, slowly = _inside(schema), _inside(schema)
+        built = compiler._at_once(schema)
+        parts, met = slowly._compile_object(schema)
+        assert repr(built) == repr(schema_module._whole(parts, met=met))
+        assert (compiler.compiled, compiler.patterns) == (slowly.compiled, slowly.patterns)
+        whole = compile_schema({"items": schema})
+        assert (whole.is_valid([held]), whole.is_valid([refused])) == (True, False)
 
 
 def test_a_format_that_asserts_is_no_annotation_beside_a_refinement():
@@ -3256,6 +3271,10 @@ def test_a_refinement_no_schema_may_hold_is_refused_in_the_words_of_its_keyword(
         {"type": "object", "properties": {"a": {"enum": ["x"]}, "b?": True}, "required": ["b?"]},
         {"type": "object", "properties": {"a": {"minimum": 1}}, "additionalProperties": False},
         {"type": "object", "required": ["a", "b"], "additionalProperties": {"type": "null"}},
+        {"type": "array", "items": {"type": "string"}, "minItems": 1},
+        {"maxItems": 3, "minItems": 1, "items": {"type": "string"}, "type": "array"},
+        {"type": "object", "properties": {"a": {"minimum": 1}}, "minProperties": 1},
+        {"type": "object", "maxProperties": 2, "additionalProperties": {"type": "null"}},
     ],
 )
 def test_an_array_or_an_object_of_its_own_keywords_is_the_set_of_their_group(schema):
@@ -3272,7 +3291,8 @@ def test_an_array_or_an_object_of_its_own_keywords_is_the_set_of_their_group(sch
 @pytest.mark.parametrize(
     "schema",
     [
-        {"type": "array", "items": {}, "minItems": 1},
+        {"type": "array", "items": {}, "uniqueItems": True},
+        {"type": "array", "items": {}, "minItems": 1.0},
         {"type": "object", "patternProperties": {"a": True}},
         {"type": "object", "properties": {}, "$id": "x"},
         {"type": ["array"], "items": {}},
@@ -3282,6 +3302,24 @@ def test_a_container_of_another_group_s_keywords_is_read_whole(schema):
     compiler = _inside(schema)
     assert compiler._at_once(schema) is None
     assert (compiler.compiled, compiler._shaped) == (0, {})
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"type": "array", "minItems": 1},
+        {"type": "array", "minItems": 1, "items": True},
+        {"type": "array", "items": False, "maxItems": 1},
+        {"type": "object", "minProperties": 1, "required": ["a"]},
+        {"type": "object", "maxProperties": 1},
+    ],
+)
+def test_a_count_beside_nothing_compiled_is_read_whole_in_the_order_written(schema):
+    compiler, slowly = _inside(schema), _inside(schema)
+    assert compiler._at_once(schema) is None
+    assert (compiler.compiled, compiler._typed) == (0, [])
+    parts, met = slowly._compile_object(schema)
+    assert repr(compiler.compile(schema)) == repr(schema_module._whole(parts, met=met))
 
 
 def test_a_container_under_a_dynamic_scope_is_read_whole():
@@ -3298,6 +3336,8 @@ def test_a_container_under_a_dynamic_scope_is_read_whole():
         ({"type": "object", "properties": {"a": 1}}, "keyword 'properties' holds"),
         ({"type": "object", "required": ["a", "a"]}, "keyword 'required' holds"),
         ({"type": "object", "additionalProperties": None}, "keyword 'additionalProperties' holds"),
+        ({"type": "array", "items": {}, "minItems": None}, "minItems None is not a non-negative"),
+        ({"type": "object", "properties": {}, "maxProperties": -1}, "maxProperties -1 is not a"),
         ({"type": "array", "items": {}, "format": "date"}, None),
         ({"type": "array", "items": {}, "format": "none"}, "keyword 'format' holds 'none'"),
     ],
@@ -3313,13 +3353,14 @@ def test_a_container_s_keyword_no_schema_may_hold_is_refused_in_its_words(beside
 
 def test_a_container_valgebra_refuses_is_refused_as_past_its_limit(monkeypatch):
     schema = {"type": "array", "items": {}}
-    keywords, shapes, _ = schema_module._CONTAINING["array"]
+    keywords, shapes, _, *counting = schema_module._CONTAINING["array"]
     for refusal, words in (
         (ValueError("too large"), "^valgebra refuses the schema: too large$"),
         (Unsupported("a keyword"), "^a keyword$"),
     ):
         reader = unittest.mock.Mock(side_effect=refusal)
-        monkeypatch.setitem(schema_module._CONTAINING, "array", (keywords, shapes, reader))
+        row = (keywords, shapes, reader, *counting)
+        monkeypatch.setitem(schema_module._CONTAINING, "array", row)
         compiler = _inside(schema)
         with pytest.raises(Unsupported, match=words):
             compiler._at_once(schema)

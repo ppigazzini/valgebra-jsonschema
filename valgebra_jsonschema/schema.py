@@ -1692,29 +1692,36 @@ class Compiler:
     def _contained(self, schema: dict[Any, Any], named: str) -> Validator[Any] | None:
         """Return the set of an array or object of its kind's own keywords, or None for another.
 
-        It holds the ``type`` ``named`` and keywords of one group beside annotations
-        (`_CONTAINING`). The group's set lies inside the kind (`_implied`), so their meet is the
-        group's set (Frisch et al. 2008, §4.1). None is returned too for a value no schema may
-        hold, which `_compile_object` refuses, and under a dynamic scope, which the object a
-        compile starts at enters.
+        It holds the ``type`` ``named`` and keywords of one group beside annotations, and of the
+        group counting its items or keys (`_CONTAINING`), the smaller set. Each set lies inside
+        the kind (`_implied`), so their meet with it is theirs alone (Frisch et al. 2008, §4.1).
+        None is returned too for a value no schema may hold, which `_compile_object` refuses, and
+        under a dynamic scope, which the object a compile starts at enters.
         """
-        keywords, shapes, reader = _CONTAINING[named]
+        keywords, shapes, reader, counts, counter = _CONTAINING[named]
         if self._dynamic_scope or not keywords.issuperset(schema):
             return None
         for keyword, shape in shapes:
             if keyword in schema and not shape(schema[keyword]):
                 return None
-        self.compiled += 1
         self._shaped[id(schema)] = schema
         self._typed.append(_NAMED_ALONE[named])
+        before = self.compiled
         try:
-            return reader(self, schema)
+            built = reader(self, schema)
+            if not counts.isdisjoint(schema):
+                if self.compiled == before:
+                    # Neither set is the larger, and `_keywords` takes them as they are written.
+                    return None
+                built = intersection(built, counter(self, schema))
         except Unsupported:
             raise
         except ValueError as exc:
             raise _past_valgebras_limit(exc) from exc
         finally:
             self._typed.pop()
+        self.compiled += 1
+        return built
 
     def _refined(self, schema: dict[Any, Any], named: str) -> Validator[Any] | None:
         """Return the set of a schema object refining one kind of scalar, or None for another.
@@ -5525,20 +5532,37 @@ _KEYWORDS: Mapping[str, tuple[Callable[[object], bool] | None, str | None]] = {
 }
 
 
+#: Whether a count is one no reader refuses: any other is `_count`'s, in the order written.
+_is_read_count: Callable[[object], bool] = lambda v: type(v) is int and v in range(2**31)  # noqa: E731
 #: The keywords that beside the ``type`` of an array or of an object, and annotations, are one
-#: group (`Compiler._contained`), the shape of each one's value and the reader of the group.
+#: group (`Compiler._contained`), with the two counting its items or keys, the shape of each one's
+#: value, the reader of the group, the two and their reader.
 _CONTAINING: Mapping[
     str,
     tuple[
         frozenset[str],
         Sequence[tuple[str, Callable[[object], bool]]],
         Callable[[Compiler, dict[str, Any]], Validator[Any]],
+        frozenset[str],
+        Callable[[Compiler, dict[str, Any]], Validator[Any]],
     ],
 ] = {
-    named: (_KIND_AND_FORMAT.union(own), [(keyword, _SHAPES[keyword]) for keyword in own], reader)
-    for named, own, reader in (
-        ("array", ("items",), _items),
-        ("object", ("properties", "required", "additionalProperties"), _object),
+    named: (
+        _KIND_AND_FORMAT.union(own, counts),
+        [(keyword, _SHAPES.get(keyword, _is_read_count)) for keyword in (*own, *counts)],
+        reader,
+        frozenset(counts),
+        counter,
+    )
+    for named, own, reader, counts, counter in (
+        ("array", ("items",), _items, ("minItems", "maxItems"), _item_count),
+        (
+            "object",
+            ("properties", "required", "additionalProperties"),
+            _object,
+            ("minProperties", "maxProperties"),
+            _key_count,
+        ),
     )
 }
 
@@ -5562,7 +5586,10 @@ def _strings_between(least: object, most: object) -> Validator[Any]:
 
 
 def _matched_string(c: Compiler, s: dict[str, Any]) -> Validator[Any] | None:
-    return search(s["pattern"], c.patterns) if type(s["pattern"]) is str else None
+    lengths = {type(s[keyword]) for keyword in ("minLength", "maxLength") if keyword in s}
+    if type(s["pattern"]) is not str or not _LENGTHS_READ.issuperset(lengths):
+        return None
+    return Validator(_texts(c, s)) if lengths else search(s["pattern"], c.patterns)
 
 
 def _listed_string(c: Compiler, s: dict[str, Any]) -> Validator[Any] | None:
@@ -5601,25 +5628,33 @@ _REFINING: Mapping[
         tuple[str, frozenset[str], Callable[[Compiler, dict[str, Any]], Validator[Any] | None]]
     ],
 ] = {
-    named: [(keyword, beside.union(own), reader) for own, reader in refinements for keyword in own]
+    named: [
+        (keyword, beside.union(readers), reader)
+        for readers in refinements
+        for keyword, reader in readers.items()
+    ]
     for named, beside, refinements in (
         (
             _UNTYPED,
             _KIND_AND_FORMAT - {"type"},
-            ((("enum",), _listed_string), (("const",), _listed_string)),
+            ({"enum": _listed_string}, {"const": _listed_string}),
         ),
         (
             "string",
             _KIND_AND_FORMAT,
             (
-                (("enum",), _listed_string),
-                (("minLength", "maxLength"), _sized_string),
-                (("pattern",), _matched_string),
-                (("const",), _listed_string),
+                {"enum": _listed_string},
+                # A pattern's reader takes the lengths beside it, and theirs meets none.
+                {
+                    "pattern": _matched_string,
+                    "minLength": _sized_string,
+                    "maxLength": _sized_string,
+                },
+                {"const": _listed_string},
             ),
         ),
-        ("integer", _KIND_AND_FORMAT, ((tuple(_BOUNDS), _bounded_number),)),
-        ("number", _KIND_AND_FORMAT, ((tuple(_BOUNDS), _bounded_number),)),
+        ("integer", _KIND_AND_FORMAT, (dict.fromkeys(_BOUNDS, _bounded_number),)),
+        ("number", _KIND_AND_FORMAT, (dict.fromkeys(_BOUNDS, _bounded_number),)),
     )
 }
 

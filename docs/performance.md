@@ -297,10 +297,12 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
   or `null` compile in 1,083,000 instructions, and 1,224,000 with each reader's keywords compared.
 - **An array or an object of one group is read with no table.** `items` beside `"type": "array"`, and
   `properties`, `required` and `additionalProperties` beside `"type": "object"`, are one group whose set
-  lies inside the kind, so the set is the group's and no meet is asked for (`Compiler._contained`,
+  lies inside the kind, so the set is the group's and no meet is asked for, or the group's met with the
+  counts of its items or keys beside it (`Compiler._contained`,
   `test_an_array_or_an_object_of_its_own_keywords_is_the_set_of_their_group`). An object of twenty
   objects of two keys compiles in 1,570,000 instructions, and 1,906,000 read a keyword at a time; one of
-  twenty lists of strings in 717,000, and 1,046,000.
+  twenty lists of strings in 717,000, and 1,046,000; one of twenty under a `minItems` in 1,273,000, and
+  1,618,000.
 - **The text tells whether two branches of a `oneOf` meet.** A proof that two sets meet is the
   longest valgebra gives, and the schemas most often show it: one reads the kinds each branch
   admits, the keys it requires, the values it lists for a key, and which of seven small values,

@@ -145,7 +145,8 @@ class Sampler:
         n = self.rng.randint(low, high)
         text = "".join(self.rng.choice(_ALPHABET) for _ in range(n))
         if "pattern" in schema:
-            text = _from_pattern(schema["pattern"], self.rng) or text
+            drawn = _from_pattern(schema["pattern"], self.rng)
+            text = text if drawn is None else drawn
         return text
 
     def _array(self, schema: dict[str, Any], depth: int) -> list[Any]:

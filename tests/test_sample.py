@@ -275,6 +275,12 @@ def test_a_lazy_count_draws_as_the_greedy_one():
     assert sorted(drawn) == ["ababababc", "abababc", "ababc", "abc"]
 
 
+@pytest.mark.parametrize("pattern", ["^x{0}$", "^(?:x{0}|x{0})$"])
+def test_the_empty_string_a_pattern_draws_is_drawn_as_it_is(pattern):
+    # Read flat, and by the group reader: "" matches, and a text drawn in its place would not.
+    assert _drawn({"type": "string", "minLength": 0, "pattern": pattern}, tries=1) == [""]
+
+
 def test_a_word_boundary_in_a_group_is_read_as_nothing():
     assert _drawn({"type": "string", "pattern": r"^(?:\bfoo\b)$"}) == ["foo"]
 

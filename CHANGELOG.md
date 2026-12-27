@@ -20,6 +20,12 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 - A valid `email` is checked in 3,066 instructions, and 4,626 on 0.0.20: a string in the form most are
   written in is taken by a pattern, with no call of Python.
 
+### Fixed
+
+- `Sampler` proposes the empty string where a pattern draws it, as `^[a-z]*$` does one time in five. It
+  put a random text in its place, which the pattern mostly refuses: 145 more values are drawn from the
+  corpus.
+
 ## [0.0.20] - 2026-12-26
 
 A release that reads seven more formats, `uri` among them, and names a failure's keyword in more cases

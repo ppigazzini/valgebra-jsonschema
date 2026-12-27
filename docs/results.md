@@ -147,8 +147,8 @@ uv run python tools/edits.py --check docs/studies/edits.json
 
 Every sixth schema of the corpus above, edited once at one place: an optional property added, a
 requirement dropped, a string added to an `enum`, a `maxLength` or a `maximum` raised by one,
-`uniqueItems` asked of an array. Each edit asks whether the old schema lies inside the new and whether the new lies inside the old, what
-a release gate asks of a change. Every schema of the corpus holding a `format` read by
+`uniqueItems` asked of an array. Each edit asks whether the old schema lies inside the new and
+whether the new lies inside the old, what a release gate asks of a change. Every schema of the corpus holding a `format` read by
 [a function](compiler.md#format-on-request) is asked the same with its formats asserted, and with
 that format dropped, or changed into another of the ten, at one place. The same questions go to a
 second decision procedure, the `jsonschema-rs` package 0.67.0, as a check on each answer.

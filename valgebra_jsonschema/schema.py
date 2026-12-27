@@ -6092,6 +6092,25 @@ _READ_BY: Mapping[int | None, frozenset[str]] = {
 }
 #: The keywords drafts 7, 6 and 4 read in a schema object holding a ``$ref``.
 _READ_BESIDE_REF = ANNOTATIONS | {"$ref"}
+#: Every keyword that holds a schema in some draft.
+_HOLDING = _MAP | _LISTS | _ONE_IN_SOME
+#: A place in a document: the place around it and the token that leads from there, ``()`` the root.
+_Place: TypeAlias = "tuple[()] | tuple[_Place, str | int]"
+
+
+@functools.lru_cache(maxsize=64)
+def _read_with(draft: int | None, keywords: frozenset[str]) -> frozenset[str]:
+    """Return the keywords ``draft`` reads in a document whose caller registers ``keywords``."""
+    return _READ_BY[draft] | keywords
+
+
+def _pointer(place: _Place) -> str:
+    """Return the JSON Pointer (RFC 6901) from the root of a document to ``place``."""
+    tokens: list[str] = []
+    while place:
+        place, token = place
+        tokens.append(f"/{_escaped(str(token))}")
+    return "".join(reversed(tokens))
 
 
 def ignored_keywords(schema: object, keywords: Collection[str] = ()) -> list[tuple[str, str]]:
@@ -6113,35 +6132,43 @@ def ignored_keywords(schema: object, keywords: Collection[str] = ()) -> list[tup
     ``$defs`` or ``contentSchema`` that no reference names among them, in the draft it declares
     (`_declared`), and none below a keyword listed: a reference's target in OpenAPI's
     ``components`` is asked by a call of its own, and so is a document supplied beside this one.
+
+    Most documents list no keyword, so a pointer is written for one listed alone, from the places
+    around it, and a schema object of known keywords that hold no schema is read by its names.
     """
     _check_nesting(schema)
-    read: dict[int | None, frozenset[str]] = {}
+    registered = frozenset(keywords)
     found: list[tuple[str, str]] = []
-    pending = [("", schema, older(schema))]
+    pending: list[tuple[_Place, object, int | None]] = [((), schema, older(schema))]
     while pending:
-        location, node, draft = pending.pop()
+        place, node, draft = pending.pop()
         if not isinstance(node, dict):
             continue
-        if "$schema" in node and location:
+        if "$schema" in node and place:
             draft = _declared(node, draft)
         idle = _IDLE_WITHOUT[draft]
-        known = read.get(draft) or read.setdefault(draft, _READ_BY[draft].union(keywords))
+        known = _read_with(draft, registered)
         if "$ref" in node and draft not in _SINCE_2019:
             # An annotation the caller names asserts, but beside such a `$ref`.
             known, idle = _READ_BESIDE_REF.difference(keywords) | {"$ref"}, {}
         elif draft and isinstance(node.get("items"), list):
             known |= {"additionalItems"}
-        inside: list[tuple[str, object, int | None]] = []
+        if _HOLDING.isdisjoint(node) and known.issuperset(node):
+            continue
+        inside: list[tuple[_Place, object, int | None]] = []
         for keyword, value in node.items():
-            at = f"{location}/{_escaped(keyword)}"
             if keyword not in known and idle.get(keyword) not in node:
-                found.append((keyword, at))
+                found.append((keyword, _pointer((place, keyword))))
+            elif keyword not in _HOLDING:
+                continue
             elif keyword in _MAP and isinstance(value, dict):
-                inside += [(f"{at}/{_escaped(name)}", sub, draft) for name, sub in value.items()]
+                at = (place, keyword)
+                inside += [((at, name), sub, draft) for name, sub in value.items()]
             elif isinstance(value, list) and (keyword in _LISTS or keyword == "items"):
-                inside += [(f"{at}/{i}", sub, draft) for i, sub in enumerate(value)]
+                at = (place, keyword)
+                inside += [((at, i), sub, draft) for i, sub in enumerate(value)]
             elif keyword in _ONE_IN_SOME and (keyword != "contentSchema" or draft in _SINCE_2019):
-                inside.append((at, value, draft))
+                inside.append(((place, keyword), value, draft))
         # The last pushed is read first: the keywords come in the document's order.
         pending += reversed(inside)
     return found

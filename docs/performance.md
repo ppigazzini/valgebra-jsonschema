@@ -405,6 +405,11 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
   its shape and to its group, so one lookup checks a keyword and names what reads it, and only a
   keyword outside the table is asked whether it is registered, refused or ignored (`_checked`,
   `test_what_reads_a_schema_names_each_group_once_and_no_annotation`).
+- **A location is written for a keyword listed alone.** `ignored_keywords` keeps each schema object
+  with the places around it, and few documents list a keyword, so few write a JSON Pointer
+  (`_pointer`). An object of known keywords that hold no schema, as most are, is told by two
+  comparisons of sets, in C. `sarif-2.1.0.json` is read in 8.6 million instructions, and 13.5 with a
+  pointer written for each keyword.
 - **The types of many values are one set.** `set(map(type, values)) <= {dict, bool}` runs in C and
   settles a list of schemas, where `isinstance` is a call for each; a subclass, which the set does
   not show, is asked one by one (`_each_is_schema`, `_LEAVES`). The sample compiles in 742 million

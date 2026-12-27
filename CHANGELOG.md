@@ -15,9 +15,9 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 ### Changed
 
 - A relation through a `format` read by a function is decided by two patterns the function stands
-  between, one whose every match is of the format and one that matches every string of it. Of 5,186
-  questions one-step edits of the corpus's schemas ask with their formats asserted, 3 are left
-  `undecided`, where 0.0.20 leaves 1,919. Each inclusion JSON Schema states between formats is proven:
+  between, one whose every match is of the format and one that matches every string of it. Of 5,912
+  questions one-step edits of the corpus's schemas ask with their formats asserted, 5 are left
+  `undecided`, where 0.0.20 leaves 2,060. Each inclusion JSON Schema states between formats is proven:
   a `uri` is an `iri` and a `uri-reference`, and each of these an `iri-reference`. No answer about a
   value moves, and `Compiler.opaque` names the ten formats as before.
 - A failure of one of the ten holds a pattern, and its code is `string_pattern_mismatch`, or
@@ -25,7 +25,6 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   `Compiler.reworded` words each as it does there, `a string of format 'uri'`.
 - A valid `email` is checked in 3,066 instructions, and 4,626 on 0.0.20: a string in the form most are
   written in is taken by a pattern, with no call of Python.
-
 - An array is refuted inside the same array of unique items by the first value its items' text says one
   may be, repeated: `"00"` under a `minLength` of 2, `"aa-0"` under `^[a-z]{2}-[0-9]+$`, an object of its
   required keys. Of 1,110 questions that asking `uniqueItems` of an array of the corpus poses, 4 are left
@@ -34,6 +33,8 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   `["", ""]` does on 0.0.20, and `Compiler.located` names `uniqueItems` for it. An array of unique
   objects of three required keys compiles in 518,000 instructions, and 356,000 on 0.0.20, and three
   unique strings are checked in 6,500, and 5,900; a list of 40 takes the same 650 more.
+- `ignored_keywords` lists the same keywords in fewer instructions: those of `sarif-2.1.0.json` in 8.6
+  million, and 13.5 on 0.0.20.
 
 ### Fixed
 

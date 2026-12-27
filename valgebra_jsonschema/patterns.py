@@ -6,17 +6,20 @@ the strings a pattern finds a match in, ``(?s:.*)(?:p)(?s:.*)``, or ``p`` alone 
 (`_found`), after `ecma` reads ``p`` by ECMA-262's grammar under the ``u`` flag and writes it back
 with nothing valgebra's engine reads otherwise. Two shapes of lookahead, which the engine holds
 none of, are read as the sets they denote. `words` writes the pattern that matches a list of
-strings and no other.
+strings and no other, and `first` reads the string that comes first among those a pattern finds a
+match in.
 
 The module reads the pattern language and nothing else: it knows no keyword, and the compiler
-reaches it through those two alone. A construct it cannot read with ECMA-262's meaning raises
-`Unsupported`, since one read in another dialect's sense would admit strings the schema refuses.
+reaches it through those three and `in_order` alone. A construct it cannot read with ECMA-262's
+meaning raises `Unsupported`, since one read in another dialect's sense would admit strings the
+schema refuses.
 """
 
 from __future__ import annotations
 
 import functools
 import itertools
+import math
 import re
 from collections.abc import Iterable, Mapping
 from typing import Annotated, Any, TypeAlias
@@ -536,3 +539,208 @@ def _tempered(pattern: str) -> list[str] | None:
     if any(_regex(ecma(a)).is_valid("") for a in bodies):
         return None
     return bodies
+
+
+#: The place of each ASCII character among them, the letters and digits before the others.
+_PLACES = {
+    ord(ch): place
+    for place, ch in enumerate(sorted(map(chr, range(128)), key=lambda ch: (not ch.isalnum(), ch)))
+}
+
+
+def in_order(text: str) -> tuple[int, str]:
+    """Return the place of ``text`` in one order over all strings, a shorter one before a longer.
+
+    Of two as long, the first character they differ by tells, an ASCII letter or digit before
+    any other character. A string before another stays before it with one text put at either end
+    of both, so the first string of a concatenation is that of its parts, one after the other.
+    """
+    return len(text), text.translate(_PLACES)
+
+
+#: The first character of the order, which stands for the strings before and after a match.
+_FIRST = "0"
+#: The most characters `first` writes, and the most it reads the strings of a pattern to.
+_WRITTEN, _READ = 256, 48
+#: What a pattern repeats, and its least and greatest count: a character, a group of
+#: alternatives, or None for a class no character is of.
+_Item: TypeAlias = "tuple[str | list[list[_Item]] | None, int, float]"
+
+
+@functools.lru_cache(maxsize=4096)
+def first(pattern: str, least: int = 0) -> str:
+    """Return a string no later in order than any of ``least`` characters ``pattern`` is found in.
+
+    It is the first of them (`in_order`) but where the pattern holds a word boundary, a lookaround
+    or an anchor inside a group, which are read as nothing and so refuse none, and where it is
+    past the bounds here or outside the dialect, where it is the first string of ``least``
+    characters, or the empty one.
+    """
+    floor = _FIRST * least if least <= _WRITTEN else ""
+    try:
+        branches = _alternatives([part for _, part in _tokens(pattern)][:-1])
+    except Unsupported:
+        return floor
+    shortest = _shortest(branches)
+    if shortest is None:
+        return floor
+    if len(shortest) >= least:
+        return shortest
+    for most in (min(least, _READ), min(2 * least, _READ), _READ):
+        held = _by_length(branches, most)
+        if found := [text for size, text in held.items() if size >= least]:
+            return min(found, key=in_order)
+    return floor
+
+
+def _alternatives(parts: list[str]) -> list[list[_Item]]:
+    """Return the alternatives of a whole pattern's tokens, each with what stands around a match."""
+    branches, start, depth = [], 0, 0
+    around: _Item = (_FIRST, 0, math.inf)
+    for at, part in enumerate([*parts, "|"]):
+        if part == "|" and depth == 0:
+            branch = parts[start:at]
+            read, _ = _group_from(branch, 0)
+            before = [] if branch[:1] == ["^"] else [around]
+            after = [] if branch[-1:] == ["$"] else [around]
+            branches.append([*before, *read[0], *after])
+            start = at + 1
+        depth += _opens(part) - (part == ")")
+    return branches
+
+
+def _group_from(parts: list[str], at: int) -> tuple[list[list[_Item]], int]:
+    """Return the alternatives from ``parts[at]`` to the end of their group, and where it ends."""
+    branches: list[list[_Item]] = [[]]
+    while at < len(parts):
+        part = parts[at]
+        at += 1
+        if part == ")":
+            break
+        if part == "|":
+            branches.append([])
+            continue
+        if part in _POSITIONS:
+            continue
+        atom: str | list[list[_Item]] | None
+        if _opens(part):
+            atom, at = _group_from(parts, at)
+            if part.startswith(("(?=", "(?!", "(?<=", "(?<!")):
+                atom = [[]]
+        else:
+            atom = _first_of(part)
+        low, high = 1, 1.0
+        if at < len(parts) and (count := _counted(parts[at])):
+            low, high = count
+            at += 1
+        branches[-1].append((atom, low, high))
+    return branches, at
+
+
+def _counted(part: str) -> tuple[int, float] | None:
+    """Return the least and the greatest count a quantifier asks for, None of any other token."""
+    if part[0] in "*+?":
+        return {"*": (0, math.inf), "+": (1, math.inf), "?": (0, 1)}[part[0]]
+    if (count := _QUANTIFIER.match(part)) is None:
+        return None
+    low = int(count[1])
+    return low, low if count[2] is None else int(count[3]) if count[3] else math.inf
+
+
+#: A code point, or a range of them, as `_ranges` writes one.
+_WRITTEN_RANGE = re.compile(r"\\x\{([0-9A-F]+)\}(?:-\\x\{([0-9A-F]+)\})?")
+
+
+@functools.lru_cache(maxsize=4096)
+def _first_of(part: str) -> str | None:
+    """Return the first character a token matches, None where it matches none.
+
+    A property escape is read as every character, since which are of one is the engine's to say.
+    """
+    if len(part) == 1:
+        return part
+    if "\\p" in part or "\\P" in part or part.startswith("(?s:"):
+        return _FIRST
+    ranges = tuple(
+        (int(low, 16), int(high or low, 16)) for low, high in _WRITTEN_RANGE.findall(part)
+    )
+    if part.startswith("[^"):
+        ranges = _complement(tuple(sorted(ranges))) if ranges else ()
+    points = [
+        max(low, start)
+        for start, end in _ALNUM
+        for low, high in ranges
+        if low <= end and high >= start
+    ]
+    points = points or [low for low, _ in ranges]
+    return min(map(chr, points), key=in_order, default=None)
+
+
+#: The ASCII digits and letters.
+_ALNUM = ((0x30, 0x39), (0x41, 0x5A), (0x61, 0x7A))
+
+
+def _shortest(branches: list[list[_Item]]) -> str | None:
+    """Return the first string of ``branches``, None where they hold none of `_WRITTEN` or less."""
+    held = [text for branch in branches if (text := _shortest_of(branch)) is not None]
+    return min(held, key=in_order, default=None)
+
+
+def _shortest_of(branch: list[_Item]) -> str | None:
+    out = ""
+    for atom, low, _ in branch:
+        if low == 0:
+            continue
+        text = _shortest(atom) if isinstance(atom, list) else atom
+        if text is None or len(out) + len(text) * low > _WRITTEN:
+            return None
+        out += text * low
+    return out
+
+
+def _by_length(branches: list[list[_Item]], most: int) -> dict[int, str]:
+    """Return the first string of each length ``branches`` hold strings of, to ``most``."""
+    out: dict[int, str] = {}
+    for branch in branches:
+        texts = {0: ""}
+        for atom, low, high in branch:
+            if isinstance(atom, list):
+                one = _by_length(atom, most)
+            else:
+                one = {} if atom is None else {1: atom}
+            texts = _joined(texts, _repeated(one, low, high, most), most)
+        out = _merged(out, texts)
+    return out
+
+
+def _joined(before: dict[int, str], after: dict[int, str], most: int) -> dict[int, str]:
+    out: dict[int, str] = {}
+    for (m, one), (n, other) in itertools.product(before.items(), after.items()):
+        if m + n <= most:
+            out = _merged(out, {m + n: one + other})
+    return out
+
+
+def _merged(one: dict[int, str], other: dict[int, str]) -> dict[int, str]:
+    out = dict(one)
+    for size, text in other.items():
+        out[size] = min(out.get(size, text), text, key=in_order)
+    return out
+
+
+def _repeated(one: dict[int, str], low: int, high: float, most: int) -> dict[int, str]:
+    """Return the first string of each length some count of ``one`` from ``low`` to ``high`` is."""
+    held = {0: ""}
+    for _ in range(low):
+        longer = _joined(held, one, most)
+        if longer == held:
+            break
+        held = longer
+    more = high - low
+    once_more = _merged(one, {0: ""})
+    while more > 0:
+        longer = _joined(held, once_more, most)
+        if longer == held:
+            break
+        held, more = longer, more - 1
+    return held

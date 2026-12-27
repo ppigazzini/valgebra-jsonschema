@@ -26,6 +26,15 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 - A valid `email` is checked in 3,066 instructions, and 4,626 on 0.0.20: a string in the form most are
   written in is taken by a pattern, with no call of Python.
 
+- An array is refuted inside the same array of unique items by the first value its items' text says one
+  may be, repeated: `"00"` under a `minLength` of 2, `"aa-0"` under `^[a-z]{2}-[0-9]+$`, an object of its
+  required keys. Of 1,110 questions that asking `uniqueItems` of an array of the corpus poses, 4 are left
+  `undecided`, where 0.0.20 leaves 251 and refutes a repeat of `0`, `""`, `[]` or `{}` alone. No answer
+  about a value moves. A refused list that repeats this value alone fails with `unexpected_match`, as
+  `["", ""]` does on 0.0.20, and `Compiler.located` names `uniqueItems` for it. An array of unique
+  objects of three required keys compiles in 518,000 instructions, and 356,000 on 0.0.20, and three
+  unique strings are checked in 6,500, and 5,900; a list of 40 takes the same 650 more.
+
 ### Fixed
 
 - `Sampler` proposes the empty string where a pattern draws it, as `^[a-z]*$` does one time in five. It

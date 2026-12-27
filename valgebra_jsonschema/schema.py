@@ -81,6 +81,7 @@ from valgebra_jsonschema._valgebra import (
 from valgebra_jsonschema.errors import Unsupported, UnsupportedDialect
 from valgebra_jsonschema.formats import (
     AROUND,
+    FIRST,
     INSIDE,
     INTEGER_FORMATS,
     LANGUAGES,
@@ -89,7 +90,7 @@ from valgebra_jsonschema.formats import (
     WIDER,
     written,
 )
-from valgebra_jsonschema.patterns import Written, search, words
+from valgebra_jsonschema.patterns import Written, first, in_order, search, words
 
 #: The floats ``json.loads`` returns for a JSON number: every float but NaN. RFC 8259 §6 has
 #: no NaN, which ``json.loads`` builds from the token ``NaN`` alone, and so a NaN is a value
@@ -614,6 +615,19 @@ _OF_A_KIND_HELD = {
     "null": _NULL,
     "boolean": _TRUE,
 }
+#: The sample of each kind that `_rank` puts first (`_OF_A_KIND`); ``false`` is where ``true`` is.
+_FIRST_HELD = {
+    "object": _NO_KEY,
+    "array": _NO_ITEM,
+    "string": _NO_TEXT,
+    "number": _ZERO,
+    "null": _NULL,
+    "boolean": _TRUE,
+}
+#: What `Compiler.first` returns where no value is; null is a value.
+_NO_VALUE = object()
+#: The most branches, required keys and items `Compiler.first` reads at one level.
+_SPLIT = 64
 #: How many references one outline follows (`Compiler.outline`).
 _HOPS = 4
 #: The keywords that may refuse a sample of any kind and that an outline does not read: it
@@ -713,10 +727,11 @@ class _Outline:
     as bits (`_NO_KEY`). ``listed`` holds the keys (`json_key`) of the values a ``const`` or an
     ``enum`` confines them to, or None. ``met`` holds the schema objects each value satisfies
     whole, with the base URI inside each, ``either`` the outlines of the branches of each `anyOf`
-    and `oneOf` among them, and ``tags`` what `Compiler.tag` read of a key.
+    and `oneOf` among them, ``tags`` what `Compiler.tag` read of a key, and ``firsts`` what
+    `Compiler.first` read of a kind.
     """
 
-    __slots__ = ("either", "kinds", "listed", "met", "samples", "tags")
+    __slots__ = ("either", "firsts", "kinds", "listed", "met", "samples", "tags")
 
     def __init__(
         self,
@@ -729,6 +744,7 @@ class _Outline:
         self.kinds, self.samples, self.listed, self.met = kinds, samples, listed, met
         self.either = either
         self.tags: dict[str, tuple[frozenset[str], frozenset[object] | None]] = {}
+        self.firsts: dict[tuple[str, int], Any] = {}
 
     def beside(self, other: _Outline) -> _Outline:
         """Return the outline of the values both hold."""
@@ -748,7 +764,8 @@ class _Outline:
         """Return the keys of the values these are among, where the text lists them, or None.
 
         A schema object lists them, and so does each of the branches it reads one of, and
-        ``null`` and ``boolean`` are kinds of one value and of two.
+        ``null`` and ``boolean`` are kinds of one value and of two. One the text refuses beside
+        them is left out (`may_hold`).
         """
         lists = [] if self.listed is None else [self.listed]
         if self.kinds <= _KEYS_OF_KIND.keys():
@@ -759,7 +776,18 @@ class _Outline:
                 lists.append(frozenset().union(*drawn))
         if not lists:
             return None
-        return frozenset(k for k in frozenset.intersection(*lists) if _kind_of(k) in self.kinds)
+        held = frozenset.intersection(*lists)
+        if not self.either and self.kinds.issuperset(map(_KIND_OF.get, set(map(type, held)))):
+            return held
+        return frozenset(filter(self.may_hold, held))
+
+    def may_hold(self, key: object) -> bool:
+        """Return False where the kinds and the lists of the text refuse the value ``key`` is of."""
+        return (
+            _kind_of(key) in self.kinds
+            and (self.listed is None or key in self.listed)
+            and all(any(branch.may_hold(key) for branch in branches) for branches in self.either)
+        )
 
 
 def _disjoint(sets: Sequence[AbstractSet[object]]) -> bool:
@@ -1101,6 +1129,99 @@ class Compiler:
             return held
         told = self.outline(schema.get("items", True), inside, hops - 1) if hops else _UNREAD
         return held | _ONE_ITEM if told.samples & _NO_KEY else held
+
+    def first(self, told: _Outline, kind: str, hops: int = _HOPS) -> Any:
+        """Return the key of a value of ``kind`` no later in order than any of ``told``'s is.
+
+        The key is `json_key`'s, the order `_rank`'s, and the value the first of theirs where they
+        hold it. A keyword not read here leaves the value one they may refuse. A value no later
+        than those of one set is no later than those the set shares with others, and of branches
+        it is the first of their firsts. ``hops`` bounds the branches and the values inside values
+        that are read. `_NO_VALUE` is returned where the text shows ``told`` to hold none of the
+        kind.
+        """
+        if told.samples & _FIRST_HELD[kind] or not hops:
+            return _OF_A_KIND[kind]
+        if (kind, hops) not in told.firsts:
+            told.firsts[kind, hops] = self._read_first(told, kind, hops)
+        return told.firsts[kind, hops]
+
+    def _read_first(self, told: _Outline, kind: str, hops: int) -> Any:
+        listed = told.drawn_from()
+        if listed is None and told.either and math.prod(map(len, told.either)) <= _SPLIT:
+            branches, *rest = told.either
+            whole = _Outline(told.kinds, 0, None, told.met, rest)
+            held = [whole.beside(branch) for branch in branches if kind in branch.kinds]
+            return _first_among(self.first(branch, kind, hops - 1) for branch in held)
+        bound = self._first_by(told.met, kind, hops - 1)
+        if listed is None or bound is _NO_VALUE:
+            return bound
+        keys = [key for key in listed if _kind_of(key) == kind]
+        if bound != _OF_A_KIND[kind]:
+            least = _rank(bound)
+            keys = [key for key in keys if _rank(key) >= least]
+        # A schema may list thousands of strings, and a shorter one is before the others.
+        texts = [key for key in keys if isinstance(key, str)]
+        shortest = min(map(len, texts), default=0)
+        keys = [text for text in texts if len(text) == shortest] or keys
+        return min(keys, key=_rank, default=_NO_VALUE)
+
+    def _first_by(self, met: Sequence[tuple[dict[str, Any], str]], kind: str, hops: int) -> Any:
+        """Return `first` of the values each schema object of ``met`` holds, by its keywords."""
+        schemas = [schema for schema, _ in met]
+        if kind == "string":
+            return self._first_text(schemas)
+        if kind == "number":
+            return _first_number(schemas)
+        if kind == "object":
+            return self._first_object(met, hops)
+        return self._first_array(met, hops) if kind == "array" else _OF_A_KIND[kind]
+
+    def _first_text(self, schemas: Sequence[dict[str, Any]]) -> str:
+        """Return the last of the strings each keyword of ``schemas`` holds no string before."""
+        least = max([0, *[int(schema["minLength"]) for schema in schemas if "minLength" in schema]])
+        text = first("", least)
+        for schema in schemas:
+            if "pattern" in schema:
+                text = max(text, first(schema["pattern"], least), key=in_order)
+            if "format" in schema and self.asserts(schema["format"]):
+                text = max(text, FIRST.get(schema["format"], ""), key=in_order)
+        return text
+
+    def _first_object(self, met: Sequence[tuple[dict[str, Any], str]], hops: int) -> Any:
+        """Return the keys each object of ``met`` requires, each with its first value."""
+        names = {name for schema, _ in met for name in schema.get("required", ())}
+        out = {}
+        for name in names if len(names) <= _SPLIT else ():
+            told = []
+            for schema, base in met:
+                if name in (fields := schema.get("properties", {})):
+                    told.append(self.outline(fields[name], base))
+                elif "patternProperties" not in schema and "additionalProperties" in schema:
+                    told.append(self.outline(schema["additionalProperties"], base))
+            out[name] = self._first_of(told, hops)
+        return _NO_VALUE if _NO_VALUE in out.values() else ("object", frozenset(out.items()))
+
+    def _first_array(self, met: Sequence[tuple[dict[str, Any], str]], hops: int) -> Any:
+        """Return as many items as each array of ``met`` asks for, each the first at its place."""
+        least = max((int(schema.get("minItems", 0)) for schema, _ in met), default=0)
+        out = []
+        for place in range(least if least <= _SPLIT else 0):
+            told = []
+            for schema, base in met:
+                placed = schema.get("prefixItems", ())
+                item = placed[place] if place < len(placed) else schema.get("items", True)
+                told.append(self.outline(item, base))
+            out.append(self._first_of(told, hops))
+        return _NO_VALUE if _NO_VALUE in out else ("array", tuple(out))
+
+    def _first_of(self, told: Sequence[_Outline], hops: int) -> Any:
+        """Return `first` of the values all of ``told`` hold, a kind's before the next kind's."""
+        shared = functools.reduce(_Outline.beside, told) if told else _HOLDS_ALL
+        for kind in sorted(shared.kinds):
+            if (key := self.first(shared, kind, hops)) is not _NO_VALUE:
+                return key
+        return _NO_VALUE
 
     def holds_none(self, schemas: Sequence[object]) -> bool:
         """Return whether the text of ``schemas`` proves that no value satisfies all of them.
@@ -4515,22 +4636,30 @@ def json_key(value: Any) -> object:
     return ("other", id(value))
 
 
-#: The value of each kind that `_rank` puts first, the one a list of the kind is known to repeat.
+#: How often `_first_number` halves its unit: a range narrower than the last holds none it reads.
+_HALVED = 64
+#: The key (`json_key`) of the value of each kind that `_rank` puts first: null, `false`, 0, the
+#: empty string, `[]` and `{}`.
 _OF_A_KIND: Mapping[str, object] = {
     "null": None,
-    "boolean": False,
+    "boolean": ("boolean", False),
     "number": 0,
     "string": "",
-    "array": [],
-    "object": {},
+    "array": ("array", ()),
+    "object": ("object", frozenset()),
 }
+#: The keys of `_OF_A_KIND`: the values repeated where an item may be any.
+_FIRST_OF_EACH = frozenset(_OF_A_KIND.values())
 
 
 def _unique_items(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
     if not s["uniqueItems"]:
         return JSON
     c.opaque.add("uniqueItems")
-    return c.guard("array", *_distinct_but(_repeating(c, s)))
+    repeating = _repeating(c, s)
+    # As large as a schema object or two, so it leads a `type` alone (`Compiler._keywords`).
+    c.compiled += 1
+    return c.guard("array", *_distinct_but(repeating))
 
 
 @functools.lru_cache(maxsize=4096)
@@ -4552,61 +4681,132 @@ def _repeating(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
 
     A set of lists is refuted to lie inside ``uniqueItems`` by a list it holds that repeats an
     item, and the predicate names none: leaving these out of the set is what names them, and
-    changes no member. One value of each kind an item may be of is repeated (`_OF_A_KIND`), or
-    one of each kind the items list values of. A list of a kind they refuse is outside the
-    schema without this, and each one left out is a part of the set that every relation reads,
-    and every ``oneOf`` around it.
+    changes no member. One value of each kind an item may be of is repeated, the first the text
+    says one may be (`Compiler.first`). A list of a kind they refuse is outside the schema without
+    this, and each one left out is a part of the set that every relation reads, and every
+    ``oneOf`` around it.
 
     The lists are read off the values `Compiler.outline` tells of and not off their spelling.
     Unique items drawn from one schema lie inside those drawn from a larger one (Habib et al.
     2021, Fig. 4), and a relation reads that where each list the larger leaves out is one the
-    smaller leaves out or refuses for an item.
+    smaller leaves out or refuses for an item. A value first among more is first among fewer, so
+    the two repeat one value or the smaller refuses the larger's.
     """
     told = c.outline(s.get("items", True), c.base)
+    if told is _HOLDS_ALL:
+        # Whatever a prefix holds, an item past it may be any value.
+        return _repeats(_FIRST_OF_EACH, None)
     if "prefixItems" in s:
         items = [told, *(c.outline(placed, c.base) for placed in s["prefixItems"])]
         told = _Outline(frozenset().union(*(item.kinds for item in items)), either=[items])
-    if listed := told.drawn_from():
-        return _repeating_one_of(listed)
-    return _twice_each(told.kinds or _EVERY_KIND)
+    firsts = frozenset([c.first(told, kind) for kind in told.kinds or _EVERY_KIND])
+    listed = told.drawn_from()
+    if listed and (len(listed) > _COUNTED or not _SCALARS.issuperset(map(_kind_of, listed))):
+        listed = None
+    return _repeats(firsts - {_NO_VALUE}, listed)
 
 
+def _first_among(keys: Iterable[Any]) -> Any:
+    """Return the key of ``keys`` first in order, `_NO_VALUE` where each is that."""
+    held = [key for key in keys if key is not _NO_VALUE]
+    return min(held, key=_rank, default=_NO_VALUE)
+
+
+def _first_number(schemas: Sequence[dict[str, Any]]) -> Any:
+    """Return the number `_rank` puts first in the bounds of ``schemas``, `_NO_VALUE` for none.
+
+    It is of the least denominator a number there has, a power of two as every float's is, and
+    nearest to 0 of those. An integral `multipleOf` is read, and any other leaves the number one
+    it may refuse.
+    """
+    least, most = (-math.inf, False), (math.inf, True)
+    for schema in schemas:
+        for keyword, beyond in (("minimum", False), ("exclusiveMinimum", True)):
+            if keyword in schema:
+                least = max(least, (schema[keyword], beyond))
+        for keyword, reached in (("maximum", True), ("exclusiveMaximum", False)):
+            if keyword in schema:
+                most = min(most, (schema[keyword], reached))
+    (low, beyond), (high, reached) = least, most
+    if low > high or (low == high and (beyond or not reached)):
+        return _NO_VALUE
+    if low < 0 < high:
+        return 0
+    sign = 1
+    if low < 0:
+        # Read the opposites of the numbers, each of them 0 or above.
+        sign, low, beyond, high, reached = -1, -high, not reached, -low, not beyond
+    if low == math.inf:
+        return 0
+    steps = [schema["multipleOf"] for schema in schemas if "multipleOf" in schema]
+    whole = [int(step) for step in steps if math.isfinite(step) and step == int(step)]
+    step = math.lcm(*whole)
+    near = Fraction(low)
+    for scale in (1 << halved for halved in range(1 if whole else _HALVED)):
+        count = -(-near * scale // step)
+        value = (count + (beyond and count * step == near * scale)) * step
+        if value < high * scale or (reached and value == high * scale):
+            return sign * (value if scale == 1 else value / scale)
+    return _NO_VALUE if whole else 0
+
+
+#: The kinds of a value that holds no other.
+_SCALARS = _EVERY_KIND - {"array", "object"}
 #: The most values ``items`` lists for the lists drawn from them to be counted, where each is a
 #: scalar. Each is written a second time, and few arrays of unique items are drawn from more.
 _COUNTED = 64
 
 
 @functools.lru_cache(maxsize=4096)
-def _repeating_one_of(listed: frozenset[object]) -> Validator[Any]:
-    """Return lists repeating a value of ``listed``, each given by its key (`json_key`).
+def _repeats(firsts: frozenset[object], listed: frozenset[object] | None) -> Validator[Any]:
+    """Return the lists that repeat one of ``firsts``, and those longer than ``listed`` is.
 
-    They are the pair of the first value of each kind (`_rank`), and, of ``k`` scalars, every
-    list of more than ``k`` of them, which holds one twice by the pigeonhole principle: no
-    array of three unique items is drawn from two strings, and a relation reads it. The first
-    value of a kind is the first of any fewer values it is one of, and a list of more than ``k``
-    of fewer than ``k`` is longer than they are many.
+    Each value is given by its key (`json_key`). The first are the lists of two items or more,
+    each the one value. The second are those of more than ``k`` items, each one of the ``k``
+    scalars listed, which hold one twice by the pigeonhole principle: no array of three unique
+    items is drawn from two strings, and a relation reads it. A list of more than ``k`` of fewer
+    than ``k`` is longer than they are many.
     """
-    keys = sorted(listed, key=_rank)
-    pairs = [_twice(_of_key(key)) for key in {_kind_of(k): k for k in reversed(keys)}.values()]
-    values = [_of_key(key) for key in keys]
-    if len(values) > _COUNTED or not _LEAVES.issuperset(map(type, values)):
-        return union(*pairs)
-    longer = intersection(each(_one_among(values)), Annotated[list[Any], MinLen(len(values) + 1)])
-    return union(*pairs, longer)
+    values = [_of_key(key) for key in firsts]
+    if len(values) == 1:
+        twice = each(_constant(values[0]), 2)
+    else:
+        # A list opening with none of the values is told by its first item, once for them all.
+        any_of = _one_among(values)
+        alike = union(*(each(_constant(value)) for value in values))
+        twice = intersection(Validator([any_of, any_of, anything, ...]), alike)
+    if not listed:
+        return twice
+    values = [_of_key(key) for key in sorted(listed, key=_rank)]
+    return union(twice, each(_one_among(values), len(values) + 1))
 
 
 def _rank(key: Any) -> tuple[Any, ...]:
     """Return the place of the values ``key`` is of in a total order, one for equal values.
 
-    The values of a kind stand together, zero, the empty and ``false`` before any other.
+    The values of a kind stand together, zero, the empty and ``false`` before any other. Each
+    set of them has a first: a number of a less denominator is before the others and one nearer
+    to 0 before those as fine, and an array, an object and a string before a larger one, objects
+    of as many keys in the order of their keys and then of their values.
     """
     kind, held = key if type(key) is tuple else (_kind_of(key), key)
     if kind == "number":
-        return (kind, abs(held), held)
+        if not math.isfinite(held):
+            return (kind, math.inf, held, held)
+        count, parts = held.as_integer_ratio()
+        return (kind, parts, abs(count), count)
+    if kind == "string":
+        return (kind, in_order(held))
     if kind == "array":
-        return (kind, [*map(_rank, held)])
+        return (kind, len(held), [*map(_rank, held)])
     if kind == "object":
-        return (kind, sorted((name, _rank(value)) for name, value in held))
+        names = sorted(held, key=lambda pair: in_order(pair[0]))
+        return (
+            kind,
+            len(held),
+            [in_order(name) for name, _ in names],
+            [_rank(v) for _, v in names],
+        )
     return (kind, held)
 
 
@@ -4618,16 +4818,6 @@ def _of_key(key: Any) -> Any:
     if kind == "array":
         return [*map(_of_key, held)]
     return {name: _of_key(value) for name, value in held} if kind == "object" else held
-
-
-@functools.cache
-def _twice_each(kinds: frozenset[str]) -> Validator[Any]:
-    """Return the list holding twice the value `_OF_A_KIND` names, for each of ``kinds``."""
-    return union(*(_twice(value) for kind, value in _OF_A_KIND.items() if kind in kinds))
-
-
-def _twice(value: object) -> Validator[Any]:
-    return fixed([_constant(value)] * 2)
 
 
 #: The longest list whose items are compared one by one before their keys are built.

@@ -245,10 +245,10 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
   `test_a_pattern_named_at_many_keys_is_translated_once`). A number's cache is typed, since `1`
   and `1.0` hash alike. JSONSchemaBench names 17,958 patterns, 2,369 of them distinct.
 - **A set a schema repeats is built once**: the lists that repeat an item, once for each kind of
-  item, and the whole of `uniqueItems`, once for each set of repeats (`_twice_each`,
+  item, and the whole of `uniqueItems`, once for each set of repeats (`_repeats`,
   `_distinct_but`,
   `test_the_set_of_unique_items_is_built_once_for_the_values_items_names`). `sarif-2.1.0.json`,
-  which holds 97 `uniqueItems`, compiles in 126 million instructions, and 130 with the second built
+  which holds 97 `uniqueItems`, compiles in 119 million instructions, and 122 with the second built
   each time.
 - **An `enum` of strings is one pattern of them**, which valgebra looks a value up in as it does in
   a table (`_strings_set`, `patterns.words`, `test_an_enum_of_strings_is_one_pattern_of_them`).
@@ -266,7 +266,7 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
   the set with the most nodes leads (`Compiler.all_of`, `Compiler.named`, `_patterns`,
   `test_the_largest_operand_is_handed_to_valgebra_first`). A compiled set's size is the count of
   schema objects in it, a reference counting as the set it names. The sample compiles in 742
-  million instructions, and 805 in the order written; `sarif-2.1.0.json` in 126, and 262.
+  million instructions, and 805 in the order written; `sarif-2.1.0.json` in 119, and 218.
 - **Equal sets are found by their size, then by their hash.** The patterns of equal value schemas
   are one set of keys. A set is compared only with those of its size, and where several are of one
   size a `dict` finds the equal ones: a hash reads a set once, and a comparison with each of the
@@ -340,8 +340,20 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
 - **A set beside a predicate holds only what its siblings admit.** Every relation and every `oneOf`
   around `uniqueItems` reads the repeated lists it leaves out, so it leaves out those of the kinds
   an item may be of (`_repeating`, `test_a_list_of_any_items_may_repeat_one` in
-  `tests/test_properties.py`). `sarif-2.1.0.json` compiles in 126 million instructions, and 188
+  `tests/test_properties.py`). `sarif-2.1.0.json` compiles in 119 million instructions, and 175
   with every kind left out.
+- **Values left out together are told by one item.** Where an item may be of several kinds, the lists
+  repeating a value of each stand behind one test of the first item, so a list opening with none of the
+  values is read once and not once a kind (`_repeats`,
+  `test_the_repeats_of_several_values_are_told_by_the_first_item_of_a_list`). Twelve strings are checked
+  in 11,400 instructions, and 13,700 with each kind's lists read. The set of `uniqueItems` leads a `type`
+  alone, and its values are kept where an item may be any
+  (`test_unique_items_are_handed_to_valgebra_before_a_type_and_after_larger_items`): the two compile in
+  79,000 instructions, and 108,000 with the set last and the values read off the text.
+- **A list is told by its length first.** A bound on a list stands on the list itself and not beside
+  it in a meet (`_valgebra.each`), so a list of one item is known to repeat none before its item is
+  read, and the set is one part and not two. `sarif-2.1.0.json` compiles in 119 million instructions,
+  and 122 with the bound beside the list.
 - **A reference is followed once.** Where one points from each base (`_locate`), which references a
   subtree holds (`test_a_chain_of_references_reads_each_subtree_once`), the root's draft, nesting
   and dialect (`test_a_root_compiled_again_as_a_target_is_read_once`), and the walk to a failure's
@@ -470,6 +482,9 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
 - **A memo of the shapes checked**, by the identity of each schema object and read by a fallback
   alone: 7% fewer instructions on `cloudformation.schema.json`, whose objects compile three times,
   and 1% more on the sample, whose objects compile once.
+- **The lists repeating one value written a place at a time**, `[c, c, c, ...]`, in place of a list of
+  two or more. Three strings are checked in 200 instructions fewer and three integers in 140 more, and
+  three questions of the [edits study](results.md) more are left undecided.
 - **Every set told from the others by its hash**, with no size read first. A hash reads the whole
   set, and one alone in its size needs none: `pyrseas-0.8.json`, whose patterns hold large objects,
   compiles in 1.1 ms more.

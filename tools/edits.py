@@ -6,8 +6,9 @@
 
 Every sixth schema of the corpus `tools/corpus.py` fetches is edited as its author would: a
 property added, a requirement dropped, a string added to an ``enum``, a ``maxLength`` or a
-``maximum`` raised by one, each at one place drawn among those the schema has. An edit asks two
-questions, whether the old schema lies inside the new and the new inside the old.
+``maximum`` raised by one, ``uniqueItems`` asked of an array, each at one place drawn among those
+the schema has. An edit asks two questions, whether the old schema lies inside the new and the new
+inside the old.
 
 Every schema of the corpus holding a format a function reads is asked with its formats asserted:
 the same edits, in one row, and that format dropped, which asks what one added does, or changed
@@ -43,7 +44,7 @@ from valgebra_jsonschema.schema import compile_schema, older, upgrade
 from valgebra_jsonschema.study import EditsRow, EditsStudy, dumps, load_edits
 
 SECOND = "jsonschema-rs"
-#: One schema in this many is edited: about 5,700 questions, and seconds to ask them.
+#: One schema in this many is edited: about 7,400 questions, and seconds to ask them.
 EVERY = 6
 #: Schemas the second is not asked about: its release takes over three minutes on this one's
 #: edits, in native code no alarm interrupts, where all the others take it seconds.
@@ -55,6 +56,7 @@ EDITS: tuple[str, ...] = (
     "enum widened",
     "maxLength raised",
     "maximum raised",
+    "uniqueItems added",
 )
 #: What a row counts of each edit above on a schema whose formats assert, and the edits of one.
 ASSERTED = "one of these, formats asserted"
@@ -81,6 +83,8 @@ def places(schema: object, at: tuple[str, ...] = ()) -> Iterator[tuple[str, tupl
     for keyword in ("maxLength", "maximum"):
         if type(schema.get(keyword)) is int:
             yield f"{keyword} raised", at
+    if schema.get("type") == "array" and not schema.get("uniqueItems"):
+        yield "uniqueItems added", at
     yield from places(schema.get("items"), (*at, "items"))
 
 
@@ -96,6 +100,8 @@ def edited(schema: dict[str, Any], edit: str, at: tuple[str, ...], rng: random.R
         place["required"].pop(rng.randrange(len(place["required"])))
     elif edit == "enum widened":
         place["enum"].append("a-new-value")
+    elif edit == "uniqueItems added":
+        place["uniqueItems"] = True
     elif edit == "format dropped":
         del place["format"]
     elif edit == "format changed":

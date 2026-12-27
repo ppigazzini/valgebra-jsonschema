@@ -137,17 +137,23 @@ two of its items can be equal (Habib et al. 2021, Fig. 4). The compiler applies 
 out of the predicate, as sets, lists that repeat an item, and valgebra's relation reads them. The
 first premise is decided where each list the larger schema leaves out is one the smaller leaves out
 or refuses for an item, so what is left out is read off the values an item may be and not off their
-spelling. Of each kind it is the pair of the first value in one order over JSON values, and a value
-that comes first among more comes first among fewer. Of `k` scalars it is every list longer than
+spelling. Of each kind they are the lists of two items or more, all the first value in one order over
+JSON values, and a value that comes first among more comes first among fewer. Each set of values has a
+first in that order: strings by their length and then their characters, numbers by their denominator
+and then their distance to 0, arrays and objects by how much they hold and then what. The first of a
+pattern is read off its text with no automaton, since a string before another stays before it with
+one text put at either end of both. A keyword bounds the first from below, and several bound it by
+the last of their bounds, so what the text says is the first value or one before it, which the items
+refuse: then the relation of an array to the same array of unique items is undecided, as for
+`{"allOf": [{"pattern": "^a"}, {"pattern": "b$"}]}`. Of `k` scalars they are every list longer than
 `k`, by the pigeonhole principle, and a list longer than the larger count is longer than the smaller.
-The values are those the text lists, one that a keyword beside them refuses among them, so a relation
-turning on such a value is undecided. The second premise is not read, and
+The second premise is not read, and
 `{"prefixItems": [{"const": 0}, {"const": 1}], "items": false}` is undecided against
 `{"uniqueItems": true}`. **[DEVIATION: unique-items-by-repeats]**
 
 IMPLEMENTED-BY: schema.py::_repeating
 
-HELD-BY: test_unique_items_drawn_from_one_schema_lie_inside_those_of_a_larger, test_unique_items_are_one_set_however_their_values_are_spelled, test_the_first_value_of_a_kind_is_first_among_fewer, test_unique_items_drawn_from_a_few_values_are_no_more_than_the_values
+HELD-BY: test_unique_items_drawn_from_one_schema_lie_inside_those_of_a_larger, test_unique_items_of_a_schema_lie_inside_those_of_one_around_it, test_an_array_that_may_repeat_an_item_is_outside_unique_items, test_a_string_first_among_some_is_first_with_one_text_put_beside_each, test_unique_items_are_one_set_however_their_values_are_spelled, test_the_first_value_of_a_kind_is_first_among_fewer, test_unique_items_drawn_from_a_few_values_are_no_more_than_the_values
 
 ## What is evaluated
 

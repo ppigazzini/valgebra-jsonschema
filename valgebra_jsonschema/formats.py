@@ -311,3 +311,25 @@ PREDICATES: Mapping[str, Callable[[str], bool]] = MappingProxyType(
 
 #: Every format read, whichever way.
 READ = frozenset(INTEGER_FORMATS) | frozenset(LANGUAGES) | frozenset(PREDICATES)
+
+#: The first string of each format in the order `patterns.in_order` puts strings in.
+FIRST: Mapping[str, str] = MappingProxyType(
+    {
+        "date": "0000-01-01",
+        "date-time": "0000-01-01T00:00:00Z",
+        "duration": "P0D",
+        "email": "0@0",
+        "hostname": "0",
+        "ipv4": "0.0.0.0",  # noqa: S104 - the first address, not one bound to
+        "ipv6": "::",
+        "iri": "A:",
+        "iri-reference": "",
+        "json-pointer": "",
+        "relative-json-pointer": "0",
+        "time": "00:00:00Z",
+        "uri": "A:",
+        "uri-reference": "",
+        "uri-template": "",
+        "uuid": "00000000-0000-0000-0000-000000000000",
+    }
+)

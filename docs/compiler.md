@@ -382,7 +382,7 @@ settles is decided:
 
 | keyword | inside, whatever the predicate says | outside |
 |---|---|---|
-| `uniqueItems` | a list of one item or none | a list holding one value twice, of each kind an item may be of: the first of the values the items list, whatever their order or spelling, or the kind's own, `0`, `""`, `[]`, `{}`, `false` or `null`; and a list drawn from the scalars the items list, 64 at most, longer than they are many |
+| `uniqueItems` | a list of one item or none | a list of two items or more, all one value, of each kind an item may be of the [first](#the-first-value-of-a-schema) its text says one may be; and a list drawn from the scalars the items list, 64 at most, longer than they are many |
 | `minContains` n | n items or more, each in the subschema | fewer than n items, or none of them in the subschema |
 | `maxContains` n | n items or fewer, or none of them in the subschema | more than n items, each in the subschema |
 | `multipleOf` a fraction `p/q` | a multiple of `p` | any other integral number, and `1/2q` |
@@ -398,6 +398,36 @@ settles is decided:
 | `minContains` past one, `maxContains` past zero | need counting |
 | `multipleOf` with a fractional step not in halves | `0.0075 % 0.0001` is not zero in binary floating point |
 | `oneOf`, and a `$ref` to a definition that does not reach itself, in a schema past valgebra's limit with keys read by predicate too | "exactly one" of two branches is their exclusive or, which no formula writes with each branch once, and a definition inlined at each use is written once per use: the union is met with a count of the branches that hold, and the reference checks the definition's own set |
+
+### The first value of a schema
+
+An array lies outside the same array of unique items where it holds a list that repeats an item, and
+a predicate names none. So the compiler reads one value of each kind the items may be off their text,
+and leaves the lists of two items or more that are all this value out of `uniqueItems` as a set, which
+changes no answer about a value. It is the first in one order, whatever the schema: the shortest string
+and among those as long an ASCII letter or digit before any other character, the number of the least
+denominator and nearest to 0, the array and the object that hold the least. Fewer items have the same
+first value or refuse it, so unique items of a schema stay inside those of a larger one.
+
+The keywords read are `type`, `const`, `enum`, `minLength`, `pattern`, a `format` that asserts, the four
+bounds of a number, an integral `multipleOf`, `required` with the values of its keys, `minItems` with its
+items, and `allOf`, `anyOf`, `oneOf` and `$ref` over any of these. Any other keyword, `not` among them,
+and two patterns beside each other may refuse the value read, and the relation is then `undecided`:
+
+```python
+from valgebra_jsonschema import compile_schema
+
+
+def repeats(items: dict) -> str:
+    array = {"type": "array", "items": items}
+    return compile_schema(array).relation_to(compile_schema({**array, "uniqueItems": True}))
+
+
+assert repeats({"type": "string", "pattern": "^[a-z]{2}-[0-9]+$"}) == "not_subset"  # "aa-0", twice
+assert repeats({"type": "integer", "exclusiveMinimum": 2, "multipleOf": 5}) == "not_subset"  # 5
+assert repeats({"type": "number", "minimum": 3, "maximum": 2}) == "subset"  # no item, no repeat
+assert repeats({"type": "string", "allOf": [{"pattern": "^a"}, {"pattern": "b$"}]}) == "undecided"
+```
 
 ## Refused, and ignored
 

@@ -17,7 +17,7 @@ from collections.abc import Callable, Sequence
 from itertools import combinations
 from typing import Annotated, Any, TypedDict
 
-from annotated_types import Len, Predicate
+from annotated_types import Len, MinLen, Predicate
 from valgebra import (
     MAX_SCHEMA_DEPTH,
     MAX_SCHEMA_NODES,
@@ -161,9 +161,14 @@ def _meets(a: Validator[Any], b: Validator[Any], asked: Asked) -> bool:
     return asked[key]
 
 
-def each(schema: object) -> Validator[Any]:
-    """Return the lists whose every element lies in ``schema``."""
-    return Validator(list[schema])  # ty: ignore[invalid-type-form]
+def each(schema: object, least: int = 0) -> Validator[Any]:
+    """Return the lists of ``least`` elements or more whose every element lies in ``schema``.
+
+    The bound stands on the list itself: valgebra reads the length of a list before its elements
+    there, and the elements first in a meet of the two.
+    """
+    lists = list[schema]  # ty: ignore[invalid-type-form]
+    return Validator(Annotated[lists, MinLen(least)] if least else lists)
 
 
 def fixed(parts: list[Validator[Any]]) -> Validator[Any]:

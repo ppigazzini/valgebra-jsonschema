@@ -42,7 +42,7 @@ from valgebra_jsonschema import (
     spellings,
 )
 from valgebra_jsonschema import schema as schema_module
-from valgebra_jsonschema._valgebra import Asked, _meets, has
+from valgebra_jsonschema._valgebra import Asked, _meets, each, has
 from valgebra_jsonschema.errors import Unsupported
 from valgebra_jsonschema.patterns import ecma
 from valgebra_jsonschema.schema import (
@@ -59,6 +59,7 @@ from valgebra_jsonschema.schema import (
     _of_key,
     _rank,
     _repeating,
+    _repeats,
     compile_schema,
     compile_with_fallbacks,
     constants,
@@ -2146,7 +2147,7 @@ def test_the_key_of_an_object_of_plain_values_asks_no_key_of_one(monkeypatch):
         ({"items": {"enum": [[], "x"]}}, ["x", []]),
         ({"items": {"anyOf": [{"const": "y"}, {"enum": ["x", None]}]}}, [None, "x"]),
         ({"items": {"anyOf": [{"const": "y"}, {"type": "null"}, False]}}, [None, "y"]),
-        ({"items": {"oneOf": [{"const": "y"}, {"type": "integer"}]}}, ["", 0]),
+        ({"items": {"oneOf": [{"const": "y"}, {"type": "integer"}]}}, ["y", 0]),
         ({"items": {"allOf": [{"enum": ["x", "y"]}, {"enum": ["y", "z"]}]}}, ["y"]),
         ({"items": {"type": "string", "pattern": "^(y|x)$"}}, ["x"]),
         ({"items": {"enum": ["y", "x"]}}, ["x"]),
@@ -2154,8 +2155,9 @@ def test_the_key_of_an_object_of_plain_values_asks_no_key_of_one(monkeypatch):
         ({"prefixItems": [{"type": "null"}], "items": {"type": "string"}}, ["", None]),
         ({"prefixItems": [{"const": "y"}, {"const": "x"}], "items": False}, ["x"]),
         ({"prefixItems": [{"const": "y"}]}, None),
-        ({"items": {"minimum": 1}}, None),
-        ({"items": {"enum": []}}, None),
+        ({"items": {"minimum": 1}}, ["", None, False, [], {}]),
+        ({"items": {"allOf": [{"enum": ["", "x", "y"]}, {"minLength": 1}]}}, ["x"]),
+        ({"items": {"enum": []}}, []),
         ({}, None),
     ],
 )
@@ -2168,6 +2170,31 @@ def test_unique_items_leaves_out_one_repeated_pair_of_each_kind_its_items_name(s
     expected = values[:6] if repeated is None else repeated
     assert sorted(pairs, key=repr) == sorted(expected, key=repr)
     assert not any(left_out.is_valid([v] * n) for v in values for n in (0, 1))
+
+
+@pytest.mark.parametrize("size", [0, 1, 2, 6])
+def test_the_repeats_of_several_values_are_told_by_the_first_item_of_a_list(size):
+    """The set is that of the lists of each value, and names the values once before them."""
+    values = ["", None, False, 0, [], {}]
+    left_out = _repeats(frozenset(map(json_key, values[:size])), None)
+    each_apart = union(*(each(compile_schema({"const": v}), 2) for v in values[:size]))
+    for count in range(4):
+        for held in itertools.product([*values, "x", 1], repeat=count):
+            assert left_out.is_valid([*held]) == each_apart.is_valid([*held]), held
+    assert left_out.relation_to(each_apart) == each_apart.relation_to(left_out) == "subset"
+
+
+def test_unique_items_are_handed_to_valgebra_before_a_type_and_after_larger_items():
+    compiler = Compiler({})
+    unique, kind = compiler._parts({"type": "array", "uniqueItems": True})[0]
+    assert (kind, unique == kind) == (compile_schema({"type": "array"}), False)
+    # The object and its unique items, and one more for `items`.
+    assert compiler.compiled == 2
+    items = {"items": {"type": "object", "properties": {"a": _STR}}, "uniqueItems": True}
+    first, *_ = compiler._parts({"type": "array", **items})[0]
+    assert isinstance(first, Validator)
+    assert [first.is_valid(v) for v in ([1], [{}, {}])] == [False, True]
+    assert compiler.compiled == 2 + 4
 
 
 @pytest.mark.parametrize(
@@ -2184,6 +2211,14 @@ def test_unique_items_leaves_out_one_repeated_pair_of_each_kind_its_items_name(s
         ({"$ref": "#/$defs/x", "anyOf": [{"enum": ["y", "z"]}, {"type": "null"}]}, 1),
         ({"anyOf": [{"$ref": "#/$defs/x"}, {"const": "z"}, {"type": "null"}]}, 4),
         ({"anyOf": [{"const": 0}, False]}, 1),
+        # `y` is of a kind the branches hold, and of neither branch.
+        (
+            {
+                "allOf": [{"enum": ["x", "y", 1]}],
+                "anyOf": [{"const": "x"}, {"type": "number"}],
+            },
+            2,
+        ),
         ({"enum": [f"v{n}" for n in range(64)]}, 64),
     ],
 )
@@ -5296,8 +5331,7 @@ class TestWhatAPredicateLeavesDecided:
             ({"type": "array", "items": {"type": "array"}}, _UNIQUE, "not_subset"),
             ({"type": "array", "items": {"type": "object"}}, _UNIQUE, "not_subset"),
             ({"maxItems": 1}, _UNIQUE, "subset"),
-            # Every such list repeats an item, and no set of a list's items says so.
-            ({"items": {"type": "boolean"}, "minItems": 3, "type": "array"}, _UNIQUE, "undecided"),
+            ({"items": {"type": "boolean"}, "minItems": 3, "type": "array"}, _UNIQUE, "not_subset"),
             ({"type": "integer"}, {"multipleOf": 0.1}, "subset"),
             ({"type": "integer"}, {"multipleOf": 1.5}, "not_subset"),
             ({"type": "integer", "multipleOf": 3}, {"multipleOf": 0.3}, "subset"),

@@ -22,24 +22,30 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   value moves, and `Compiler.opaque` names the ten formats as before.
 - A failure of one of the ten holds a pattern, and its code is `string_pattern_mismatch`, or
   `union_error` where the function alone refuses the text, where on 0.0.20 it is `predicate_failed`.
-  `Compiler.reworded` words each as it does there, `a string of format 'uri'`.
-- A valid `email` is checked in 3,066 instructions, and 4,626 on 0.0.20: a string in the form most are
-  written in is taken by a pattern, with no call of Python.
+  `Compiler.reworded` words each as it does there, `a string of format 'uri'`, in 9,400 instructions,
+  and 7,700 on 0.0.20, since the patterns are longer to read than the function's name.
+- A valid `email` under a key is checked in 2,800 instructions, and 4,400 on 0.0.20: a string in the form
+  most are written in is taken by a pattern, with no call of Python. A schema of one key that asserts one
+  of the ten compiles in 5% to 10% more, `email` in 129,000 instructions and `uri` in 135,000, where
+  0.0.20 takes 123,000.
 - An array is refuted inside the same array of unique items by the first value its items' text says one
   may be, repeated: `"00"` under a `minLength` of 2, `"aa-0"` under `^[a-z]{2}-[0-9]+$`, an object of its
   required keys. Of 1,110 questions that asking `uniqueItems` of an array of the corpus poses, 4 are left
   `undecided`, where 0.0.20 leaves 251 and refutes a repeat of `0`, `""`, `[]` or `{}` alone. No answer
   about a value moves. A refused list that repeats this value alone fails with `unexpected_match`, as
-  `["", ""]` does on 0.0.20, and `Compiler.located` names `uniqueItems` for it. An array of unique
-  objects of three required keys compiles in 518,000 instructions, and 356,000 on 0.0.20, and three
-  unique strings are checked in 6,500, and 5,900; a list of 40 takes the same 650 more.
+  `["", ""]` does on 0.0.20, and `Compiler.located` names `uniqueItems` for it. What finds the
+  value costs instructions: an array of unique objects of three required keys compiles in 255,000, and
+  218,000 on 0.0.20; three strings under `items` of a string are checked in 6,600, and 5,900, a list of
+  40 taking the same 600 more; and twelve strings under no `items` in 11,400, and 11,000. `uniqueItems`
+  beside a `type` alone compiles in 79,000, and 87,000.
 - A schema object of one `type` beside its lengths, its order bounds, a `pattern`, `items` or the keywords
-  of an object, a count of its items or keys among them, and an `enum` or a `const` of strings, compiles in fewer instructions: a tool of three
-  parameters in 161,000, and 268,000 on 0.0.20. So does a `type` beside a keyword outside the
-  vocabularies the document has held once: twenty strings under an `x-order` in 310,000, and 742,000.
+  of an object, a count of its items or keys among them, and an `enum` or a `const` of strings, compiles
+  in fewer instructions: a tool of three parameters in 159,000, and 267,000 on 0.0.20. So does a `type`
+  beside a keyword outside the vocabularies the document has held once: twenty strings under an `x-order`
+  in 332,000, and 615,000.
 - The least valgebra is 0.0.45, which decides more of what a schema compiles to here: of the 13,340
   questions one-step edits of the corpus ask, 7 are left `undecided`, and 10 on 0.0.44.
-- `ignored_keywords` lists the same keywords in fewer instructions: those of `sarif-2.1.0.json` in 8.6
+- `ignored_keywords` lists the same keywords in fewer instructions: those of `sarif-2.1.0.json` in 8.7
   million, and 13.5 on 0.0.20.
 
 ### Fixed

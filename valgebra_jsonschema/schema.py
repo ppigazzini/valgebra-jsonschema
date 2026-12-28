@@ -1658,17 +1658,7 @@ class Compiler:
             named = _formats_worded(named)
         if named == expected:
             return out
-        out["expected"] = named
-        message = out.get("message")
-        if isinstance(message, str):
-            span = f"expected {expected}, got "
-            # The span stands where the message first says "expected", but where the path says it.
-            at = message.find("expected ")
-            if not message.startswith(span, at):
-                at = message.find(span)
-            after = message[at + len(span) :]
-            if at >= 0 and span not in after:
-                out["message"] = f"{message[:at]}expected {named}, got {after}"
+        _expecting(out, expected, named)
         return out
 
     def _patterns_worded(self, expected: str) -> str:
@@ -3119,6 +3109,12 @@ class Compiler:
         any schema saw it, each valgebra's walk or parser reports, and a keyword read on the
         value again would name one that did not make it. Every other key is valgebra's.
 
+        A failure of ``uniqueItems`` is told by the first item equal to one before it, their two
+        places in ``repeated`` and at the end of the message: ``expected a list that repeats no
+        item, got ['a', 'b', 'a'], whose items 0 and 2 are equal``. Its code is
+        ``predicate_failed`` whichever value repeats, where valgebra's is of the part of the set
+        that refuses the list first.
+
         A failure of a union is located in the branch that makes it when checked alone, the first
         of them where several do. `failures` reads a whole refusal, which tells those apart and
         tells a conditional by the side it picks.
@@ -3218,6 +3214,9 @@ class Compiler:
             made = next(iter(self._refusing_around(sites)), None)
         if made is not None:
             failure["keyword"], failure["keywordLocation"] = made
+            if made[0] == "uniqueItems":
+                around = (site.value for site, _ in sites if f"{site.where}/uniqueItems" == made[1])
+                _repeat_told(failure, next(around))
             walked = self._walked(made[1])
             if walked[1] is not None:
                 failure["absoluteKeywordLocation"] = walked[1]
@@ -5203,6 +5202,45 @@ def json_key(value: Any) -> object:
         pairs = value.items() if plain else [(k, json_key(v)) for k, v in value.items()]
         return ("object", frozenset(pairs))
     return ("other", id(value))
+
+
+#: The sets valgebra names where a list repeats an item: the parts of a union, or a list left out.
+_REPEATING_NONE = frozenset({"not list", "list and length <= 1", "list and a passing uniqueItems"})
+
+
+def _repeat_told(failure: dict[str, object], items: Any) -> None:
+    """Tell a failure of ``uniqueItems`` by the first of ``items`` equal to one before it.
+
+    Where a union around the list holds other sets too, what valgebra expected stays, and the
+    places are told beside it. A value whose class refuses to be hashed has no key to tell.
+    """
+    firsts: dict[object, int] = {}
+    with contextlib.suppress(Exception):
+        keys = enumerate(map(json_key, items))
+        failure["repeated"] = first, at = next(
+            (first, at) for at, key in keys if (first := firsts.setdefault(key, at)) != at
+        )
+        expected, code = str(failure["expected"]), failure["code"]
+        parts = expected.removeprefix("one of: ").split(", ")
+        if code == "unexpected_match" or _REPEATING_NONE.issuperset(parts):
+            _expecting(failure, expected, "a list that repeats no item")
+            message = str(failure["message"]).removesuffix(f" [{code}]")
+            failure["code"] = "predicate_failed"
+            failure["message"] = (
+                f"{message}, whose items {first} and {at} are equal [predicate_failed]"
+            )
+
+
+def _expecting(failure: dict[str, object], expected: str, named: str) -> None:
+    """Name the set a failure expected ``named``, in its message where that says it once."""
+    failure["expected"] = named
+    message = failure.get("message")
+    if isinstance(message, str):
+        span = f"expected {expected}, got "
+        at = message.find(span)
+        after = message[at + len(span) :]
+        if at >= 0 and span not in after:
+            failure["message"] = f"{message[:at]}expected {named}, got {after}"
 
 
 #: How often `_first_number` halves its unit: a range narrower than the last holds none it reads.

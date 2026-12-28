@@ -8914,6 +8914,69 @@ def _told(schema: object, value: object, **limit: int) -> list[tuple[object, obj
     return [(one["path"], one.get("keywordLocation")) for one in found]
 
 
+class TestARepeatedItem:
+    """A failure of `uniqueItems` names the two places, whichever value repeats."""
+
+    @pytest.mark.parametrize(
+        ("schema", "value", "at", "told"),
+        [
+            (_UNIQUE_LIST, [1, 1], (), "[1, 1], whose items 0 and 1 are equal"),
+            (_UNIQUE_LIST, [1, 2, 1.0], (), "[1, 2, 1.0], whose items 0 and 2 are equal"),
+            (_UNIQUE_LIST, [True, 1, True], (), "[True, 1, True], whose items 0 and 2 are equal"),
+            (_UNIQUE_LIST, [3, 5, 5, 3], (), "[3, 5, 5, 3], whose items 1 and 2 are equal"),
+            (_UNIQUE, [{"a": 1}, {"a": 1.0}], (), "[{'a': 1}, {'a': 1.0}], whose items 0 and 1"),
+            # The first value of the items is left out of the set, and the second is not.
+            ({**_UNIQUE_LIST, "items": {"enum": ["l", "r"]}}, ["l", "l"], (), "['l', 'l'], whose"),
+            ({**_UNIQUE_LIST, "items": {"enum": ["l", "r"]}}, ["r", "r"], (), "['r', 'r'], whose"),
+            ({"properties": {"x": _UNIQUE_LIST}}, {"x": [3, 4, 3]}, ("x",), "[3, 4, 3], whose"),
+            ({"items": _UNIQUE}, [[], [0, 0]], (1,), "[0, 0], whose items 0 and 1 are equal"),
+        ],
+    )
+    def test_it_is_told_in_the_schema_s_words(self, schema, value, at, told):
+        compiler = Compiler(schema)
+        with pytest.raises(ValidationError) as refused:
+            compiler.compile(schema).validate(value)
+        (failure,) = compiler.failures(refused.value, value)
+        assert failure == compiler.located(refused.value.errors[0], value)
+        assert failure["keyword"] == "uniqueItems"
+        assert (failure["path"], failure["code"]) == (at, "predicate_failed")
+        assert failure["expected"] == "a list that repeats no item"
+        message = failure["message"]
+        assert isinstance(message, str)
+        assert f"expected a list that repeats no item, got {told}" in message
+        assert message.endswith(" are equal [predicate_failed]")
+        first, second = failure["repeated"]  # ty: ignore[not-iterable]
+        items = functools.reduce(operator.getitem, at, value)
+        assert first < second
+        assert json_key(items[first]) == json_key(items[second])
+        # Told again, it is told the same.
+        assert compiler.located(failure, value) == failure
+
+    def test_a_union_around_it_keeps_what_else_it_expects(self):
+        schema = {"if": {"type": "array"}, "then": _UNIQUE}
+        compiler = Compiler(schema)
+        with pytest.raises(ValidationError) as refused:
+            compiler.compile(schema).validate([1, 1])
+        reported = refused.value.errors[0]
+        located = compiler.located(reported, [1, 1])
+        assert located["repeated"] == (0, 1)
+        assert (located["message"], located["code"]) == (reported["message"], reported["code"])
+
+    def test_a_value_that_refuses_to_be_read_is_told_as_valgebra_tells_it(self):
+        class Unhashable(str):
+            __slots__ = ()
+            __hash__ = None
+
+        value = [Unhashable("a"), Unhashable("a")]
+        compiler = Compiler(_UNIQUE_LIST)
+        with pytest.raises(ValidationError) as refused:
+            compiler.compile(_UNIQUE_LIST).validate(value)
+        located = compiler.located(refused.value.errors[0], value)
+        assert located["keyword"] == "uniqueItems"
+        assert "repeated" not in located
+        assert located["message"] == refused.value.errors[0]["message"]
+
+
 class TestFailures:
     @pytest.mark.parametrize(
         ("value", "failing"),

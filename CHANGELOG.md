@@ -33,6 +33,9 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 - A `pattern` holds the binary properties of ECMA-262, `\p{Alphabetic}`, `\p{White_Space}` and 50 more, by
   either name of each. They read as Node 26 reads them on every character that Unicode 16.0 and 17.0 both
   assign, but the ones 17.0 moved, which the conformance ledger counts.
+- `Compiler.located` and `Compiler.failures` tell a repeated item: `expected a list that repeats no item, got
+  ['a', 'b', 'a'], whose items 0 and 2 are equal`, with the two places in `repeated`. The code is
+  `predicate_failed` whichever value repeats, and in 0.0.21 `unexpected_match` or `union_error` by the value.
 
 ### Fixed
 

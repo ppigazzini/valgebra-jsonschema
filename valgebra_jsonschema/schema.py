@@ -239,6 +239,9 @@ REFUSED = frozenset({"$recursiveRef", "$recursiveAnchor"})
 #: How a refusal of valgebra's own starts, which `compile_schema` reads.
 _PAST_VALGEBRAS_LIMIT = "valgebra refuses the schema"
 
+#: How valgebra's refusal of a fixpoint that holds itself in place starts.
+_UNGUARDED = "recursive schema is not contractive"
+
 
 class _DynamicScope(Exception):  # noqa: N818 - a signal inside the compiler, never raised past it
     """A ``$dynamicRef`` reads the dynamic scope: the compilation starts again keeping one."""
@@ -592,7 +595,7 @@ def _shared(
 
     Two validators are equal where their normal forms are, and equal ones denote one set.
     """
-    made = sets[0].is_valid if test is _in_it else test(lambda: sets, *beside)
+    made = test(lambda: sets, *beside)
     return _SHARED.setdefault((test, sets, beside), made)
 
 
@@ -616,12 +619,8 @@ def _built_once(read: Sequence[tuple[Validator[Any], Callable[[], Validator[Any]
 
 
 def _in_it(parts: _Sets) -> Callable[[Any], bool]:
-    """Return the test of a value in the one set given."""
-
-    def held(value: object) -> bool:
-        return parts()[0].is_valid(value)
-
-    return held
+    """Return the test of a value in the one set given: the set's own, which runs no Python."""
+    return parts()[0].is_valid
 
 
 class _Opened:
@@ -954,7 +953,6 @@ class Compiler:
         "_scoped",
         "_shaped",
         "_sizes",
-        "_subtree_references",
         "_typed",
         "_used",
         "_walking",
@@ -1045,9 +1043,6 @@ class Compiler:
         self._dynamic_in: dict[str, dict[str, tuple[object, str]]] = {}
         #: Whether each target reaches itself through references.
         self._recursive: dict[_Target, bool] = {}
-        #: What the references in a node's subtree name (`_named_under`), by the node and the
-        #: base URI around it, with the node held.
-        self._subtree_references: dict[_Target, tuple[object, _Named]] = {}
         #: What each reference names from a base URI, and the base around it (`_locate`): one
         #: schema for the whole compile, as the document compiled names its own URI before
         #: `_index` runs and after.
@@ -2112,9 +2107,7 @@ class Compiler:
         any other is compiled in place. Each fixpoint is a definition, and valgebra admits
         128 in one set, so the 200 `$defs` a generated schema may carry are compiled
         inline, not as 200 definitions. A ``dynamic`` reference names what `dynamic_target`
-        returns, and a target the dynamic scope chose is a fixpoint whether or not its
-        references reach it statically: a ``$dynamicRef`` the scope redirects may reach it
-        again.
+        returns, and it reaches itself where some scope may lead it back (`_named_under`).
 
         A set is kept for reuse only when it holds no placeholder of a fixpoint still being
         built: the placeholder stands for its fixpoint inside that fixpoint's builder alone,
@@ -2123,9 +2116,9 @@ class Compiler:
         target's own resource, as `_compile_object` enters it.
         """
         if dynamic:
-            (node, around), fixpoint = self.dynamic_target(reference)
+            node, around = self.dynamic_target(reference)
         else:
-            (node, around), fixpoint = self._locate(reference, self._bases[-1]), False
+            node, around = self._locate(reference, self._bases[-1])
         scope = self._entering(_within(around, node)) if self._dynamic_scope else ()
         target: _Key = ((id(node), around), scope)
         by_predicate = self.by_predicate
@@ -2145,7 +2138,7 @@ class Compiler:
             return built
         mark, before = len(self._used), self.compiled
         reads = self.by_clauses_read, self.by_predicate_read
-        if fixpoint or self._reaches_itself(node, around):
+        if self._reaches_itself(node, around):
             # A closure here would make each local it holds a cell, dearer to read on every call.
             build = functools.partial(self._compile_at, node, around)
             built = self._fixpoint(target, build, reference)
@@ -2169,7 +2162,9 @@ class Compiler:
     ) -> Validator[Any]:
         """Return the `valgebra.recursive` fixpoint of what ``build`` returns while ``key`` is open.
 
-        A refusal of valgebra's names the ``reference``, or the keyword ``key`` holds.
+        A refusal names the ``reference``, or the keyword ``key`` holds. One that reaches itself
+        with no step into the value between is refused, for checking it would not end (Attouche
+        et al. 2024, Def. 1). Draft 2020-12, section 9.4.1, leaves such a schema undefined.
         """
 
         def body(this: Validator[Any]) -> Validator[Any]:
@@ -2187,6 +2182,8 @@ class Compiler:
         except ValueError as exc:
             named = key[-1] if reference is None else f"$ref {reference!r}"
             msg = f"{_PAST_VALGEBRAS_LIMIT}: {named}: {exc}"
+            if str(exc).startswith(_UNGUARDED):
+                msg = f"{named} reaches itself at one instance, with no property or item between"
             raise Unsupported(msg) from exc
         finally:
             # Sets built around this fixpoint's placeholder mean nothing once it closes.
@@ -2200,17 +2197,16 @@ class Compiler:
     def _checked_at(self, schema: object, base: str, kept: _Built | None) -> Validator[Any]:
         """Return the values of ``schema``, under ``base``, as a predicate over its own set.
 
-        ``kept`` is that set where a compile before this one built it (`replace`).
+        ``kept`` is that set where a compile before this one built it (`replace`). It holds no
+        placeholder of a fixpoint being built, which a target naming its way back to one is.
         """
         self.opaque.add("$ref")
-        if kept is not None:
+        if kept is None:
+            built = self._compile_at(schema, base)
+        else:
+            built = kept[1]
             self.compiled += kept[2]
-            return intersection(JSON, opaque(object, _shared(_in_it, (kept[1],), ())))
-        self._bases.append(base)
-        try:
-            return intersection(JSON, opaque(object, self.shared(_in_it, [schema])))
-        finally:
-            self._bases.pop()
+        return intersection(JSON, opaque(object, _shared(_in_it, (built,), ())))
 
     def _entering(self, uri: str) -> _Scope:
         """Return the dynamic scope with the resource at ``uri`` entered.
@@ -2231,10 +2227,8 @@ class Compiler:
                 added.append((name, (id(node), around)))
         return tuple(sorted((*scope, *added)))
 
-    def dynamic_target(
-        self, reference: str, base: str | None = None
-    ) -> tuple[tuple[object, str], bool]:
-        """Return the schema a ``$dynamicRef`` names, and whether the dynamic scope chose it.
+    def dynamic_target(self, reference: str, base: str | None = None) -> tuple[object, str]:
+        """Return the schema a ``$dynamicRef`` names, with the base URI around it.
 
         It resolves as ``$ref`` does, and where that target sets a ``$dynamicAnchor`` of the
         fragment's name, the scope's binding of the name replaces it (draft 2020-12, section
@@ -2246,14 +2240,14 @@ class Compiler:
         node, around = self._locate(reference, self._bases[-1] if base is None else base)
         name = unquote(reference.partition("#")[2])
         if not (isinstance(node, dict) and node.get("$dynamicAnchor") == name):
-            return (node, around), False
+            return node, around
         if self.dynamic_anchors(name) <= 1 or not (name or reference == "#"):
-            return (node, around), False
+            return node, around
         if not self._dynamic_scope:
             raise _DynamicScope
         binding = dict(self._scope[-1]).get(name)
         if binding is None:
-            return (node, around), False
+            return node, around
         bound, outside = self._bound[binding]
         if (_within(outside, bound), name) in self._claimed_twice:
             msg = (
@@ -2261,7 +2255,7 @@ class Compiler:
                 "resource set"
             )
             raise Unsupported(msg)
-        return (bound, outside), True
+        return bound, outside
 
     def _compile_at(self, schema: object, base: str) -> Validator[Any]:
         """Return the set ``schema`` compiles to where ``base`` is the base URI around it."""
@@ -2391,7 +2385,7 @@ class Compiler:
         key, every = (id(node), base), self._held_open.edges
         if (kept := every.get(key)) is None:
             edges = []
-            for reference, around in _references(node, base):
+            for _, reference, around in _references(node, base):
                 with contextlib.suppress(Unsupported):
                     self._locate(reference, around)
                     edges.append((reference, around))
@@ -2688,7 +2682,7 @@ class Compiler:
         if not isinstance(reference, str):
             return [_NOTHING]
         if dynamic:
-            (node, around), _ = self.dynamic_target(reference, here)
+            node, around = self.dynamic_target(reference, here)
         else:
             node, around = self._locate(reference, here)
         target = (id(node), around)
@@ -2720,37 +2714,68 @@ class Compiler:
     def _reaches_itself(self, node: object, around: str) -> bool:
         """Return whether a reference inside ``node`` leads back to it, through any others.
 
-        Every ``$ref`` string in a subtree counts, at any depth, so a target inside a
-        subtree a reference names is reached too. A string that only looks like a
-        reference, inside an `enum`, makes a target recursive that is not: the fixpoint
-        it then gets denotes the same set.
+        Every reference string in a subtree counts, at any depth, so a target inside a subtree a
+        reference names is reached too. A string that only looks like a reference, inside an
+        `enum`, makes a target recursive that is not: the fixpoint it then gets denotes the same
+        set.
         """
         key = (id(node), around)
         if key not in self._recursive:
-            self._recursive[key] = self._walks_back(node, around)
+            # Most definitions name no other, and need no walk.
+            if not (named := self._named_under(node, around)):
+                self._recursive[key] = False
+            else:
+                self._read_cycles(key, named)
         return self._recursive[key]
 
-    def _walks_back(self, target: object, around: str) -> bool:
-        seen: set[int] = set()
-        stack = [*self._named_under(target, around)]
-        while stack:
-            node, base = stack.pop()
-            if node is target:
-                return True
-            if id(node) not in seen:
-                seen.add(id(node))
-                stack += self._named_under(node, base)
-        return False
+    def _read_cycles(self, start: _Target, named: _Named) -> None:
+        """Record of ``start``, and each target its references lead to, whether it reaches itself.
+
+        ``named`` is what its own references name. One depth-first walk answers for them all, by
+        the strongly connected components of the graph of references: a target reaches itself
+        where its component holds another, or where it names itself. ``path`` holds the targets
+        of the components still open, each at its ``place``, and ``back`` the first place its
+        references lead back to. A component closes at the target leading back to no earlier
+        one, and is the path from there on.
+        """
+        answered = self._recursive
+        path, place, back = [start], {start: 0}, {start: 0}
+        looping: set[_Target] = set()
+        walk = [(start, iter(named))]
+        while walk:
+            at, rest = walk[-1]
+            for node, around in rest:
+                key = (id(node), around)
+                if key in answered:
+                    continue
+                if key in place:
+                    looping.add(key)
+                    back[at] = min(back[at], place[key])
+                elif inside := self._named_under(node, around):
+                    place[key] = back[key] = len(path)
+                    path.append(key)
+                    walk.append((key, iter(inside)))
+                    break
+                else:
+                    answered[key] = False
+            else:
+                walk.pop()
+                first = place[at]
+                if back[at] < first:
+                    outer = walk[-1][0]
+                    back[outer] = min(back[outer], back[at])
+                else:
+                    answered.update(dict.fromkeys(path[first:], at in looping))
+                    del path[first:]
 
     def replace(self, *, by_clauses: bool, by_predicate: bool) -> Compiler:
         """Return a compiler of this root, reading keys and definitions as the two flags say.
 
         It reads the documents, the registered keywords and ``format`` as this one does, and
         keeps what this one read of the document: whether the root's draft and nesting passed,
-        whether each target reaches itself, and the references under each node. Each is read
-        from the root and the documents alone, and ``by_clauses`` and ``by_predicate`` change
-        how keys and definitions compile, none of them. A node is held beside its references,
-        so no other object takes the identity a kept answer is found by.
+        and whether each target reaches itself. Each is read from the root and the documents
+        alone, and ``by_clauses`` and ``by_predicate`` change how keys and definitions compile,
+        none of them.
 
         A reading with no more sets than this one's takes over each set the two build alike, and
         what compiling it recorded: every one whose compile read neither flag that changes.
@@ -2764,8 +2789,8 @@ class Compiler:
             documents=self.documents,
             keywords=self.keywords,
         )
-        # What `_read_root`, `_reaches_itself` and `_named_under` read.
-        again._recursive, again._subtree_references = self._recursive, self._subtree_references
+        # What `_read_root` and `_reaches_itself` read.
+        again._recursive = self._recursive
         again._root_read, again._opened = self._root_read, self._held_open
         # What valgebra answered of two sets is true of them whoever compiled them.
         again.asked = self.asked
@@ -2789,17 +2814,35 @@ class Compiler:
     def _named_under(self, node: object, base: str) -> _Named:
         """Return each schema a reference in ``node``'s subtree names, with the base around it.
 
-        Each is listed once and found once a compile: every target's walk reads the subtrees the
-        others read. A reference that names nothing is left to be refused where it is compiled.
+        Each is listed once, and asked of each target once a compile. A ``$dynamicRef`` whose
+        target sets the anchor it names is listed with every schema setting that anchor, any of
+        which a dynamic scope may bind (Attouche et al. 2024, Def. 2). A reference that names
+        nothing is left to be refused where it is compiled.
         """
-        key = (id(node), base)
-        if (kept := self._subtree_references.get(key)) is None:
-            named: _Named = []
-            for reference, around in _references(node, base):
-                with contextlib.suppress(Unsupported):
-                    named.append(self._locate(reference, around))
-            kept = self._subtree_references[key] = (node, named)
-        return kept[1]
+        named: _Named = []
+        for keyword, reference, around in _references(node, base):
+            try:
+                target = self._locate(reference, around)
+            except Unsupported:
+                found: _Named = []
+            else:
+                found = [target]
+                if keyword == "$dynamicRef":
+                    found += self._bindings(reference, target[0])
+            named += found
+        return named
+
+    def _bindings(self, reference: str, node: object) -> _Named:
+        """Return each schema a scope may bind a ``$dynamicRef`` naming ``node`` to.
+
+        An anchor and another resource are located in the index, so the document's own root,
+        named by ``#``, is alone read before it. Every schema of the document lies inside that
+        root, so what a scope binds in its place reaches nothing the root does not.
+        """
+        name = unquote(reference.partition("#")[2])
+        if not (isinstance(node, dict) and node.get("$dynamicAnchor") == name):
+            return []
+        return [anchors[name] for anchors in self._dynamic_in.values() if name in anchors]
 
     def resolve(self, reference: str, *, within: object = None) -> object:
         """Return the schema a reference names, or raise `Unsupported`.
@@ -4047,13 +4090,13 @@ def _copied(value: object, copies: dict[int, tuple[object, Any]]) -> Any:
     return whole[0]
 
 
-def _references(node: object, base: str) -> Iterable[tuple[str, str]]:
+def _references(node: object, base: str) -> dict[tuple[str, str, str], None]:
     """Return every reference in ``node``'s subtree once, with the base URI it resolves against.
 
-    A ``$dynamicRef`` counts as the ``$ref`` it is read as (`_dynamic_ref`). The walk holds one
+    Each is told by the keyword that makes it, ``$ref`` or ``$dynamicRef``. The walk holds one
     base for a whole resource, and begins again at each schema object whose ``$id`` starts one.
     """
-    found: dict[tuple[str, str], None] = {}
+    found: dict[tuple[str, str, str], None] = {}
     resources = [(node, base)]
     for top, around in resources:
         inside = _within(around, top)
@@ -4066,7 +4109,7 @@ def _references(node: object, base: str) -> Iterable[tuple[str, str]]:
                     continue
                 for keyword in ("$ref", "$dynamicRef"):
                     if keyword in here and isinstance(here[keyword], str):
-                        found[here[keyword], inside] = None
+                        found.setdefault((keyword, here[keyword], inside))
                 stack += [v for v in here.values() if type(v) not in _LEAVES]
             elif isinstance(here, list):
                 stack += [v for v in here if type(v) not in _LEAVES]

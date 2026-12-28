@@ -331,9 +331,8 @@ def test_a_root_that_does_not_state_type_object_itself_is_refused_as_the_sdk_cli
 
 
 def test_a_cycle_of_references_is_refused_before_the_root_is_read():
-    # `read_tool` compiles first, which refuses the cycle as not contractive, whatever the root
-    # states beside it.
+    # `read_tool` compiles first, which refuses the cycle whatever the root states beside it.
     cycle = {"$defs": {"a": {"$ref": "#/$defs/b"}, "b": {"$ref": "#/$defs/a"}}, "$ref": "#/$defs/a"}
     for root in (cycle, {**cycle, "type": "object"}):
-        with pytest.raises(Unsupported, match="not contractive"):
+        with pytest.raises(Unsupported, match="reaches itself at one instance"):
             read_tool({"name": "t", "inputSchema": root})

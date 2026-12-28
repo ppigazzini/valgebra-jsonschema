@@ -406,6 +406,90 @@ def _reported(schema, value):
     return where
 
 
+_NAMES = ("#", "#/$defs/a", "#/$defs/b", "https://example.com/b")
+
+
+def _referring(rng, depth=2):
+    """Draw a schema over references, the keywords applied in place and two that step inside."""
+    kind = rng.randrange(8 if depth else 4)
+    if kind == 0:
+        return {"type": rng.choice(["object", "array", "integer"])}
+    if kind in (1, 2):
+        return {"$ref": rng.choice(_NAMES)}
+    if kind == 3:
+        return {"$dynamicRef": "#n"}
+    inner = [_referring(rng, depth - 1) for _ in range(2)]
+    return [
+        {rng.choice(["allOf", "anyOf", "oneOf"]): inner},
+        {"not": inner[0]},
+        {"if": inner[0], "then": inner[1]},
+        {"properties": {"a": inner[0]}, "items": inner[1]},
+    ][kind - 4]
+
+
+def _applies_itself(document):
+    """Return whether a schema of ``document`` applies itself to one instance.
+
+    The schemas a reference may name are the vertices, and one leads to each a reference under
+    it names with no keyword between that steps inside the instance; a ``$dynamicRef`` names
+    every schema setting its anchor (Attouche et al. 2024, Def. 2).
+    """
+    a, b = document["$defs"]["a"], document["$defs"]["b"]
+    named = {"#": [document], "#/$defs/a": [a], "#/$defs/b": [b], "https://example.com/b": [b]}
+    anchored = [one for one in (document, a, b) if "$dynamicAnchor" in one]
+
+    def leads(schema, root):
+        for keyword, held in schema.items():
+            if keyword == "$ref":
+                yield from [root] if held == "#" else named[held]
+            elif keyword == "$dynamicRef":
+                yield from anchored
+            elif keyword in {"allOf", "anyOf", "oneOf"}:
+                yield from itertools.chain.from_iterable(leads(one, root) for one in held)
+            elif keyword in {"not", "if", "then"}:
+                yield from leads(held, root)
+
+    def ends(schema, around):
+        if any(schema is one for one in around):
+            return False
+        # A resource is the root of the references inside it.
+        led = leads(schema, b if schema is b else document)
+        return all(ends(one, [*around, schema]) for one in led)
+
+    return not all(ends(one, []) for one in (document, a, b))
+
+
+@pytest.mark.parametrize("seed", range(10))
+def test_a_schema_that_applies_itself_alone_is_refused_and_every_check_ends(seed):
+    rng = random.Random(f"loops:{seed}")
+    found = set()
+    for _ in range(150):
+        b = {"$id": "https://example.com/b", **_referring(rng)}
+        a: dict[str, Any] = _referring(rng)
+        drawn = {"$defs": {"a": a, "b": b}, **_referring(rng)}
+        schema = {"$id": "https://example.com/r", **drawn}
+        # Each resource sets the anchor once at most, and one does.
+        anchored = rng.choice([[schema], [b], [schema, b], [a, b]])
+        for one in anchored:
+            one["$dynamicAnchor"] = "n"
+        answers = []
+        for by_predicate in (False, True):
+            compiler = Compiler(schema, by_predicate=by_predicate)
+            try:
+                values = compiler.compile(schema)
+            except Unsupported as refused:
+                answers.append("itself" if "reaches itself at one" in str(refused) else "refused")
+                continue
+            answers.append([values.is_valid(v) for v in (1, "a", [], [[1]], {}, {"a": {"a": 1}})])
+        # A set that is one whatever the reference holds, `S | ~S | X`, may be read before the
+        # reference is met, and a loop the root never applies is met by no check.
+        looping = "itself" in answers
+        assert looping or answers[0] == answers[1]
+        assert not looping or _applies_itself(schema)
+        found.add(looping)
+    assert found == {False, True}
+
+
 @pytest.mark.parametrize("seed", range(10))
 def test_every_keyword_named_is_one_the_jsonschema_package_reports(seed):
     rng = random.Random(f"located:{seed}")

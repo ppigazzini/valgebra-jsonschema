@@ -110,7 +110,7 @@
    "schemas": 5
   },
   {
-   "reason": "a set valgebra refuses to build",
+   "reason": "a schema that applies itself to one instance",
    "schemas": 1
   }
  ]

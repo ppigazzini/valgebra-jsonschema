@@ -19,6 +19,10 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   of branches at each level of the value: a failure six levels into a tree of three kinds of node takes
   163 million instructions, twelve levels are out of reach, and here they take 3.5 and 9.1 million. The
   value is the caller's, and a schema of a few lines suffices.
+- A schema that applies itself to one instance through a `$dynamicRef` is refused, as one through a
+  `$ref` is. In 0.0.21 a root of `{"$dynamicAnchor": "n", "$ref": "b"}` compiles where the resource
+  `b` holds `{"$dynamicRef": "#n"}` and a `$defs` that sets the anchor too: a check of any value raises
+  `RecursionError`, and under an `anyOf` one the check does not reach admits it.
 
 ### Added
 
@@ -33,6 +37,9 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   branch that refuses the same value, so a walk past its bound of 1.5 is told the 0.3 of a turn. Of the
   failures of unions drawn with a tag it names 97% in their branch, and 66% in 0.0.21; with none, 87%
   and 70%. The rest are failures two branches share, which `failures` tells apart.
+- The refusal of a schema that applies itself says so in the schema's terms, `$ref '#/$defs/x' reaches
+  itself at one instance, with no property or item between`, where in 0.0.21 it names valgebra's set
+  constructors.
 - A failure of a keyword read by a function names the keyword, `a passing uniqueItems`, where in 0.0.21
   it names the function, as `a passing Compiler._registered.<locals>.<lambda>` for a registered keyword.
 - `closed` keeps the keys the root's own `unevaluatedProperties` admits, as it keeps those of an

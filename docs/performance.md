@@ -238,6 +238,12 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
 
 ### Compiling a schema
 
+- **Which definitions reach themselves is read in one walk.** The strongly connected components of the
+  graph of references answer for every target the walk meets, and a target that names no other is
+  answered with none (`Compiler._read_cycles`, `test_each_definition_is_walked_once`). A union of 100
+  kinds of node, each with two children of the union, compiles in 31.6 million instructions, and 55.1
+  million with a walk from each; two unions of 60 kinds naming each other in 45.5 million, and 87.4
+  million. A list naming itself pays 3% more for the one walk.
 - **The first string of a pattern is read at the lengths that can answer**, each length once
   (`patterns.first`, `test_the_first_text_of_a_pattern_reads_no_length_twice`): none where more than 48
   characters are asked for, which no string read to 48 has. A repeated character is written as the one

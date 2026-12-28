@@ -248,6 +248,21 @@ IMPLEMENTED-BY: schema.py::Compiler._index
 
 HELD-BY: test_a_uri_two_schema_objects_of_one_document_claim_names_neither, test_a_reference_reached_through_a_pointer_resolves_in_its_own_resource
 
+**A schema that applies itself to one instance is refused.** The graph of references has an edge from
+a schema to each one a reference under it names with no keyword between that steps into the instance,
+and a `$dynamicRef` leads to every schema setting its anchor (Attouche et al. 2024, Def. 1, Def. 2). Where the graph has no cycle, checking any value ends (Attouche et al. 2024, Thm. 3),
+and draft 2020-12 leaves a cycle undefined (section 9.4.1). A target that reaches itself by any path is
+compiled as a fixpoint, and valgebra refuses a fixpoint that holds itself with no property or item
+between. So each such target has to be found: one missed is checked by a predicate, which asks it again
+with no end. One walk finds the strongly connected components of the graph, a `$dynamicRef` followed to
+every schema a scope may bind it to. A cycle the root does not reach is no part of its set and is not
+refused, nor one the set does not depend on, as of `S | ~S | X`.
+**[LOAD-BEARING: no-schema-applies-itself]**
+
+IMPLEMENTED-BY: schema.py::Compiler._named_under, schema.py::Compiler._fixpoint
+
+HELD-BY: test_a_schema_that_applies_itself_alone_is_refused_and_every_check_ends, test_a_loop_only_the_scope_closes_is_refused_in_every_reading
+
 ## Below a schema
 
 **A member's field lies in the meet of what each keyword says of it.** A schema object holds

@@ -656,6 +656,46 @@ class TestUnevaluated:
         assert s.is_equivalent(compile_schema({**named, "additionalProperties": False}))
 
 
+def test_definitions_naming_each_other_past_valgebras_limit_are_refused_in_its_words():
+    # Fifteen that name three others each write out more than the 128 fixpoints one set holds.
+    named = {
+        str(at): {"prefixItems": [{"$ref": f"#/$defs/{(at * 7 + to) % 15}"} for to in (1, 4, 7)]}
+        for at in range(15)
+    }
+    words = r"^valgebra refuses the schema: \$ref '.*': schema holds too many recursive definitions"
+    with pytest.raises(Unsupported, match=words):
+        compile_schema({"$ref": "#/$defs/0", "$defs": named})
+
+
+def test_each_definition_is_walked_once(monkeypatch):
+    rng = random.Random("components")
+    read_cycles, walked = Compiler._read_cycles, []
+    monkeypatch.setattr(
+        Compiler, "_read_cycles", lambda c, *a: (walked.append(a[0]), read_cycles(c, *a))[1]
+    )
+    for _ in range(400):
+        size = rng.randrange(1, 9)
+        edges = [rng.choices(range(size), k=rng.choice([0, 1, 1, 2])) for _ in range(size)]
+        items = [{"prefixItems": [{"$ref": f"#/$defs/{to}"} for to in named]} for named in edges]
+        compiler = Compiler({"$defs": {str(at): one for at, one in enumerate(items)}})
+        # What each leads to, by as many steps as there are definitions.
+        led = [set(named) for named in edges]
+        for _ in range(size):
+            led = [set(to).union(*(led[one] for one in to)) for to in led]
+        walked.clear()
+        order = rng.sample(range(size), size)
+        assert [compiler._reaches_itself(items[at], "") for at in order] == [
+            at in led[at] for at in order
+        ]
+        # A walk answers for every definition it leads to, and one naming no other needs none.
+        met: set[int] = set()
+        for at in order:
+            if edges[at] and at not in met:
+                assert walked.pop(0) == (id(items[at]), "")
+                met |= {at, *led[at]}
+        assert walked == []
+
+
 class TestDynamicReferences:
     def test_a_dynamic_reference_one_schema_object_anchors_is_a_reference(self):
         schema = {
@@ -749,6 +789,30 @@ class TestDynamicReferences:
             s = Compiler(root, by_predicate=by_predicate, documents=documents).compile(root)
             assert s.relation_to(JSON) == "subset"
 
+    @pytest.mark.parametrize("by_predicate", [False, True])
+    @pytest.mark.parametrize("keyword", ["allOf", "anyOf", "oneOf"])
+    def test_a_loop_only_the_scope_closes_is_refused_in_every_reading(self, keyword, by_predicate):
+        # The root applies `b` to the instance, and `b` the root, which the scope binds.
+        anchored = {"$defs": {"x": {"$dynamicAnchor": "n"}}}
+        root = {
+            "$id": "https://example.com/r",
+            "$dynamicAnchor": "n",
+            keyword: [{"$ref": "b"}, {"minimum": 1}],
+            "$defs": {"b": {"$id": "b", "$dynamicRef": "#n", **anchored}},
+        }
+        words = (
+            r"^\$(dynamicR|r)ef '[#bn]+' reaches itself at one instance, with no property or item"
+        )
+        with pytest.raises(Unsupported, match=words):
+            Compiler(root, by_predicate=by_predicate).compile(root)
+        # With a property between, each turn reads a smaller value, and the check ends.
+        guarded = {**root, "$defs": {"b": {"$id": "b", "properties": {"k": {"$dynamicRef": "#n"}}}}}
+        guarded["$defs"]["b"] |= anchored
+        nested = Compiler(guarded, by_predicate=by_predicate).compile(guarded)
+        whole = jsonschema.Draft202012Validator(guarded)
+        for value in (0, 1, "a", {}, {"k": 0}, {"k": {"k": 1}}, {"k": {"k": 0}}):
+            assert nested.is_valid(value) == whole.is_valid(value), value
+
     def test_a_dynamic_reference_whose_anchor_no_entered_resource_binds_is_a_reference(self):
         # Two resources set `x`, so the reference reads the dynamic scope; the root sets no
         # dynamic anchor, and the scope binds none, so `a`'s anchor stands.
@@ -832,17 +896,40 @@ class TestDynamicReferences:
                 },
                 "$dynamicRef": "http://e/a#x",
             },
+            {
+                "$id": "http://e/r",
+                "$defs": {
+                    "bound": {"$dynamicAnchor": "x", **_WORD},
+                    "a": {"$id": "http://e/a", "$dynamicAnchor": "x", **_INT},
+                },
+                "$dynamicRef": "http://e/a#x",
+            },
         ],
-        ids=["a pointer", "an anchor set once", "an anchor no entered resource binds"],
+        ids=[
+            "a pointer",
+            "an anchor set once",
+            "an anchor no entered resource binds",
+            "an anchor the scope binds elsewhere",
+        ],
     )
-    def test_a_dynamic_target_the_scope_does_not_choose_reads_as_a_references(self, schema):
+    def test_a_dynamic_target_that_does_not_reach_itself_reads_as_a_references(self, schema):
         # Read by predicate, a reference to a definition that does not reach itself is a
-        # predicate over the definition's set; a target the scope chose is a fixpoint instead.
+        # predicate over the definition's set, whichever schema the scope binds its anchor to.
         compiler = Compiler(schema, by_predicate=True)
         s = compiler.compile(schema)
         assert compiler.opaque == {"$ref"}
         assert s.is_valid("d_")
         assert not s.is_valid("e_")
+
+    def test_a_dynamic_reference_to_an_anchor_set_once_compiles_what_its_ref_does(self):
+        # A name one schema object sets needs no scope, so nothing is compiled again to keep one.
+        held = {"$defs": {"d": {"$dynamicAnchor": "a", **_WORD}}, "properties": {"p": _INT}}
+        counts = []
+        for keyword in ("$ref", "$dynamicRef"):
+            compiler = Compiler(schema := {**held, keyword: "#a"})
+            compiler.compile(schema)
+            counts.append(compiler.compiled)
+        assert counts[0] == counts[1]
 
     def test_unevaluated_properties_read_what_a_dynamic_reference_evaluates(self):
         target = {"$dynamicAnchor": "n", "properties": {"a": {}}}
@@ -3413,20 +3500,37 @@ def test_what_reads_a_schema_names_each_group_once_and_no_annotation():
     assert len(set(read)) == 4
 
 
+@pytest.mark.parametrize(
+    ("reference", "named"),
+    [
+        ("http://e/b#x", {"$id": "http://e/b", "$anchor": "x"}),
+        ("x", {"$id": "http://e/x", "$dynamicAnchor": "x"}),
+    ],
+    ids=["plain", "no-fragment"],
+)
+def test_a_dynamic_reference_naming_no_dynamic_anchor_leads_to_no_other(reference, named):
+    # `a` binds `x` in the scope, and the reference names a plain anchor or a whole resource,
+    # one that binds `x` as well: no scope chooses in the place of either.
+    a = {"$id": "http://e/a", "$dynamicAnchor": "x", "$dynamicRef": reference}
+    compiler = Compiler({"$defs": {"a": a, "b": {**named, **_INT}}})
+    assert not compiler._reaches_itself(a, "")
+    assert compiler.compile(a) == compile_schema(_INT)
+
+
 def test_each_reference_is_read_once_with_the_base_around_it():
     inner = {"$id": "in", "$ref": "#x", "items": [{"$ref": "#y"}]}
     node = {
         "$id": "http://e/out",
-        "allOf": [{"$ref": "#x"}, {"$ref": "#x"}, {"$dynamicRef": "#d"}],
+        "allOf": [{"$ref": "#x"}, {"$ref": "#x"}, {"$dynamicRef": "#x"}],
         "properties": {"a": inner, "$ref": {"$ref": "#z"}},
         "enum": [1, "s", None],
     }
     assert set(schema_module._references(node, "http://e/root")) == {
-        ("#x", "http://e/out"),
-        ("#d", "http://e/out"),
-        ("#z", "http://e/out"),
-        ("#x", "http://e/in"),
-        ("#y", "http://e/in"),
+        ("$ref", "#x", "http://e/out"),
+        ("$dynamicRef", "#x", "http://e/out"),
+        ("$ref", "#z", "http://e/out"),
+        ("$ref", "#x", "http://e/in"),
+        ("$ref", "#y", "http://e/in"),
     }
 
 
@@ -3825,7 +3929,7 @@ def test_unevaluated_a_reference_leads_back_to_at_one_instance_is_refused(keywor
         with pytest.raises(Unsupported, match=r"^\$ref '#' reaches itself at one instance"):
             compile_schema(schema)
     # A `not` evaluates nothing, so the reading ends, at a set that holds itself in place.
-    refused = f"valgebra refuses the schema: {keyword}: recursive schema is not contractive"
+    refused = f"{keyword} reaches itself at one instance, with no property or item between"
     with pytest.raises(Unsupported, match=f"^{re.escape(refused)}"):
         compile_schema({"oneOf": [{"not": held}, _INT]})
 
@@ -4154,7 +4258,7 @@ def test_property_names_naming_a_definition_that_reaches_itself_are_left_as_the_
     assert compiler.opaque == {"propertyNames"}
     assert compiled.is_valid({"a": 1})
     assert not compiled.is_valid({"b": 1})
-    with pytest.raises(Unsupported, match="contractive"):
+    with pytest.raises(Unsupported, match="reaches itself at one instance"):
         compile_schema({"propertyNames": back, "$defs": {"t": back}})
 
 
@@ -4774,7 +4878,7 @@ def test_properties_reads_an_older_draft_through_upgrade_and_refuses_what_compil
         Compiler(older).properties()
     assert list(Compiler(upgrade(older, 7)).properties()) == ["a"]
     looping = {"$defs": {"x": {"$ref": "#/$defs/x"}}, "$ref": "#/$defs/x"}
-    with pytest.raises(Unsupported, match=r"schema: \$ref '#/\$defs/x': .*not contractive"):
+    with pytest.raises(Unsupported, match=r"^\$ref '#/\$defs/x' reaches itself at one instance"):
         Compiler(looping).properties()
 
 
@@ -4870,7 +4974,7 @@ def test_a_chain_of_references_reads_each_subtree_once(monkeypatch: pytest.Monke
     reads: list[object] = []
     read = schema_module._references
 
-    def counted(node: object, base: str) -> Iterable[tuple[str, str]]:
+    def counted(node: object, base: str) -> Iterable[tuple[str, str, str]]:
         reads.append(node)
         return read(node, base)
 
@@ -6502,10 +6606,10 @@ class TestPastTheLimit:
 
     def test_each_fallback_reads_the_root_and_its_references_once(self, monkeypatch):
         """Each reading after the first keeps what the one before it read of the document: the
-        root's nesting is checked once, a node's references listed once, and a target walked
-        once, over all three."""
-        counts = {"_check_nesting": 0, "_references": 0, "_walks_back": 0}
-        references, walks_back = schema_module._references, Compiler._walks_back
+        root's nesting is checked once, a node's references listed once, and the targets that name
+        others walked once, over all three."""
+        counts = {"_check_nesting": 0, "_references": 0, "_read_cycles": 0}
+        references, read_cycles = schema_module._references, Compiler._read_cycles
         check_nesting = schema_module._check_nesting
 
         def checked(*args):
@@ -6517,12 +6621,12 @@ class TestPastTheLimit:
             return references(*args)
 
         def walked(self, *args):
-            counts["_walks_back"] += 1
-            return walks_back(self, *args)
+            counts["_read_cycles"] += 1
+            return read_cycles(self, *args)
 
         monkeypatch.setattr(schema_module, "_check_nesting", checked)
         monkeypatch.setattr(schema_module, "_references", listed)
-        monkeypatch.setattr(Compiler, "_walks_back", walked)
+        monkeypatch.setattr(Compiler, "_read_cycles", walked)
         node = {"type": "object", "properties": {"next": {"$ref": "#/$defs/node"}}}
         # A key narrowed by a pattern reads `by_clauses`, so each of the three ways compiles.
         keyed = {"patternProperties": {"^a": {"type": "string"}}}
@@ -6532,8 +6636,7 @@ class TestPastTheLimit:
         }
         compiler, s = compile_with_fallbacks(root, root)
         assert (compiler.by_clauses, compiler.by_predicate) == (False, True)
-        assert counts == {"_check_nesting": 1, "_references": 2, "_walks_back": 2}
-        assert len(compiler._subtree_references) == 2
+        assert counts == {"_check_nesting": 1, "_references": 2, "_read_cycles": 1}
         assert compiler._recursive == {(id(node), ""): True, (id(root["$defs"]["leaf"]), ""): False}
         assert not s.is_valid({"next": 1})
 
@@ -6611,18 +6714,9 @@ class TestPastTheLimit:
         assert compiled == ["keyed", "around"]
         # A reference is a predicate there, over the set itself where that set holds none.
         compiled.clear()
-        closed: list[str] = []
-        compile_closed = Compiler.compile_closed
-
-        def closing(self: Compiler, schema: object) -> tuple[Validator[Any], Callable[[], Any]]:
-            closed.extend([names[id(schema)]] if id(schema) in names else [])
-            return compile_closed(self, schema)
-
-        monkeypatch.setattr(Compiler, "compile_closed", closing)
         third = second.replace(by_clauses=False, by_predicate=True)
         third.compile(self._MIXED)
-        assert closed == ["uses", "keyed", "around", "pick"]
-        assert compiled == ["tree"]
+        assert compiled == ["uses", "keyed", "around", "pick", "tree"]
 
     @pytest.mark.parametrize(
         "options",
@@ -7692,14 +7786,14 @@ class TestLocated:
         assert compiler.at("/properties/x/$ref/properties/a/maximum") == {"maximum": 1}
 
     def test_a_schema_reaching_itself_in_place_is_read_once_a_walk(self):
-        # Compiled, it is refused: the reference sits under no structural constructor. The
+        # Compiled, it is refused: the reference leads back with no property between. The
         # readings asked of the document directly visit each schema object once.
         schema = {
             "allOf": [{"$ref": "#"}],
             "type": "object",
             "properties": {"a": {"type": "string"}},
         }
-        with pytest.raises(Unsupported, match="not contractive"):
+        with pytest.raises(Unsupported, match="reaches itself"):
             compile_schema(schema)
         compiler = Compiler(schema)
         assert compiler.keywords_failed(1, ()) == [("type", "/type")]

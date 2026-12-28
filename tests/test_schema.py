@@ -690,16 +690,18 @@ def test_each_definition_is_walked_once(monkeypatch):
         for _ in range(size):
             led = [set(to).union(*(led[one] for one in to)) for to in led]
         walked.clear()
+        answered: set[int] = set()
         order = rng.sample(range(size), size)
         assert [compiler._reaches_itself(items[at], "") for at in order] == [
             at in led[at] for at in order
         ]
-        # A walk answers for every definition it leads to, and one naming no other needs none.
-        met: set[int] = set()
+        # A walk answers for every definition it leads to, and one that names none but itself and
+        # ones answered needs none.
         for at in order:
-            if edges[at] and at not in met:
+            if at not in answered and not answered.union({at}).issuperset(edges[at]):
                 assert walked.pop(0) == (id(items[at]), "")
-                met |= {at, *led[at]}
+                answered |= led[at]
+            answered.add(at)
         assert walked == []
 
 
@@ -2187,16 +2189,17 @@ class TestDeepSchemas:
 
     def test_a_document_nested_to_the_bound_is_read_and_one_level_past_it_is_refused(self):
         # The object is one level and each array one more: `upgrade` walks the nesting and
-        # reads no constant.
-        def nesting(levels: int) -> dict[str, object]:
-            value: object = 1
+        # reads no constant. What no JSON text holds nests nothing.
+        def nesting(levels: int, held: object) -> dict[str, object]:
+            value = held
             for _ in range(levels - 1):
                 value = [value]
             return {"const": value}
 
-        upgrade(nesting(schema_module.MAX_NESTING), 7)
-        with pytest.raises(Unsupported, match="nests past"):
-            upgrade(nesting(schema_module.MAX_NESTING + 1), 7)
+        for held in (1, b"no JSON value"):
+            upgrade(nesting(schema_module.MAX_NESTING, held), 7)
+            with pytest.raises(Unsupported, match="nests past"):
+                upgrade(nesting(schema_module.MAX_NESTING + 1, held), 7)
 
     def test_a_constant_nested_past_the_bound_is_refused(self):
         value: object = 1
@@ -6749,17 +6752,20 @@ class TestPastTheLimit:
         monkeypatch.setattr(schema_module, "_check_nesting", checked)
         monkeypatch.setattr(schema_module, "_references", listed)
         monkeypatch.setattr(Compiler, "_read_cycles", walked)
-        node = {"type": "object", "properties": {"next": {"$ref": "#/$defs/node"}}}
+        node = {"type": "object", "properties": {"next": {"$ref": "#/$defs/link"}}}
+        link = {"type": "object", "properties": {"back": {"$ref": "#/$defs/node"}}}
         # A key narrowed by a pattern reads `by_clauses`, so each of the three ways compiles.
         keyed = {"patternProperties": {"^a": {"type": "string"}}}
         root = {
-            "$defs": {"node": node, "leaf": {"type": "string"}},
+            "$defs": {"node": node, "link": link, "leaf": {"type": "string"}},
             "allOf": [{"$ref": "#/$defs/node"}, {"$ref": "#/$defs/leaf"}, keyed, _nested_one_of(6)],
         }
         compiler, s = compile_with_fallbacks(root, root)
         assert (compiler.by_clauses, compiler.by_predicate) == (False, True)
-        assert counts == {"_check_nesting": 1, "_references": 2, "_read_cycles": 1}
-        assert compiler._recursive == {(id(node), ""): True, (id(root["$defs"]["leaf"]), ""): False}
+        assert counts == {"_check_nesting": 1, "_references": 3, "_read_cycles": 1}
+        leaf = root["$defs"]["leaf"]
+        told = {(id(node), ""): True, (id(link), ""): True, (id(leaf), ""): False}
+        assert compiler._recursive == told
         assert not s.is_valid({"next": 1})
 
     def test_a_way_the_refused_compile_cannot_tell_apart_is_passed_over(self, monkeypatch):

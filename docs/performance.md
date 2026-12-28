@@ -254,6 +254,10 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
   kinds of node, each with two children of the union, compiles in 31.6 million instructions, and 55.1
   million with a walk from each; two unions of 60 kinds naming each other in 45.5 million, and 87.4
   million. A list naming itself pays 3% more for the one walk.
+- **A definition that names itself alone needs no walk.** It reaches itself, and one that names
+  definitions already answered does not (`Compiler._reaches_itself`,
+  `test_each_definition_is_walked_once`): a tree compiles in 204,000 instructions, and 214,000 with a
+  walk for its one definition.
 - **The first string of a pattern is read at the lengths that can answer**, each length once
   (`patterns.first`, `test_the_first_text_of_a_pattern_reads_no_length_twice`): none where more than 48
   characters are asked for, which no string read to 48 has. A repeated character is written as the one
@@ -505,8 +509,10 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
   joins nothing (`test_a_document_naming_no_id_resolves_its_references_without_a_join`), a failure
   valgebra's walk made is searched for in no schema (`_NO_KEYWORD`), and names given to
   `assert_format` are sorted only to say which is wrong.
-- **The nesting check keeps containers alone.** It reads a document a level at a time, and a scalar,
-  most of a document, is read once and held nowhere (`_check_nesting`). It takes half the time. A
+- **The nesting check keeps containers alone, and tests each once.** It reads a document a level at a
+  time, and a scalar, most of a document, is read once and held nowhere (`_check_nesting`), which takes
+  half the time. What it keeps is told an array or an object where its values are read and not where
+  it is kept too, which costs the compile of a small schema 1.9%. A
   document `upgrade` read is nested no deeper once written again, and is not read twice: the sample
   takes 742 million instructions, and 779 with the second reading.
 

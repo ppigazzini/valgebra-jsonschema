@@ -2797,11 +2797,18 @@ class Compiler:
         """
         key = (id(node), around)
         if key not in self._recursive:
-            # Most definitions name no other, and need no walk.
-            if not (named := self._named_under(node, around)):
-                self._recursive[key] = False
+            # Most definitions name no other, or themselves and ones answered already, and need
+            # no walk.
+            itself, named = False, self._named_under(node, around)
+            for target, base in named:
+                name = (id(target), base)
+                if name == key:
+                    itself = True
+                elif name not in self._recursive:
+                    self._read_cycles(key, named)
+                    break
             else:
-                self._read_cycles(key, named)
+                self._recursive[key] = itself
         return self._recursive[key]
 
     def _read_cycles(self, start: _Target, named: _Named) -> None:
@@ -6280,7 +6287,9 @@ def _candidates(schema: object, depth: int) -> list[Any] | None:
     if depth >= MAX_SCHEMA_DEPTH:
         return None
     if "enum" in schema:
-        listed = shaped("enum", schema["enum"])
+        listed = schema["enum"]
+        if not isinstance(listed, list):
+            shaped("enum", listed)
     elif "const" in schema:
         listed = [schema["const"]]
     elif schema.get("type") == "boolean":
@@ -7038,13 +7047,14 @@ def _check_nesting(document: object) -> bool:
 
     Return whether a schema or a value inside it names an older draft by a ``$schema``, which the
     one walk over the whole document learns too. The walk reads a level at a time and keeps the
-    arrays and objects of the next one alone: a scalar, most of a document, is held nowhere.
+    values of the next one that are no scalar: a scalar, most of a document, is held nowhere. What
+    is kept is told an array or an object where it is read, one test for each and not two.
     """
     names_older = False
-    level = [document] if isinstance(document, (dict, list)) else []
+    level: list[Any] = [document]
     depth = 1
     while level:
-        if depth > MAX_NESTING:
+        if depth > MAX_NESTING and any(isinstance(node, (dict, list)) for node in level):
             msg = f"the document nests past {MAX_NESTING} arrays and objects"
             raise Unsupported(msg)
         below: list[Any] = []
@@ -7054,11 +7064,12 @@ def _check_nesting(document: object) -> bool:
                 if "$schema" in node and depth > 1 and older(node):
                     names_older = True
                 held = node.values()
+            elif not isinstance(node, list):
+                continue
             for child in held:
                 if type(child) in _LEAVES:
                     continue
-                if isinstance(child, (dict, list)):
-                    below.append(child)
+                below.append(child)
         level = below
         depth += 1
     return names_older

@@ -221,8 +221,8 @@ def test_a_closing_keeps_what_a_pointer_finds_by_a_keyword_left_out() -> None:
 
 
 def test_a_closing_the_compiler_cannot_read_is_refused_when_it_compiles() -> None:
-    wide = {"anyOf": [{"properties": {f"k{i}": {"type": "integer"}}} for i in range(5)]}
-    with pytest.raises(Unsupported, match="5 branches"):
+    wide = {"anyOf": [{"properties": {f"k{i}": {"type": "integer"}}} for i in range(7)]}
+    with pytest.raises(Unsupported, match="more than 64 cases"):
         compile_schema(closed(wide))
     with pytest.raises(Unsupported, match="an object or a boolean, not list"):
         closed(["not", "a", "schema"])

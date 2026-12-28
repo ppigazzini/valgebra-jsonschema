@@ -52,6 +52,9 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 ### Changed
 
+- `Compiler.evaluations(schema, keyword)` takes the keyword its cases are read for, `unevaluatedProperties`
+  or `unevaluatedItems`, and returns the cases of that one. In 0.0.21 it takes the schema alone and
+  returns the cases of both.
 - `Compiler.located` and `Compiler.keywords_failed` name `minContains` or `maxContains` where the count
   is what refuses a list, at its own location, and `contains` where no item is in its subschema
   (draft 2020-12, validation, sections 6.4.4 and 6.4.5). In 0.0.21 all three are `contains`.

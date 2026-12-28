@@ -620,7 +620,6 @@ class TestUnevaluated:
     @pytest.mark.parametrize(
         "schema",
         [
-            {"anyOf": [{}] * 5, "unevaluatedProperties": False},
             # The keyword first, so its walk meets the cycle before valgebra's build does.
             {"unevaluatedItems": False, "$defs": {"x": {"$ref": "#/$defs/x"}}, "$ref": "#/$defs/x"},
             # Seven `oneOf`s of two branches each are 128 cases, past the 64 an `unevaluated*`
@@ -3805,7 +3804,7 @@ _ITS_OWN = {"$id": "http://e/u", "$ref": "http://e/b", "unevaluatedItems": False
                 "$defs": {"x": {"$ref": "#", "unevaluatedProperties": {}}},
             },
             4,
-            19,
+            15,
         ),
         (
             {
@@ -3815,8 +3814,8 @@ _ITS_OWN = {"$id": "http://e/u", "$ref": "http://e/b", "unevaluatedItems": False
                 },
                 "$defs": {"x": {"$ref": "#", "unevaluatedProperties": False}},
             },
-            6,
-            26,
+            2,
+            10,
         ),
         # What a reading given up had open is not open after it.
         (
@@ -3827,8 +3826,8 @@ _ITS_OWN = {"$id": "http://e/u", "$ref": "http://e/b", "unevaluatedItems": False
                 },
                 "$defs": {"x": {"$ref": "#/$defs/y"}, "y": {"allOf": [{"$ref": "#"}]}},
             },
-            15,
-            1150,
+            9,
+            98,
         ),
         # One object under its own `$id` is one, whichever resource holds it.
         (
@@ -3929,9 +3928,13 @@ def test_unevaluated_a_reference_leads_back_to_at_one_instance_is_refused(keywor
         with pytest.raises(Unsupported, match=r"^\$ref '#' reaches itself at one instance"):
             compile_schema(schema)
     # A `not` evaluates nothing, so the reading ends, at a set that holds itself in place.
-    refused = f"{keyword} reaches itself at one instance, with no property or item between"
+    refused = "$ref '#' reaches itself at one instance, with no property or item between"
     with pytest.raises(Unsupported, match=f"^{re.escape(refused)}"):
         compile_schema({"oneOf": [{"not": held}, _INT]})
+    # Beside a keyword of its own the `not` is read first in that keyword, which is then named.
+    refused = f"{keyword} reaches itself at one instance, with no property or item between"
+    with pytest.raises(Unsupported, match=f"^{re.escape(refused)}"):
+        compile_schema({"anyOf": [{}, {"not": held, keyword: {}}]})
 
 
 @pytest.mark.parametrize("ahead", [{}, {"properties": {"z": {"$ref": "#"}}}])
@@ -3981,10 +3984,60 @@ def test_unevaluated_inside_a_case_of_another_is_read():
     assert not s.is_valid([[1, 1], "a"])
 
 
-def test_four_branches_of_an_any_of_beside_unevaluated_properties_are_read():
-    s = compile_schema({"anyOf": [_keyed("a", 1), {}, {}, {}], "unevaluatedProperties": False})
-    assert s.is_valid({"a": 1})
-    assert not s.is_valid({"b": 1})
+@pytest.mark.parametrize(
+    ("branches", "cases"),
+    [
+        # Each requires a key and evaluates none, so what holds changes nothing evaluated.
+        ([{"required": [f"k{i}"]} for i in range(40)], 1),
+        ([_keyed("a", 1), *[{}] * 9], 2),
+        # Two that evaluate the same are two sets and one reading.
+        ([_keyed("a", 1), {"properties": {"a": _INT}}, {}], 3),
+        # Each evaluates what the ones before it do, so no two are met.
+        ([{"properties": {f"k{j}": {} for j in range(i)}} for i in range(1, 30)], 29),
+        # None evaluates what another does: every nonempty set of them is a case.
+        ([{"properties": {f"k{i}": {}}} for i in range(6)], 63),
+    ],
+)
+def test_branches_that_evaluate_no_more_than_every_other_are_one_case(branches, cases):
+    """An `anyOf` is read by what its branches evaluate, not by how many it holds."""
+    schema = {"anyOf": branches, "unevaluatedProperties": False}
+    compiler = Compiler(schema)
+    compiler.compile(schema)
+    assert len(compiler.evaluations(schema, "unevaluatedProperties")) == cases
+    package = jsonschema.Draft202012Validator(schema)
+    s = compile_schema(schema)
+    for value in ({}, {"a": 1}, {"a": 2}, {"k0": 1}, {"k0": 1, "k1": 1}, {"k3": 1}, {"z": 1}, 3):
+        assert s.is_valid(value) == package.is_valid(value), value
+
+
+def test_unevaluated_beside_definitions_that_share_a_base_reads_each_once(monkeypatch):
+    """Thirty definitions, each naming the next one twice, have 2^30 ways and thirty readings."""
+    depth = 30
+    defs: dict[str, Any] = {
+        f"d{i}": {
+            "allOf": [{"$ref": f"#/$defs/d{i + 1}"}],
+            "$ref": f"#/$defs/d{i + 1}",
+            "properties": {f"k{i}": _INT},
+        }
+        for i in range(depth)
+    }
+    defs[f"d{depth}"] = {"anyOf": [_keyed("a", 1), _keyed("b", 1)]}
+    schema = {"$ref": "#/$defs/d0", "$defs": defs, "unevaluatedProperties": False}
+    read: list[object] = []
+    always = Compiler._always
+
+    def counted(self: Compiler, inner: object, here: str, reading: Any) -> Any:
+        read.append(inner)
+        return always(self, inner, here, reading)
+
+    monkeypatch.setattr(Compiler, "_always", counted)
+    s = Compiler(schema).compile(schema)
+    # The root, two branches, and each definition with the member of its `allOf`.
+    assert len(read) == 1 + 2 + depth + (depth + 1)
+    assert s.is_valid({"a": 1, **{f"k{i}": i for i in range(depth)}})
+    assert s.is_valid({"a": 1, "b": 1})
+    assert not s.is_valid({"a": 1, "z": 1})
+    assert not s.is_valid({"k0": 1})
 
 
 def test_an_integer_a_float_rounds_has_no_float_spelling():

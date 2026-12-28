@@ -2507,29 +2507,28 @@ class Compiler:
             self._index(self.root)
         return self._dynamic.get(name, 0)
 
-    def evaluations(self, schema: dict[str, Any]) -> list[Case]:
-        """Return the cases a schema object being compiled evaluates on.
+    def evaluations(self, schema: dict[str, Any], keyword: str) -> list[Case]:
+        """Return the cases a schema object being compiled evaluates on, for its ``keyword``.
 
         What ``unevaluated*`` reads is what the keywords beside it and the in-place
         subschemas that succeed evaluate at the instance (draft 2020-12, section 11), and
         which of those succeed depends on the instance. Each case is the sets an instance of
-        it is in, and what is evaluated there. ``allOf`` multiplies its subschemas' cases,
-        ``anyOf`` takes every nonempty set of branches, each holding, ``oneOf`` each branch
-        holding, ``if`` holding with ``then`` or failing with ``else``, a
-        ``dependentSchemas`` entry its key present, a ``$ref`` its target's cases; ``not``
-        evaluates nothing. An instance may be in several cases, but each holds of branches
-        that hold on it, so the case of every branch that holds covers any two it is in: it
-        holds there and evaluates what either does (Attouche et al. 2026, Def. 10). Through
-        cases so covered, each evaluating what it states, ``unevaluated*`` is pushed exactly
-        (Attouche et al. 2026, Def. 11, §6.6): one holding on any case holds on the covering
-        one, so the union is exact. ``if`` is the exception, its two outcomes evaluating
-        apart, so each states its own. A ``$ref`` that reaches itself at one instance, an
-        ``anyOf`` of more than `_BRANCHES` branches and more than `_EVALUATION_CASES` cases
-        are refused, since eliminating ``unevaluated*`` can need an exponentially larger
-        schema (Attouche et al. 2026, Thm. 1).
+        it is in, and what is evaluated there. The schema itself holds on every case, so what
+        ``allOf`` and a ``$ref`` apply evaluates on each (`_always`), and only a keyword that
+        applies one of several is a choice: ``anyOf`` the branches that hold, ``oneOf`` the one,
+        ``if`` holding with ``then`` or failing with ``else``, a ``dependentSchemas`` entry its
+        key present or not. The choices multiply; ``not`` evaluates nothing.
+
+        An instance may be in several cases, and any two of them are covered by a third: it is
+        in that one too, which evaluates what either does (Attouche et al. 2026, Def. 10).
+        Through cases so covered, each evaluating what it states, ``unevaluated*`` is pushed
+        exactly (Attouche et al. 2026, Def. 11, §6.6): one holding on any case holds on the
+        covering one, so the union is exact. ``if`` is the exception, its two outcomes
+        evaluating apart, so each states its own. A ``$ref`` that reaches itself at one instance
+        and more than `_EVALUATION_CASES` cases are refused, since eliminating ``unevaluated*``
+        can need an exponentially larger schema (Attouche et al. 2026, Thm. 1).
         """
-        base = self._bases[-1]
-        return self._evaluations(schema, base, frozenset(), own=False)
+        return self._cases(schema, self._bases[-1], _Evaluating(keyword, schema))
 
     def unevaluated(
         self,
@@ -2590,124 +2589,119 @@ class Compiler:
         self._scoped[key] = built, frozenset(self._used[mark:])
         return built
 
-    def _evaluations(
-        self, schema: object, here: str, seen: frozenset[_Target], *, own: bool = True
-    ) -> list[Case]:
+    def _cases(self, schema: object, here: str, reading: _Evaluating) -> list[Case]:
+        """Return the cases of ``schema`` where it holds: one of each of its choices."""
+        done, choices = self._always(schema, here, reading)
+        cases: list[Case] = [([], done)]
+        for options in choices.values():
+            cases = _product(cases, options)
+        return cases
+
+    def _always(self, schema: object, here: str, reading: _Evaluating) -> _Applied:
+        """Return what ``schema`` evaluates wherever it holds, and the choices it makes there.
+
+        ``allOf`` and a reference apply their subschemas wherever the schema holds, so what
+        those evaluate joins what it does, and their choices are among its own. A reference's
+        target is read once for one ``unevaluated*`` (Attouche et al. 2026, §6.5), and a choice
+        reached by two ways is one, so definitions that share a base cost what they hold and
+        not the ways to it.
+        """
         if not isinstance(schema, dict):
-            return [_NOTHING]
+            return _NOTHING_APPLIED
         # A resource entered on the way to a `$dynamicRef` is in its scope here too.
         entered = self._dynamic_scope and here in self._dynamic_in
         if entered:
             self._scope.append(self._entering(here))
         try:
-            return self._cases(schema, here, seen, own=own)
+            done = self._evaluated_beside(schema, here, reading)
+            choices: dict[int, list[Case]] = {}
+            held = [self._always(n, _within(here, n), reading) for n in schema.get("allOf", ())]
+            held += [
+                self._always_named(keyword, schema[keyword], here, reading)
+                for keyword in ("$ref", "$dynamicRef")
+                if isinstance(schema.get(keyword), str)
+            ]
+            for other, theirs in held:
+                done |= other
+                choices |= theirs
+            for options in self._choices(schema, here, reading):
+                if options != [_NOTHING]:
+                    choices[id(options)] = options
+            return done, choices
         finally:
             if entered:
                 self._scope.pop()
 
-    def _cases(
-        self, schema: dict[str, Any], here: str, seen: frozenset[_Target], *, own: bool
-    ) -> list[Case]:
-        cases: list[Case] = [([], self._evaluated_beside(schema, here, own=own))]
-        for node in schema.get("allOf", []):
-            cases = _product(cases, self._inside(node, here, seen))
-        for options in (
-            self._any_of_cases(schema.get("anyOf"), here, seen),
-            self._one_of_cases(schema.get("oneOf"), here, seen),
-            self._if_cases(schema, here, seen),
-            self._dependent_cases(schema, here, seen),
-            self._ref_cases(schema.get("$ref"), here, seen),
-            self._ref_cases(schema.get("$dynamicRef"), here, seen, dynamic=True),
-        ):
-            cases = _product(cases, options)
-        if len(cases) > _EVALUATION_CASES:
-            msg = f"unevaluated* reads {len(cases)} cases, past {_EVALUATION_CASES}"
-            raise Unsupported(msg)
-        return cases
-
-    def _inside(self, node: object, here: str, seen: frozenset[_Target]) -> list[Case]:
-        return self._evaluations(node, _within(here, node), seen)
-
-    def _holding(self, node: object, here: str, seen: frozenset[_Target]) -> list[Case]:
-        held = self._compile_at(node, here)
-        return [([held, *conds], done) for conds, done in self._inside(node, here, seen)]
-
-    def _failing(self, node: object, here: str) -> list[Case]:
-        return [([complement(self._compile_at(node, here))], Evaluated())]
-
-    def _any_of_cases(self, branches: object, here: str, seen: frozenset[_Target]) -> list[Case]:
-        if not isinstance(branches, list):
-            return [_NOTHING]
-        if len(branches) > _BRANCHES:
-            msg = f"keyword 'anyOf' holds {len(branches)} branches beside unevaluated*"
-            raise Unsupported(msg)
-        options: list[Case] = []
-        for chosen in itertools.product((True, False), repeat=len(branches)):
-            if any(chosen):
-                combo = [_NOTHING]
-                for node in itertools.compress(branches, chosen):
-                    combo = _product(combo, self._holding(node, here, seen))
-                options += combo
-        return options
-
-    def _one_of_cases(self, branches: object, here: str, seen: frozenset[_Target]) -> list[Case]:
-        if not isinstance(branches, list):
-            return [_NOTHING]
-        return [case for node in branches for case in self._holding(node, here, seen)]
-
-    def _if_cases(self, schema: dict[str, Any], here: str, seen: frozenset[_Target]) -> list[Case]:
-        if "if" not in schema:
-            return [_NOTHING]
-        # An absent branch evaluates nothing, as every schema that is no object does.
-        then = self._inside(schema.get("then"), here, seen)
-        otherwise = self._inside(schema.get("else"), here, seen)
-        return [
-            *_product(self._holding(schema["if"], here, seen), then),
-            *_product(self._failing(schema["if"], here), otherwise),
-        ]
-
-    def _dependent_cases(
-        self, schema: dict[str, Any], here: str, seen: frozenset[_Target]
-    ) -> list[Case]:
-        cases = [_NOTHING]
-        for _, key, node in _dependent_schemas_of(schema):
-            held = has(_field(key))
-            present = [([held, *conds], done) for conds, done in self._inside(node, here, seen)]
-            cases = _product(cases, [*present, _NOTHING])
-        return cases
-
-    def _ref_cases(
-        self, reference: object, here: str, seen: frozenset[_Target], *, dynamic: bool = False
-    ) -> list[Case]:
-        if not isinstance(reference, str):
-            return [_NOTHING]
-        if dynamic:
+    def _always_named(
+        self, keyword: str, reference: str, here: str, reading: _Evaluating
+    ) -> _Applied:
+        """Return `_always` of the schema a reference names, read the first time it is named."""
+        if keyword == "$dynamicRef":
             node, around = self.dynamic_target(reference, here)
         else:
             node, around = self._locate(reference, here)
-        target = (id(node), around)
-        if target in seen:
-            msg = f"$ref {reference!r} reaches itself at one instance beside unevaluated*"
-            raise Unsupported(msg)
-        return self._evaluations(node, _within(around, node), seen | {target})
+        key = ((id(node), around), self._scope[-1])
+        if key in reading.named:
+            if (found := reading.named[key]) is None:
+                msg = f"$ref {reference!r} reaches itself at one instance beside unevaluated*"
+                raise Unsupported(msg)
+            return found
+        reading.named[key] = None
+        found = reading.named[key] = self._always(node, _within(around, node), reading)
+        return found
 
-    def _evaluated_beside(self, schema: dict[str, Any], here: str, *, own: bool) -> Evaluated:
+    def _choices(
+        self, schema: dict[str, Any], here: str, reading: _Evaluating
+    ) -> Iterator[list[Case]]:
+        """Yield the cases of each keyword of ``schema`` that applies one of several schemas."""
+
+        def inside(node: object) -> list[Case]:
+            return self._cases(node, _within(here, node), reading)
+
+        def holding(node: object) -> list[Case]:
+            held = self._compile_at(node, here)
+            return [([held, *conds], done) for conds, done in inside(node)]
+
+        if isinstance(branches := schema.get("anyOf"), list):
+            yield _some_of([holding(node) for node in branches])
+        if isinstance(branches := schema.get("oneOf"), list):
+            yield _one_of_cases([case for node in branches for case in holding(node)])
+        if "if" in schema:
+            # An absent branch evaluates nothing, as every schema that is no object does.
+            failing = complement(self._compile_at(schema["if"], here))
+            otherwise = [([failing, *conds], done) for conds, done in inside(schema.get("else"))]
+            yield _one_of_cases(
+                [*_product(holding(schema["if"]), inside(schema.get("then"))), *otherwise]
+            )
+        for _, key, node in _dependent_schemas_of(schema):
+            held = has(_field(key))
+            yield _one_of_cases(
+                [*(([held, *conds], done) for conds, done in inside(node)), _NOTHING]
+            )
+
+    def _evaluated_beside(
+        self, schema: dict[str, Any], here: str, reading: _Evaluating
+    ) -> Evaluated:
         """Return what a schema object's own keywords evaluate, beside its subschemas.
 
-        An ``unevaluated*`` evaluates what it reads only for a schema around this one, and
-        ``own`` says whether it counts: not for the schema being compiled. The items an older
-        draft's ``contains`` finds are not evaluated by it.
+        An ``unevaluated*`` evaluates what it reads only for a schema around this one, so not
+        for the one being compiled. Keys tell nothing of items, nor items of keys, so what the
+        keyword being read does not ask is left out. The items an older draft's ``contains``
+        finds are not evaluated by it.
         """
+        every = reading.keyword in schema and schema is not reading.around
+        if reading.keyword == "unevaluatedProperties":
+            return Evaluated(
+                names=frozenset(schema.get("properties", {})),
+                patterns=frozenset(schema.get("patternProperties", {})),
+                every_key=every or "additionalProperties" in schema,
+            )
         contains = schema.get("contains")
         if contains is not None and _is_older(schema, "contains"):
             contains, self._held_open.uncounted = None, True
         return Evaluated(
-            names=frozenset(schema.get("properties", {})),
-            patterns=frozenset(schema.get("patternProperties", {})),
-            every_key="additionalProperties" in schema
-            or (own and "unevaluatedProperties" in schema),
             prefix=len(schema.get("prefixItems", [])),
-            every_item="items" in schema or (own and "unevaluatedItems" in schema),
+            every_item=every or "items" in schema,
             contained=() if contains is None else (self._compile_at(contains, here),),
         )
 
@@ -3990,16 +3984,30 @@ class Evaluated:
             self.every_key or other.every_key,
             max(self.prefix, other.prefix),
             self.every_item or other.every_item,
-            self.contained + other.contained,
+            tuple(dict.fromkeys(self.contained + other.contained)),
+        )
+
+    def within(self, other: Evaluated) -> bool:
+        """Return whether ``other`` states every key and every item this one does."""
+        keys = other.every_key or (
+            not self.every_key and self.names <= other.names and self.patterns <= other.patterns
+        )
+        return keys and (
+            other.every_item
+            or (
+                not self.every_item
+                and self.prefix <= other.prefix
+                and set(self.contained) <= set(other.contained)
+            )
         )
 
 
 #: One case of what a schema evaluates: the sets an instance of it is in, and what it
 #: evaluates there.
 Case: TypeAlias = tuple[list[Validator[Any]], Evaluated]
-#: The branches an ``anyOf`` beside ``unevaluated*`` may hold: every nonempty set of them
-#: that holds is a case, fifteen for four.
-_BRANCHES = 4
+#: What a schema evaluates wherever it holds, and the cases of each choice it makes there,
+#: by the identity of their list.
+_Applied: TypeAlias = tuple[Evaluated, dict[int, list[Case]]]
 #: The cases one ``unevaluated*`` reads before it is refused: each is a set built.
 _EVALUATION_CASES = 64
 #: How many ``unevaluated*`` may each be read inside the one before (`Compiler.unevaluated`).
@@ -4010,8 +4018,31 @@ _HELD = 4
 _NOTHING: Case = ([], Evaluated())
 
 
+#: What a schema that is no object applies.
+_NOTHING_APPLIED: _Applied = (Evaluated(), {})
+
+
+class _Evaluating:
+    """What one ``unevaluated*`` has read of what is evaluated beside it."""
+
+    __slots__ = ("around", "keyword", "named")
+
+    def __init__(self, keyword: str, around: dict[str, Any]) -> None:
+        #: The ``unevaluated*`` keyword, and the schema object it stands in.
+        self.keyword, self.around = keyword, around
+        #: What each schema a reference names applies, None while it is being read.
+        self.named: dict[_Key, _Applied | None] = {}
+
+
+def _hold_the_bound(count: int) -> None:
+    """Refuse more than `_EVALUATION_CASES` cases."""
+    if count > _EVALUATION_CASES:
+        msg = f"unevaluated* reads more than {_EVALUATION_CASES} cases"
+        raise Unsupported(msg)
+
+
 def _product(cases: list[Case], others: list[Case]) -> list[Case]:
-    """Return every case of one list met with every case of the other.
+    """Return every case of one list met with every case of the other, counted before one is built.
 
     The case of no condition, `_NOTHING`, alone is the product's identity, and most of a
     schema's keywords give it: either list is returned as it stands, no case built anew.
@@ -4020,7 +4051,53 @@ def _product(cases: list[Case], others: list[Case]) -> list[Case]:
         return cases
     if cases == [_NOTHING]:
         return others
+    _hold_the_bound(len(cases) * len(others))
     return [(a + b, x | y) for a, x in cases for b, y in others]
+
+
+def _past_the_least(cases: list[Case]) -> tuple[list[Case], Callable[[Case], bool]]:
+    """Return the case that stands for the ``cases`` evaluating least, and the test of the others.
+
+    One of ``cases`` holds wherever they are read. Where one evaluates what every other does
+    and no more, that is evaluated whichever holds, so it is a case of no condition and stands
+    for each that evaluates as little (Attouche et al. 2026, Def. 13): branches
+    that all evaluate the same are one case. Where none does, every case is among the others.
+    """
+    least = cases[0][1]
+    for _, done in cases:
+        if done.within(least):
+            least = done
+    if all(least.within(done) for _, done in cases):
+        return [([], least)], lambda case: not case[1].within(least)
+    return [], lambda _case: True
+
+
+def _one_of_cases(cases: list[Case]) -> list[Case]:
+    """Return ``cases``, one of which holds wherever they are read, the least ones as one."""
+    read, others = _past_the_least(cases)
+    read += filter(others, cases)
+    _hold_the_bound(len(read))
+    return read
+
+
+def _some_of(branches: list[list[Case]]) -> list[Case]:
+    """Return the cases of an ``anyOf``, by those of each branch: two are met where both tell more.
+
+    Two cases that hold at once are covered by their meet, or by either of them where it
+    evaluates what the other does (Attouche et al. 2026, Def. 12, §6.4).
+    """
+    read, others = _past_the_least([*itertools.chain(*branches)])
+    for branch in branches:
+        more = [*filter(others, branch)]
+        both = (
+            (conds + theirs, done | other)
+            for conds, done in read
+            for theirs, other in more
+            if not (done.within(other) or other.within(done))
+        )
+        read += [*more, *itertools.islice(both, _EVALUATION_CASES)]
+        _hold_the_bound(len(read))
+    return read
 
 
 def _join(base: str, reference: str) -> str:
@@ -5510,7 +5587,7 @@ def _keys_unevaluated(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
                 }
             ),
         )
-        for conds, done in c.evaluations(s)
+        for conds, done in c.evaluations(s, "unevaluatedProperties")
     ]
     return union(*shapes)
 
@@ -5529,7 +5606,7 @@ def _unevaluated_items(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
 def _items_unevaluated(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
     rest = c.compile(s["unevaluatedItems"])
     shapes: list[Validator[Any]] = []
-    for conds, done in c.evaluations(s):
+    for conds, done in c.evaluations(s, "unevaluatedItems"):
         if done.every_item:
             shapes.append(intersection(*conds))
             continue

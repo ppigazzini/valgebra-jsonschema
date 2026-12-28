@@ -883,3 +883,80 @@ def test_a_text_of_a_subclass_is_the_text_it_holds():
     assert json_key(Word("a")) == json_key("a")
     assert json_key({"k": Word("a")}) == json_key({"k": "a"})
     assert not compile_schema({"uniqueItems": True}).is_valid([Word("a"), "a"])
+
+
+def _evaluated_leaf(rng):
+    return rng.choice([True, {"type": "integer"}, {"const": 1}, {"type": "string"}])
+
+
+#: The keywords that evaluate beside each `unevaluated*`: how often one is drawn, and as what.
+_EVALUATE: dict[str, list[tuple[float, str, Any]]] = {
+    "unevaluatedProperties": [
+        (
+            0.6,
+            "properties",
+            lambda rng: {k: _evaluated_leaf(rng) for k in rng.sample("abc", rng.randint(1, 2))},
+        ),
+        (0.4, "required", lambda rng: rng.sample("abc", 1)),
+        (0.1, "patternProperties", lambda rng: {rng.choice(["^a", "[bc]"]): _evaluated_leaf(rng)}),
+        (0.05, "additionalProperties", _evaluated_leaf),
+    ],
+    "unevaluatedItems": [
+        (0.5, "prefixItems", lambda rng: [_evaluated_leaf(rng) for _ in range(rng.randint(1, 2))]),
+        (0.4, "contains", _evaluated_leaf),
+        (0.1, "items", _evaluated_leaf),
+    ],
+}
+
+
+def _evaluating(rng, keyword, depth):
+    """Draw a schema over what `keyword` reads: the keywords that evaluate, and those in place."""
+    schema: dict[str, Any] = {
+        name: draw(rng) for often, name, draw in _EVALUATE[keyword] if rng.random() < often
+    }
+    if depth and rng.random() < 0.75:
+        inner = [_evaluating(rng, keyword, depth - 1) for _ in range(rng.randint(1, 4))]
+        kind = rng.choice(["allOf", "anyOf", "oneOf", "if", "not", "$ref", "dependentSchemas"])
+        if kind == "if":
+            schema |= dict(zip(("if", "then", "else"), inner, strict=False))
+        elif kind == "$ref":
+            schema[kind] = f"#/$defs/d{rng.randrange(depth)}"
+        elif kind == "dependentSchemas":
+            schema[kind] = {rng.choice("abc"): inner[0]}
+        else:
+            schema[kind] = inner[0] if kind == "not" else inner
+    if rng.random() < 0.08:
+        schema[keyword] = rng.choice([False, _evaluated_leaf(rng)])
+    return schema
+
+
+@pytest.mark.parametrize("keyword", ["unevaluatedProperties", "unevaluatedItems"])
+@pytest.mark.parametrize("seed", range(6))
+def test_unevaluated_keywords_agree_with_the_jsonschema_package_on_random_schemas(keyword, seed):
+    """What the cases evaluate is what the subschemas that hold do, whichever those are."""
+    rng = random.Random(seed)
+    values: list[Any] = [3]
+    for size in range(4):
+        if keyword == "unevaluatedItems":
+            values += map(list, itertools.product([1, "s"], repeat=size))
+            continue
+        for keys in itertools.combinations("abcd", size):
+            values += (
+                dict(zip(keys, held, strict=True))
+                for held in itertools.product([1, "s"], repeat=size)
+            )
+    read = 0
+    for _ in range(60):
+        schema = _evaluating(rng, keyword, 3)
+        # A definition refers to earlier ones alone, so none reaches itself.
+        defs = {f"d{i}": _evaluating(rng, keyword, i) for i in range(3)}
+        schema |= {keyword: rng.choice([False, False, {"type": "integer"}]), "$defs": defs}
+        try:
+            s = compile_schema(schema)
+        except Unsupported:
+            continue
+        read += 1
+        package = jsonschema.Draft202012Validator(schema)
+        for value in values:
+            assert s.is_valid(value) == package.is_valid(value), (schema, value)
+    assert read > 50

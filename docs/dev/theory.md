@@ -165,16 +165,23 @@ through a logical operator in general (Attouche et al. 2026, §4): `{"properties
 `{"a": 1}` and the second refuses it. The compiler splits a schema object into cases, each the
 subschemas it takes as holding and what they evaluate, reads the keyword on each as
 `additionalProperties` past the keys evaluated there or as `items` past the evaluated prefix, and
-reads the schema as their union. The cases need not exclude each other: an `anyOf` gives one for
-every nonempty set of its branches. Any two cases an instance of the schema is in are covered by
-the case of every subschema holding on it, which holds there and evaluates what either does
-(Attouche et al. 2026, Def. 10), and through cases so covered, each evaluating what it states, the
-keyword is pushed exactly (Attouche et al. 2026, Def. 11, §6.6). An `if` gives two cases no
-instance shares, which need no cover. The paper adds the meet of a pair only where no case covers it
-already (Attouche et al. 2026, §6.4), where the compiler takes every set of branches, and
-eliminating the keyword can need an exponentially larger schema whichever is done (Attouche et al.
-2026, Thm. 1): an `anyOf` of more than `_BRANCHES` branches beside it, a schema of more than
-`_EVALUATION_CASES` cases and a `$ref` reaching itself at one instance are refused.
+reads the schema as their union. The schema holds on every case, so what an `allOf` and a `$ref`
+apply is evaluated on each, and a schema two references name is read once for one keyword
+(Attouche et al. 2026, §6.5). Only a keyword that applies one of several is a choice, and the
+choices multiply (Attouche et al. 2026, Def. 13).
+
+The cases need not exclude each other. Any two an instance is in are covered by a third, which
+holds there and evaluates what either does (Attouche et al. 2026, Def. 10), and through cases so
+covered, each evaluating what it states, the keyword is pushed exactly (Attouche et al. 2026,
+Def. 11, §6.6). Two branches of an `anyOf` are met only where neither evaluates what the other
+does, since the one that does covers the pair (Attouche et al. 2026, Def. 12, §6.4). The branches
+that evaluate least, and alike, are one case of no condition: one of the branches holds wherever
+the schema does, and evaluates that much. An `if` gives two cases no instance shares, which need no
+cover.
+
+Eliminating the keyword can need an exponentially larger schema whichever is done (Attouche et al.
+2026, Thm. 1): a schema of more than `_EVALUATION_CASES` cases and a `$ref` reaching itself at one
+instance are refused.
 **[LOAD-BEARING: evaluation-cases]**
 
 A case compiles the subschemas it takes as holding, and a reference in one may lead back to the
@@ -185,9 +192,9 @@ itself it is that fixpoint. Each turn goes a level down the value, or valgebra r
 so a value of finite depth is in it or is not. Such sets hold each other, and each is built again
 inside every other, so more than `_HELD` of them inside each other are refused.
 
-IMPLEMENTED-BY: schema.py::Compiler.evaluations, schema.py::Compiler.unevaluated, schema.py::_unevaluated_properties, schema.py::_unevaluated_items
+IMPLEMENTED-BY: schema.py::Compiler.evaluations, schema.py::Compiler._always, schema.py::_past_the_least, schema.py::_some_of, schema.py::Compiler.unevaluated, schema.py::_unevaluated_properties, schema.py::_unevaluated_items
 
-HELD-BY: test_unevaluated_a_reference_leads_back_to_is_a_fixpoint, test_unevaluated_read_inside_each_other_are_bounded, test_a_key_is_evaluated_where_a_holding_subschema_names_it, test_four_branches_of_an_any_of_beside_unevaluated_properties_are_read, test_sixty_four_cases_are_read, test_a_key_an_if_and_its_branches_evaluate_through_references_is_evaluated, test_every_case_the_compiler_accepts_gets_the_specified_verdict
+HELD-BY: test_unevaluated_a_reference_leads_back_to_is_a_fixpoint, test_unevaluated_read_inside_each_other_are_bounded, test_a_key_is_evaluated_where_a_holding_subschema_names_it, test_branches_that_evaluate_no_more_than_every_other_are_one_case, test_unevaluated_beside_definitions_that_share_a_base_reads_each_once, test_unevaluated_keywords_agree_with_the_jsonschema_package_on_random_schemas, test_sixty_four_cases_are_read, test_a_key_an_if_and_its_branches_evaluate_through_references_is_evaluated, test_every_case_the_compiler_accepts_gets_the_specified_verdict
 
 ## Values spelled out
 

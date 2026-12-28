@@ -41,9 +41,9 @@ def closed(schema: object) -> dict[str, object] | bool:
     property that reads the root is as open as `schema` leaves it. An older draft's document, which
     knows no `unevaluatedProperties`, is first rewritten into draft 2020-12 by `upgrade`, as
     `compile_schema` rewrites it. `compile_schema` refuses the result where it refuses the
-    keyword beside the root's others: an `anyOf` of more than four branches, more than 64
-    cases, or a `$ref` reaching itself at one instance. `Unsupported` is raised for a schema
-    that is neither an object nor a boolean.
+    keyword beside the root's others: more than 64 cases of which subschemas hold, or a
+    `$ref` reaching itself at one instance. `Unsupported` is raised for a schema that is
+    neither an object nor a boolean.
     """
     document, draft = schema, older(schema)
     if draft is not None:

@@ -254,8 +254,8 @@ the closing is written around it, as `{"$ref": …, "unevaluatedProperties": fal
 published schema whole under `$defs`, so a tree's nodes stay open under a closed root. A key the
 root's own `additionalProperties` or `unevaluatedProperties` holds a schema for is evaluated, and
 kept. An older draft's document is upgraded first, and the compiler refuses the closing where it
-refuses `unevaluatedProperties` beside the root's other keywords, an `anyOf` of more than four
-branches among them.
+refuses `unevaluatedProperties` beside the root's other keywords, an `anyOf` of seven branches
+that each name a key of their own among them.
 
 ## A number that is finite
 

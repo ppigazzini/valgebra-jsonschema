@@ -2718,6 +2718,9 @@ def test_a_root_in_another_dialect_names_the_drafts_read():
     words = r"dialect is not supported; drafts 2020-12, 2019-09, 07, 06 and 04 are$"
     with pytest.raises(UnsupportedDialect, match=words):
         Compiler(schema).compile(schema)
+    for uri in (None, 1, ["https://json-schema.org/draft/2020-12/schema"]):
+        with pytest.raises(UnsupportedDialect):
+            compile_schema({"$schema": uri})
 
 
 def test_a_definition_built_inside_another_fixpoint_is_built_again_outside_it():

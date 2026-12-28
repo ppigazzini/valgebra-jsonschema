@@ -48,7 +48,7 @@ The protocol states a schema's dialect, and each reads here as:
 | a document's `$schema` | read as |
 |---|---|
 | absent | draft 2020-12, as the protocol states |
-| draft 2020-12 | draft 2020-12 |
+| draft 2020-12, with an empty fragment or none | draft 2020-12 |
 | draft 2019-09 | rewritten by `upgrade`: an array `items`, and `$recursiveRef` |
 | draft-07, draft-06, draft-04 | rewritten by `upgrade`, as [older drafts](compiler.md#older-drafts) says |
 | anything else | `UnsupportedDialect`, whose message says the dialect is not supported |

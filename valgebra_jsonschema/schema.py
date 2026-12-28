@@ -146,6 +146,13 @@ ANNOTATIONS = frozenset(
 )
 
 DRAFT = "https://json-schema.org/draft/2020-12/schema"
+#: Draft 2020-12's URI as a document may write it: an empty fragment names the same document
+#: (draft 2020-12, section 4.3.5), and the scheme is either, as each older draft's is in `OLDER`.
+_THIS_DRAFT = frozenset(
+    f"{scheme}://json-schema.org/draft/2020-12/schema{end}"
+    for scheme in ("http", "https")
+    for end in ("", "#")
+)
 DRAFT7 = frozenset(
     {
         "http://json-schema.org/draft-07/schema#",
@@ -167,6 +174,11 @@ OLDER = {
         for end in ("", "#")
     },
 }
+
+
+def _is_this_draft(uri: object) -> bool:
+    """Return whether a ``$schema`` names draft 2020-12, as any of its spellings."""
+    return isinstance(uri, str) and uri in _THIS_DRAFT
 
 
 def older(schema: object) -> int | None:
@@ -1905,9 +1917,10 @@ class Compiler:
                     "`upgrade(document, None)` first, as `compile_schema` reads it"
                 )
                 raise Unsupported(msg)
-        if isinstance(root, dict) and root.get("$schema", DRAFT) != DRAFT:
+        named = root.get("$schema", DRAFT) if isinstance(root, dict) else DRAFT
+        if named != DRAFT and not _is_this_draft(named):
             msg = (
-                f"$schema {root['$schema']!r}: this dialect is not supported; "
+                f"$schema {named!r}: this dialect is not supported; "
                 "drafts 2020-12, 2019-09, 07, 06 and 04 are"
             )
             raise UnsupportedDialect(msg)
@@ -2470,7 +2483,8 @@ class Compiler:
         while stack:
             here = stack.pop()
             if isinstance(here, dict) and (here is resource or "$id" not in here):
-                if here.get("$schema", DRAFT) != DRAFT:
+                named = here.get("$schema", DRAFT)
+                if named != DRAFT and not _is_this_draft(named):
                     return False
                 stack.extend(_subschemas(here))
         return True
@@ -6727,7 +6741,7 @@ def _declared(schema: dict[str, Any], around: int | None) -> int | None:
     implementation (section 8.1.1). Each is read in the draft it names, as python-jsonschema and
     jsonschema-rs read it, and one naming none of the drafts here in the draft ``around`` it.
     """
-    if schema["$schema"] == DRAFT:
+    if _is_this_draft(schema["$schema"]):
         return None if around is None else _HELD2020
     draft = older(schema)
     return _HELD4 if draft == DRAFT4 and around != DRAFT4 else draft or around
@@ -7053,7 +7067,7 @@ def dialect(
     one's keywords are annotations, so `UnsupportedDialect` names the first refused.
     """
     uri = schema.get("$schema") if isinstance(schema, dict) else None
-    if not isinstance(uri, str) or uri == DRAFT or uri in OLDER:
+    if not isinstance(uri, str) or uri in _THIS_DRAFT or uri in OLDER:
         return None
     meta = documents.get(uri, documents.get(uri.rstrip("#")))
     declared = meta.get("$vocabulary") if isinstance(meta, dict) else None
@@ -7180,7 +7194,8 @@ def in_dialect(documents: Mapping[str, object], dialect: str) -> dict[str, objec
 def _in_this_dialect(document: object) -> object:
     """Return a supplied document in draft 2020-12, or raise `Unsupported` for its dialect."""
     draft = older(document)
-    if draft is None and isinstance(document, dict) and document.get("$schema", DRAFT) != DRAFT:
-        msg = f"$schema {document['$schema']!r}: this dialect is not supported"
+    named = document.get("$schema", DRAFT) if isinstance(document, dict) else DRAFT
+    if draft is None and not _is_this_draft(named):
+        msg = f"$schema {named!r}: this dialect is not supported"
         raise UnsupportedDialect(msg)
     return upgrade(document, draft)

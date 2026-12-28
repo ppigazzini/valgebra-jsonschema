@@ -14,6 +14,7 @@ from valgebra_jsonschema import (
     Unsupported,
     UnsupportedDialect,
     compile_schema,
+    dialect,
     read_tool,
 )
 
@@ -30,6 +31,33 @@ class TestDialects:
     def test_an_unsupported_dialect_fails_saying_so(self, uri):
         with pytest.raises(UnsupportedDialect, match="this dialect is not supported"):
             compile_schema({"$schema": uri, "type": "object"})
+
+    @pytest.mark.parametrize("scheme", ["http", "https"])
+    @pytest.mark.parametrize("draft", ["draft/2020-12", "draft/2019-09", "draft-07", "draft-06"])
+    def test_an_empty_fragment_names_the_same_draft(self, scheme, draft):
+        # A `contains` of a draft past 07 evaluates its items, and one before 2019-09 none.
+        held = {"contains": {"type": "string"}, "items": {"type": ["string", "integer"]}}
+        read = []
+        for end in ("", "#"):
+            uri = f"{scheme}://json-schema.org/{draft}/schema{end}"
+            schema = {"$schema": uri, "allOf": [held], "minProperties": 1}
+            part = {"$defs": {"p": {"$id": "p", "$schema": uri, **held}}, "$ref": "p"}
+            supplied = compile_schema({"$ref": "urn:x"}, documents={"urn:x": schema})
+            read.append([compile_schema(schema), compile_schema(part), supplied])
+        assert read[0] == read[1]
+        assert read[0][0] == read[0][2]
+
+    @pytest.mark.parametrize("end", ["", "#"])
+    def test_an_empty_fragment_names_the_draft_of_a_resource_inside_an_older_one(self, end):
+        # `prefixItems` is no keyword of draft-07, which reads it as an annotation.
+        this = f"https://json-schema.org/draft/2020-12/schema{end}"
+        part = {"$id": "p", "$schema": this, "prefixItems": [{"type": "string"}]}
+        older = "http://json-schema.org/draft-07/schema#"
+        s = compile_schema({"$schema": older, "definitions": {"p": part}, "allOf": [{"$ref": "p"}]})
+        assert s.is_valid(["a"])
+        assert not s.is_valid([1])
+        # The draft's own meta-schema registers no keyword, wherever a caller holds it.
+        assert dialect({"$schema": this}, {this.rstrip("#"): {"$vocabulary": {}}}, {}) is None
 
     def test_a_dialect_error_is_a_refusal_a_caller_already_catches(self):
         assert issubclass(UnsupportedDialect, Unsupported)

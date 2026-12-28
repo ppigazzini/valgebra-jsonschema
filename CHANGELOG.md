@@ -56,6 +56,8 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   keys in the other order `Unsupported`; `finite` and `renamed` raise a bare error for an `enum`, an
   `allOf` or a `properties` that is no list or object, so a caller that leaves out the tools it refuses
   loses the listing.
+- `$schema` names draft 2020-12 with an empty fragment, `https://json-schema.org/draft/2020-12/schema#`, as
+  each older draft's does, where 0.0.21 raises `UnsupportedDialect` for it.
 - A pattern this package does not read says so. In 0.0.21 a group that sets flags, `(?i:...)`, and the
   property `Changes_When_NFKC_Casefolded` are said to be what ECMA-262 refuses, and it reads both.
 - `admitted` words a `type` list beside a bound: `{"type": ["number", "null"], "minimum": 0}` is `a number

@@ -61,8 +61,7 @@ _CONTROL = {"f": 0x0C, "n": 0x0A, "r": 0x0D, "t": 0x09, "v": 0x0B, "b": 0x08}
 #: What an escape makes literal under the ``u`` flag: ``SyntaxCharacter`` and ``/``.
 _SYNTAX = frozenset("^$\\.*+?()[]{}|/")
 #: The General_Category values ECMA-262 names, short, long and alias, which valgebra's
-#: engine reads alike. A binary property or a Script value without ``sc=`` is refused
-#: rather than read through the engine's looser matching.
+#: engine reads alike.
 _CATEGORIES = frozenset(
     {
         *("L", "Lu", "Ll", "Lt", "LC", "Lm", "Lo", "M", "Mn", "Mc", "Me", "N", "Nd", "Nl"),
@@ -79,10 +78,38 @@ _CATEGORIES = frozenset(
         *("Unassigned", "digit", "punct", "cntrl", "Combining_Mark"),
     }
 )
+#: The binary properties ECMA-262 names, long and alias, but the one valgebra's engine lacks. The
+#: engine matches a name loosely, so a name is looked up here first, and a Script value is read
+#: behind ``sc=`` or ``scx=`` alone.
+_BINARY = frozenset(
+    {
+        *("ASCII", "ASCII_Hex_Digit", "AHex", "Alphabetic", "Alpha", "Any", "Assigned"),
+        *("Bidi_Control", "Bidi_C", "Bidi_Mirrored", "Bidi_M", "Case_Ignorable", "CI", "Cased"),
+        *("Changes_When_Casefolded", "CWCF", "Changes_When_Casemapped", "CWCM"),
+        *("Changes_When_Lowercased", "CWL", "Changes_When_Titlecased", "CWT"),
+        *("Changes_When_Uppercased", "CWU", "Dash", "Default_Ignorable_Code_Point", "DI"),
+        *("Deprecated", "Dep", "Diacritic", "Dia", "Emoji", "Emoji_Component", "EComp"),
+        *("Emoji_Modifier", "EMod", "Emoji_Modifier_Base", "EBase", "Emoji_Presentation"),
+        *("EPres", "Extended_Pictographic", "ExtPict", "Extender", "Ext", "Grapheme_Base"),
+        *("Gr_Base", "Grapheme_Extend", "Gr_Ext", "Hex_Digit", "Hex", "IDS_Binary_Operator"),
+        *("IDSB", "IDS_Trinary_Operator", "IDST", "ID_Continue", "IDC", "ID_Start", "IDS"),
+        *("Ideographic", "Ideo", "Join_Control", "Join_C", "Logical_Order_Exception", "LOE"),
+        *("Lowercase", "Lower", "Math", "Noncharacter_Code_Point", "NChar", "Pattern_Syntax"),
+        *("Pat_Syn", "Pattern_White_Space", "Pat_WS", "Quotation_Mark", "QMark", "Radical"),
+        *("Regional_Indicator", "RI", "Sentence_Terminal", "STerm", "Soft_Dotted", "SD"),
+        *("Terminal_Punctuation", "Term", "Unified_Ideograph", "UIdeo", "Uppercase", "Upper"),
+        *("Variation_Selector", "VS", "White_Space", "space", "XID_Continue", "XIDC"),
+        *("XID_Start", "XIDS"),
+    }
+)
+#: The binary property ECMA-262 names and valgebra's engine lacks.
+_UNREAD = frozenset({"Changes_When_NFKC_Casefolded", "CWKCF"})
 _SCRIPT = re.compile(r"(?:Script|sc|Script_Extensions|scx)=[A-Z][a-z]+(?:_[A-Z][a-z]+)*")
 _HEX = frozenset("0123456789abcdefABCDEF")
 _QUANTIFIER = re.compile(r"\{([0-9]+)(,([0-9]*))?\}")
 _GROUP = re.compile(r"\(\?(?::|=|!|<=|<!|<[A-Za-z_$][A-Za-z0-9_$]*>)")
+#: A group that sets flags for what it holds, or clears them: ``(?i:``, ``(?s-m:``.
+_FLAGGED = re.compile(r"\(\?([ims]*)(?:-([ims]*))?:")
 
 #: What a schema writes for each text valgebra is given, by the text: a pattern, or the strings a
 #: ``const`` or an ``enum`` lists.
@@ -94,6 +121,11 @@ _Atom: TypeAlias = int | tuple[tuple[int, int], ...] | str
 
 def _refuse(pattern: str, what: str) -> Unsupported:
     return Unsupported(f"pattern {pattern!r} holds {what}, which ECMA-262 refuses under `u`")
+
+
+def _unread(pattern: str, what: str) -> Unsupported:
+    """Return the refusal of a construct ECMA-262 reads and this module does not."""
+    return Unsupported(f"pattern {pattern!r} holds {what}, which this package does not read")
 
 
 def _point(cp: int) -> str:
@@ -152,9 +184,10 @@ def _property(pattern: str, i: int) -> tuple[str, int]:
     name = braced[1] if braced else ""
     end = braced.end() if braced else i + 2
     category = name.removeprefix("General_Category=").removeprefix("gc=")
-    if category not in _CATEGORIES and not _SCRIPT.fullmatch(name):
-        raise _refuse(pattern, f"the property escape {pattern[i:end]!r}")
-    return pattern[i:end], end
+    if category in _CATEGORIES or name in _BINARY or _SCRIPT.fullmatch(name):
+        return pattern[i:end], end
+    refuse = _unread if name in _UNREAD else _refuse
+    raise refuse(pattern, f"the property escape {pattern[i:end]!r}")
 
 
 def _escape(pattern: str, i: int) -> tuple[_Atom, int]:
@@ -205,16 +238,18 @@ def ecma(pattern: str) -> str:
 
     The pattern is read as ECMA-262 reads it under the ``u`` flag and written back with
     nothing valgebra's engine could read otherwise: every literal is a ``\x{...}`` code
-    point, every class a list of code point ranges and General_Category or Script
-    property escapes, ``\d``, ``\w``, ``\s`` and their complements the ASCII and ECMA-262
-    ranges they denote there, ``.`` every code point but ECMA-262's four line terminators,
-    and ``\b``, ``\B`` boundaries of its ASCII word characters. Annex B's literals, which
+    point, every class a list of code point ranges and property escapes, of a
+    General_Category, a Script or a binary property, ``\d``, ``\w``, ``\s`` and their
+    complements the ASCII and ECMA-262 ranges they denote there, ``.`` every code point but
+    ECMA-262's four line terminators, and ``\b``, ``\B`` boundaries of its ASCII word
+    characters. Annex B's literals, which
     every dialect reads as the character -- an escape of punctuation, a lone ``]`` or
     ``}``, a ``{`` that opens no count -- are read so. Every other construct ECMA-262
     refuses under ``u`` is refused: an escape it does not define, a quantifier with
     nothing to repeat, a group form other than ``(?:``, a lookaround or a named group, a
-    class range with a class escape at an end. A construct valgebra's engine refuses -- a
-    lookaround, a backreference -- is refused when the set is built.
+    class range with a class escape at an end. A group that sets flags and a name past ASCII
+    mean something there and are refused as unread here. A construct valgebra's engine
+    refuses -- a lookaround, a backreference -- is refused when the set is built.
     """
     out: list[str] = []
     repeatable = False
@@ -255,9 +290,24 @@ def _token(pattern: str, i: int, *, repeatable: bool) -> tuple[str, int, bool]:
     if ch == "(" and pattern.startswith("?", i + 1):
         group = _GROUP.match(pattern, i)
         if group is None:
-            raise _refuse(pattern, "a group form other than (?:, a lookaround or a name")
+            raise _group_refused(pattern, i)
         return group[0], group.end(), False
     return ch, i + 1, ch not in "(|^$"
+
+
+def _group_refused(pattern: str, i: int) -> Unsupported:
+    """Return the refusal of the group form at ``i``, which `_GROUP` does not read.
+
+    ECMA-262 lets a group set and clear the flags ``i``, ``m`` and ``s``, each named once and one
+    of them at least, and a name hold any letter of an identifier, or an escape of one.
+    """
+    if flagged := _FLAGGED.match(pattern, i):
+        flags = flagged[1] + (flagged[2] or "")
+        if flags and len(set(flags)) == len(flags):
+            return _unread(pattern, f"a group that sets flags, {flagged[0]!r}")
+    if pattern.startswith("<", i + 2):
+        return _unread(pattern, "a group named by no ASCII identifier")
+    return _refuse(pattern, "a group form other than (?:, a lookaround or a name")
 
 
 def _quantifier_end(pattern: str, i: int) -> int:

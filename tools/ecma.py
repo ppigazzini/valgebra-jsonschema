@@ -35,6 +35,7 @@ from typing import Annotated, Any
 from valgebra import Regex, Validator
 
 from valgebra_jsonschema.errors import Unsupported
+from valgebra_jsonschema.patterns import _BINARY
 from valgebra_jsonschema.sample import _from_pattern
 from valgebra_jsonschema.schema import compile_schema
 
@@ -45,6 +46,10 @@ TEXTS = 64
 LONGEST = 32
 #: The first code point past the Basic Multilingual Plane, which UTF-16 writes as two units.
 ASTRAL = 0x10000
+
+#: The binary properties whose characters the Unicode release Node reads moves by the dozen: 39
+#: and 672 of those both releases assign. The ledger says which release a property is read by.
+MOVED = frozenset({"Diacritic", "Dia", "Extended_Pictographic", "ExtPict"})
 
 #: One pattern for each construct the compiler page says a `pattern` is written with: literals
 #: and astral code points, classes and their ranges, the class escapes, `.`, the boundaries, the
@@ -119,6 +124,11 @@ WRITTEN = (
     "(a)\\1",
     "(?<=a)b",
     "a(?=b)",
+    "^(?i:a)$",
+    "^\\p{CWKCF}$",
+    "^\\P{Any}$",
+    "^[^\\p{ASCII}]$",
+    *(f"^\\p{{{name}}}+$" for name in sorted(_BINARY - MOVED)),
 )
 
 #: Characters each pattern is asked of alone, and spliced into each text drawn for it: digits and

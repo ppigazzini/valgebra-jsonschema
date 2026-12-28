@@ -30,6 +30,9 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   tells an `if` by the side it picks. valgebra reports the side nearer the value, which in 11,948 of
   23,260 refusals drawn is not the one picked: for `{"mode": "slow", "speed": 0.8}` past a slow limit of
   0.5 it says that `mode` is not `"fast"`, and `failures` that `speed` is past the `maximum` of `else`.
+- A `pattern` holds the binary properties of ECMA-262, `\p{Alphabetic}`, `\p{White_Space}` and 50 more, by
+  either name of each. They read as Node 26 reads them on every character that Unicode 16.0 and 17.0 both
+  assign, but the ones 17.0 moved, which the conformance ledger counts.
 
 ### Fixed
 
@@ -50,6 +53,8 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   keys in the other order `Unsupported`; `finite` and `renamed` raise a bare error for an `enum`, an
   `allOf` or a `properties` that is no list or object, so a caller that leaves out the tools it refuses
   loses the listing.
+- A pattern this package does not read says so. In 0.0.21 a group that sets flags, `(?i:...)`, and the
+  property `Changes_When_NFKC_Casefolded` are said to be what ECMA-262 refuses, and it reads both.
 - `admitted` words a `type` list beside a bound: `{"type": ["number", "null"], "minimum": 0}` is `a number
   of at least 0`, `null`, and a `TypeError` in 0.0.21.
 - An array of unique items compiles where the first of them holds many values: images of 64 by 64 by 32

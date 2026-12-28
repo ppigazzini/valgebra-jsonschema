@@ -131,9 +131,11 @@ is an annotation. Beside `prefixItems` it is refused: its author meant the items
 and ignoring it would admit values they meant to refuse.
 
 A `pattern` is read by translating it into valgebra's dialect, and one the translation cannot
-write, a lookaround past the pattern's start or a backreference, refuses its schema: 5 of
-JSONSchemaBench's 9558. A second engine reading ECMA-262 for those alone, as a predicate, would
-split this package's reading of a pattern in two, the translation's and the engine's, whose
+write refuses its schema, 5 of JSONSchemaBench's 9558: a lookaround past the pattern's start, a
+backreference, a group that sets flags, `(?i:...)`, a group named by no ASCII identifier, and the
+property `Changes_When_NFKC_Casefolded`. The refusal says that this package does not read the
+construct, and of one invalid under `u` that ECMA-262 refuses it. A second engine reading ECMA-262
+for those alone, as a predicate, would split this package's reading of a pattern in two, the translation's and the engine's, whose
 agreement nothing tests past the patterns it takes, and would make a package of Python over
 valgebra carry a native dependency for them. Refusing a schema it cannot evaluate is what the
 specification's next release requires.
@@ -143,6 +145,7 @@ specification's next release requires.
 | what | the specification | `jsonschema` 4.26.0 | this package | why |
 |---|---|---|---|---|
 | `pattern` classes `\d`, `\w`, `\s`, `.`, boundaries `\b`, `\B` | ECMA-262: ASCII digits and word characters, ECMA-262 white space, any character but four line terminators, boundaries of ASCII word characters | Python's `re`: Unicode classes | ECMA-262 | the specification; on `optional/ecmascript-regex` `jsonschema` passes 42 of 74, this package 74 of 74 (`tools/suite.py --reference`) |
+| a property escape, `\p{Alphabetic}`, on a character whose property a release of Unicode moves | the latest Unicode | none is read | Unicode 16.0, which valgebra's engine holds | the engine's tables: beside Unicode 17.0, `\p{Extended_Pictographic}` parts on 672 of the characters both assign, `\p{Diacritic}` on 39, and any other binary property on two at most |
 | `$` before a final newline | no match | match | no match | the specification |
 | an escape of punctuation ECMA-262 leaves undefined under the `u` flag (`\:`, `\-` outside a class), a lone `]` or `}`, a `{` that opens no count | a pattern with one is not valid under `u`; Annex B reads the character | the character | the character, the rest of the pattern as under `u`; `{,` is refused | every dialect reads the character: Annex B, Python's `re` and valgebra's engine, but for `{,`, which `re` reads as a count from zero, so a pattern holding one may mean either; Annex B reads the rest of such a pattern by UTF-16 code units, where `u` reads code points. 34 of the corpus's 2471 patterns hold one; any other construct invalid under `u` is refused |
 | fractional `multipleOf` | the decimal numbers written | binary floats: `0.0075` is not a multiple of `0.0001` | exact rationals: a value's shortest decimal, an integral value its integer | the specification; an integral value read as its integer agrees with an integral step's reading, as it must, since a multiple of 3 is one of 1.5 |

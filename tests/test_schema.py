@@ -5464,12 +5464,57 @@ class TestEcmaDialect:
             (r"\pL", "the property escape " + repr("\\p")),
             (r"\p{}", "the property escape " + repr("\\p{}")),
             (r"\p{Foo}", "the property escape " + repr("\\p{Foo}")),
+            # valgebra's engine reads a name whatever its case, and a script with no `sc=`.
+            (r"\p{alphabetic}", "the property escape " + repr("\\p{alphabetic}")),
+            (r"\p{Greek}", "the property escape " + repr("\\p{Greek}")),
+            *(
+                (group, "a group form other than (?:, a lookaround or a name")
+                for group in (
+                    "(?-:a)",
+                    "(?ii:a)",
+                    "(?i-i:a)",
+                    "(?x:a)",
+                    "(?Pab>c)",
+                )
+            ),
         ],
     )
     def test_each_refusal_names_the_pattern_and_what_it_holds(self, pattern, what):
         said = f"pattern {pattern!r} holds {what}, which ECMA-262 refuses under `u`"
         with pytest.raises(Unsupported, match=f"^{re.escape(said)}$"):
             patterns.ecma(pattern)
+
+    @pytest.mark.parametrize(
+        ("pattern", "what"),
+        [
+            (r"\p{CWKCF}", "the property escape " + repr("\\p{CWKCF}")),
+            (r"\P{CWKCF}", "the property escape " + repr("\\P{CWKCF}")),
+            ("(?i:a)", "a group that sets flags, '(?i:'"),
+            ("x(?s-im:a)", "a group that sets flags, '(?s-im:'"),
+            ("(?-m:a)", "a group that sets flags, '(?-m:'"),
+            *(
+                (group, "a group named by no ASCII identifier")
+                for group in ("(?<é>a)", "(?<$é1>a)", r"(?<\u0061>a)", "(?<1>a)", "(?<a", "(?<")
+            ),
+        ],
+    )
+    def test_a_construct_ecma_262_reads_is_refused_as_this_package_s_limit(self, pattern, what):
+        said = f"pattern {pattern!r} holds {what}, which this package does not read"
+        with pytest.raises(Unsupported, match=f"^{re.escape(said)}$"):
+            compile_schema({"pattern": pattern})
+
+    def test_a_binary_property_is_read_by_either_of_its_names(self):
+        for one, other, held in (
+            ("Alphabetic", "Alpha", "é"),
+            ("White_Space", "space", "\x85"),
+            ("Uppercase", "Upper", "É"),
+            ("ID_Start", "IDS", "x"),
+        ):
+            asked = compile_schema({"pattern": rf"^\p{{{one}}}$"})
+            assert asked.is_valid(held)
+            assert not asked.is_valid("-")
+            assert asked.is_equivalent(compile_schema({"pattern": rf"^[\p{{{other}}}]$"}))
+            assert not asked.is_equivalent(compile_schema({"pattern": rf"^\P{{{one}}}$"}))
 
     @pytest.mark.parametrize(
         "pattern",

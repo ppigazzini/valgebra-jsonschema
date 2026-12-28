@@ -23,7 +23,7 @@ from __future__ import annotations
 from typing import Any
 
 from valgebra_jsonschema.errors import Unsupported
-from valgebra_jsonschema.schema import _LEAVES, MAX_NESTING, older, upgrade
+from valgebra_jsonschema.schema import _LEAVES, MAX_NESTING, _upgrade_root, older
 
 #: The URI a schema with no `$id` is embedded under. `.invalid` is no document's (RFC 2606,
 #: section 2).
@@ -47,7 +47,7 @@ def closed(schema: object) -> dict[str, object] | bool:
     """
     document, draft = schema, older(schema)
     if draft is not None:
-        schema = upgrade(schema, draft)
+        schema = _upgrade_root(schema, draft)
     if schema is False:
         return False
     if schema is True:

@@ -2700,7 +2700,11 @@ def test_a_draft_07_document_compiles_only_through_upgrade():
         "definitions": {"s": {"type": "string"}},
         "properties": {"x": {"$ref": "#/definitions/s", "maxLength": 1}},
     }
-    with pytest.raises(Unsupported, match=r"^a draft-07 document is read through `upgrade`"):
+    said = (
+        "a draft-07 document is read through `upgrade(document)` first, as `compile_schema` "
+        "reads it"
+    )
+    with pytest.raises(Unsupported, match=f"^{re.escape(said)}$"):
         Compiler(schema).compile(schema)
     assert compile_schema(schema).is_valid({"x": "abc"})
     newer = {**schema, "$schema": "https://json-schema.org/draft/2019-09/schema"}
@@ -2984,7 +2988,7 @@ def test_a_root_a_reference_names_is_refused_as_one_compiled():
         "$schema": "http://json-schema.org/draft-07/schema#",
         "properties": {"a": {"$ref": "#"}},
     }
-    with pytest.raises(Unsupported, match="a draft-07 document is read through `upgrade`"):
+    with pytest.raises(Unsupported, match="a draft-07 document is read through `upgrade"):
         Compiler(older).compile(older["properties"]["a"])
 
 
@@ -3466,7 +3470,7 @@ def test_a_container_valgebra_refuses_is_refused_as_past_its_limit(monkeypatch):
 
 def test_a_refinement_asked_alone_refuses_an_older_document():
     compiler = Compiler({"$schema": "http://json-schema.org/draft-07/schema#"})
-    with pytest.raises(Unsupported, match="read through `upgrade` first"):
+    with pytest.raises(Unsupported, match=r"read through `upgrade\(document\)` first"):
         compiler.compile({"type": "string", "minLength": 1})
 
 
@@ -4711,7 +4715,9 @@ def test_below_reads_no_keyword_it_cannot_narrow_by_as_narrowing():
     # `not` and a lone `if` constrain the field, but no subschema holds what they leave.
     for schema in ({"not": {"properties": {"f": {"type": "string"}}}}, {"if": True, "then": {}}):
         assert Compiler(schema).below(("f",)).is_equivalent(compile_schema(True))
-    with pytest.raises(Unsupported, match=r"^a draft-07 document is read through `upgrade` first"):
+    with pytest.raises(
+        Unsupported, match=r"^a draft-07 document is read through `upgrade\(document\)` first"
+    ):
         Compiler({"$schema": "http://json-schema.org/draft-07/schema#"}).below(("f",))
     newer = {"$schema": "https://json-schema.org/draft/2019-09/schema"}
     with pytest.raises(Unsupported, match=r"^a draft-2019-09 document is read through"):
@@ -4937,7 +4943,9 @@ def test_properties_lists_no_key_of_a_root_holding_values_but_no_object():
 
 def test_properties_reads_an_older_draft_through_upgrade_and_refuses_what_compile_does():
     older = {"$schema": "http://json-schema.org/draft-07/schema#", "properties": {"a": {}}}
-    with pytest.raises(Unsupported, match=r"^a draft-07 document is read through `upgrade` first"):
+    with pytest.raises(
+        Unsupported, match=r"^a draft-07 document is read through `upgrade\(document\)` first"
+    ):
         Compiler(older).properties()
     assert list(Compiler(upgrade(older, 7)).properties()) == ["a"]
     looping = {"$defs": {"x": {"$ref": "#/$defs/x"}}, "$ref": "#/$defs/x"}

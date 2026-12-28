@@ -17,7 +17,9 @@ conformance page's ledger names the constructs read as Annex B reads them. Annex
 pattern by UTF-16 code units where the compiler reads code points, so such a pattern is asked of
 texts inside the Basic Multilingual Plane alone. A text holds no lone surrogate, which no
 pattern matches here (the ledger again), nor a character either engine leaves unassigned, since
-their Unicode tables are of different releases. And a text is at most 32 characters: V8
+their Unicode tables are of different releases. V8 14.6 misses the match of a class ending an
+unanchored pattern on a text's last character past that plane, `/[^a]$/u` on one emoji, which
+ECMA-262 finds: a difference of that shape is V8's. And a text is at most 32 characters: V8
 backtracks, and a pattern of nested counts takes it a minute on a text of 58.
 """
 

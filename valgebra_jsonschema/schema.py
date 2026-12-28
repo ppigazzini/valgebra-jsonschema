@@ -190,7 +190,10 @@ def older(schema: object) -> int | None:
 def _through_upgrade(draft: int) -> str:
     """Return why a schema of an older draft is refused where one of draft 2020-12 is read."""
     name = "2019-09" if draft == DRAFT2019 else f"0{draft}"
-    return f"a draft-{name} document is read through `upgrade` first, as `compile_schema` reads it"
+    return (
+        f"a draft-{name} document is read through `upgrade(document)` first, "
+        "as `compile_schema` reads it"
+    )
 
 
 #: Draft 2020-12 keywords translated to sets: exactly, or as an opaque predicate
@@ -6661,8 +6664,11 @@ _CHANGED: Mapping[int | None, frozenset[str]] = {
 }
 
 
-def upgrade(schema: object, draft: int | None = 7) -> object:
+def upgrade(schema: object, draft: int | Literal["declared"] | None = "declared") -> object:
     """Rewrite an older schema into the draft 2020-12 one with the same meaning.
+
+    It is read in the draft its ``$schema`` declares, and in draft 7 where it holds none; a caller
+    who knows the draft gives it, `older`'s answer among them.
 
     The keywords whose meaning changed: an ``items`` array is ``prefixItems``, with
     ``additionalItems`` as ``items``; ``dependencies`` splits into ``dependentRequired``
@@ -6698,6 +6704,14 @@ def upgrade(schema: object, draft: int | None = 7) -> object:
     finds by a keyword dropped or renamed is held beside its object (`_Rewritten`). No JSON text
     parses to either, so a document written out as JSON and read back loses both.
     """
+    if draft == "declared":
+        # One declaring a dialect not read here is left for the compiler to refuse by its name.
+        draft = older(schema) if isinstance(schema, dict) and "$schema" in schema else 7
+    return _upgrade_root(schema, draft)
+
+
+def _upgrade_root(schema: object, draft: int | None) -> object:
+    """Return `upgrade`'s reading of a document in the draft given."""
     names_older = _check_nesting(schema)
     return _upgrade(schema, draft, root=True) if draft or names_older else schema
 
@@ -7116,7 +7130,7 @@ def compile_schema(
         keywords = {**read, **(keywords or {})}
     if documents and isinstance(schema, dict) and isinstance(schema.get("$schema"), str):
         documents = in_dialect(documents, schema["$schema"])
-    schema = upgrade(schema, older(schema))
+    schema = _upgrade_root(schema, older(schema))
     return compile_with_fallbacks(
         schema,
         schema,
@@ -7198,4 +7212,4 @@ def _in_this_dialect(document: object) -> object:
     if draft is None and not _is_this_draft(named):
         msg = f"$schema {named!r}: this dialect is not supported"
         raise UnsupportedDialect(msg)
-    return upgrade(document, draft)
+    return _upgrade_root(document, draft)

@@ -788,7 +788,7 @@ def test_a_compiler_reads_no_part_of_a_document_as_a_draft_it_is_not_of(reader) 
         named = "2019-09" if draft == 2019 else f"0{draft}"
         root = {"$schema": DRAFTS[draft], "properties": {"a": part}, **held}
         with pytest.raises(
-            Unsupported, match=f"^a draft-{named} document is read through `upgrade`"
+            Unsupported, match=f"^a draft-{named} document is read through `upgrade"
         ):
             read(Compiler(root), part)
         inner = {"$schema": DRAFTS[draft], **part}
@@ -806,7 +806,7 @@ def test_a_compiler_reads_no_part_of_a_document_as_a_draft_it_is_not_of(reader) 
 def test_a_compiler_reads_no_schema_beside_its_document_as_a_draft_it_is_not_of() -> None:
     part = {"$schema": DRAFTS[7], "prefixItems": [{"type": "integer"}]}
     for schema in (part, {"not": part}):
-        with pytest.raises(Unsupported, match=r"^a draft-07 document is read through `upgrade`"):
+        with pytest.raises(Unsupported, match=r"^a draft-07 document is read through `upgrade"):
             Compiler(True).compile(schema)
     for named in (5, [], "http://example.com/dialect"):
         assert Compiler(True).compile({"$schema": named, "minimum": 1}).is_valid(1)
@@ -1152,3 +1152,63 @@ def test_a_recursion_keyword_nothing_reads_refuses_no_document() -> None:
         keyword = next(iter(held))
         with pytest.raises(Unsupported, match=re.escape(f"keyword {keyword!r} is not supported")):
             compile_schema(held)
+
+
+@pytest.mark.parametrize("draft", [4, 6, 7, 2019, None])
+def test_a_document_is_rewritten_from_the_draft_it_declares(draft: int | None) -> None:
+    # A draft before 2019-09 drops what stands beside a `$ref`, and 2020-12 has no `items` array.
+    held: dict[str, Any] = {
+        "definitions": {"d": {"type": "array"}},
+        "allOf": [{"$ref": "#/definitions/d", "maxItems": 1}],
+        ("prefixItems" if draft is None else "items"): [{"type": "string"}],
+    }
+    schema = {"$schema": DRAFTS[draft], **held}
+    read = upgrade(schema)
+    assert read == upgrade(schema, draft)
+    assert (read is schema) == (draft is None)
+    s = Compiler(read).compile(read)
+    assert s == compile_schema(schema)
+    assert s.is_valid(["a", "b"]) == (draft in {4, 6, 7})
+    assert not s.is_valid([1])
+    # One declaring none is read as draft-07 is, and a boolean is itself.
+    older = {**held, "items": [{"type": "string"}]}
+    assert upgrade(older) == upgrade(older, 7)
+    assert upgrade(True) is True
+
+
+def test_a_document_in_a_dialect_not_read_is_refused_by_its_name_once_rewritten() -> None:
+    schema = {"$schema": "https://example.com/dialect", "type": "string"}
+    read = upgrade(schema)
+    assert read == schema
+    with pytest.raises(UnsupportedDialect, match=r"https://example\.com/dialect"):
+        Compiler(read).compile(read)
+
+
+@pytest.mark.parametrize(
+    ("schema", "value"),
+    [
+        ({"additionalProperties": {"type": "integer"}, "unevaluatedProperties": False}, {"b": 1}),
+        (
+            {
+                "$id": "https://example.com/root",
+                "properties": {
+                    "k": {
+                        "not": {
+                            "$id": "inside",
+                            "required": ["a"],
+                            "properties": {
+                                "a": {"anyOf": [{"type": "integer"}, {"$recursiveRef": "#"}]}
+                            },
+                        }
+                    }
+                },
+            },
+            {"k": {"a": {}}},
+        ),
+    ],
+)
+def test_a_shape_of_draft_2019_09_python_jsonschema_misreads(schema, value) -> None:
+    """The conformance ledger names both; a release that repairs one takes its row out."""
+    schema = {"$schema": DRAFTS[2019], **schema}
+    assert compile_schema(schema).is_valid(value)
+    assert not jsonschema.Draft201909Validator(schema).is_valid(value)

@@ -69,6 +69,9 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 ### Changed
 
+- `upgrade(document)` reads the draft the document's `$schema` declares, and draft-07 where it holds none. In
+  0.0.21 it reads draft-07 whatever the document declares: a draft 2019-09 `$ref` loses the keywords beside
+  it, and a draft 2020-12 `prefixItems` is dropped.
 - `Compiler.evaluations(schema, keyword)` takes the keyword its cases are read for, `unevaluatedProperties`
   or `unevaluatedItems`, and returns the cases of that one. In 0.0.21 it takes the schema alone and
   returns the cases of both.

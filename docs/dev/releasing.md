@@ -126,12 +126,18 @@ git diff --stat "v$LAST" -- valgebra_jsonschema
 **Every figure of a release is read before its bump, and none after it**: nothing is counted or
 timed once the index serves the wheel, which holds the tree's Python files and nothing compiled.
 Where the diff moves no code, step 1 is skipped and the bump's message says so. Elsewhere, name
-the functions the diff changes, then a compile, a check or a relation that reaches each, and read
-those. A rise against the last release is restored, the repair folded into the commit of the
-window that made it. One that stays is named in the version's section with what it buys. A figure
-a page states is taken again where the code behind it changed, by the command its section names.
-The counts of a study are the gate's, whose `--check` holds each, and one that moves is
-regenerated in the commit that moves it.
+the functions the diff changes, then a compile, a check or a relation that reaches each, and
+read those. A figure a page states is taken again where the code behind it changed, by the
+command its section names. The counts of a study are the gate's, whose `--check` holds each, and
+one that moves is regenerated in the commit that moves it.
+
+**Every version is faster than the last one.** On par is accepted, and a rise is work before the
+bump, whatever its size. The repair is folded into the commit of the window that made it. Where
+the rise itself cannot go, the path it stands on is made cheaper elsewhere, until the sum is no
+higher. A rise stays on two conditions together: **six repairs were built and measured**, each a
+technique of [the performance page](../performance.md) or a published result that bears on the
+path, and **the version does much more work there** than the last one did. The version's section
+names it with that work, and the commit's message lists the six with what each measured.
 
 **A time is read with no other work of yours running; a count needs no such care.**
 [`count`](../performance.md#counting-a-call) reads cachegrind's instructions, which load does not

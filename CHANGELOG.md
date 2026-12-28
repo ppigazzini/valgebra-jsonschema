@@ -55,7 +55,8 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   `{"unevaluatedProperties": false, "allOf": [{"properties": null}]}` raises `TypeError`, and the same
   keys in the other order `Unsupported`; `finite` and `renamed` raise a bare error for an `enum`, an
   `allOf` or a `properties` that is no list or object, so a caller that leaves out the tools it refuses
-  loses the listing.
+  loses the listing. `renamed` keeps a value it can read past, which `compile_schema` refuses of the
+  result as it does of the schema.
 - `$schema` names draft 2020-12 with an empty fragment, `https://json-schema.org/draft/2020-12/schema#`, as
   each older draft's does, where 0.0.21 raises `UnsupportedDialect` for it.
 - A pattern this package does not read says so. In 0.0.21 a group that sets flags, `(?i:...)`, and the

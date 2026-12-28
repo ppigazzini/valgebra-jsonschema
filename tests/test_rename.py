@@ -8,6 +8,13 @@ from typing import Any
 import pytest
 
 from valgebra_jsonschema import Unsupported, compile_schema, renamed
+from valgebra_jsonschema.rename import _NAME_FREE, _SAME_INSTANCE, _SAME_INSTANCE_LISTS
+
+#: The keywords a renaming reads the names of keys in.
+_READ_BY_NAME = {
+    *("properties", "required", "dependentRequired", "dependentSchemas", "dependencies", "const"),
+    *("enum", "propertyNames", "patternProperties"),
+}
 
 #: J4's pair: a result whose two keys agree, and an input whose `if` reads that agreement.
 OUT = {
@@ -199,6 +206,58 @@ def test_an_empty_renaming_gives_the_schema_as_written() -> None:
 def test_a_schema_neither_an_object_nor_a_boolean_is_refused(schema: object, kind: str) -> None:
     with pytest.raises(Unsupported, match=f"^a schema is an object or a boolean, not {kind}$"):
         renamed(schema, {"a": "x"})
+
+
+@pytest.mark.parametrize(
+    ("keyword", "held"),
+    [
+        ("required", "ab"),
+        ("required", {"a": 1}),
+        ("enum", "ab"),
+        ("enum", {"a": 1}),
+        ("dependentRequired", {"a": "bc"}),
+        ("properties", 3),
+        ("dependentSchemas", None),
+        ("allOf", 3),
+        ("required", [["a"]]),
+    ],
+)
+def test_a_keyword_holding_what_no_schema_may_is_refused_by_it(keyword: str, held: object) -> None:
+    # A text is no list of its characters, and an object no list of its keys.
+    said = f"keyword {keyword!r} holds {held!r}, as no schema may"
+    with pytest.raises(Unsupported, match=f"^{re.escape(said)}$"):
+        renamed({keyword: held}, {"a": "x"})
+
+
+def _compiles(schema: object) -> bool:
+    try:
+        compile_schema(schema)
+    except Unsupported:
+        return False
+    return True
+
+
+#: Values of every kind, among them ones no schema holds at some keyword.
+_HELD = (
+    *(None, True, 0, 1, 2.5, "", "ab", [], {}, [1], ["a"], ["a", "a"], ["a", 1], [["a"]], [{}]),
+    *([{"a": 1}], [None], {"a": 1}, {"a": []}, {"a": ["b"]}, {"a": [1]}, {"a": "b"}, {"a": {}}),
+    *({"a": True}, {"a": None}, {1: {}}, ("a",), {"a": ("b",)}, b"a", {"a": {"required": "ab"}}),
+    *([{"required": "ab"}], {"a": {"b": 3}}, {"a": {"not": 3}}, {"b"}),
+)
+
+
+def test_a_renaming_changes_no_schema_s_refusal() -> None:
+    renamed_at_all = 0
+    for keyword in sorted(_NAME_FREE | _SAME_INSTANCE | _SAME_INSTANCE_LISTS | _READ_BY_NAME):
+        for held in _HELD:
+            schema = {keyword: held, "maxProperties": 9}
+            try:
+                result = renamed(schema, {"a": "x"})
+            except Unsupported:
+                continue
+            renamed_at_all += 1
+            assert _compiles(result) is _compiles(schema), schema
+    assert renamed_at_all > 400
 
 
 def test_an_empty_pattern_properties_names_no_key_and_is_kept() -> None:

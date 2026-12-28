@@ -486,7 +486,11 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
   takes 742 million instructions, and 753 with each object copied.
 - **A refusal is asked for where a reading fails.** An `unevaluated*` reads its subschemas before they are
   compiled. A clause that catches the error of a malformed one and names its keyword (`_checked`)
-  costs a schema nothing, where a test of each keyword's kind costs 0.5% of its compile.
+  costs a schema nothing, where a test of each keyword's kind costs 0.5% of its compile. `renamed`
+  reads its keywords so too: an object of three keys is renamed in 51,000 instructions, and 68,000
+  with each keyword tested first. A text or an object raises nothing where a list is iterated, so a
+  `required` and an `enum` are tested where they are read
+  (`test_a_keyword_holding_what_no_schema_may_is_refused_by_it`).
 - **The common case is tested first.** A name that is ASCII holds no lone surrogate and is not
   scanned (`_field`), a product by the case of no condition is the other list
   (`test_a_product_by_the_case_of_no_condition_is_the_other_list_as_it_stands`), an empty base

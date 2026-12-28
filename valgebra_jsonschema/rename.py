@@ -15,7 +15,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from valgebra_jsonschema.errors import Unsupported
-from valgebra_jsonschema.schema import shaped
+from valgebra_jsonschema.schema import _checked, shaped
 
 #: The keywords applying to the instance their schema applies to, each holding one schema.
 _SAME_INSTANCE = frozenset({"not", "if", "then", "else"})
@@ -78,11 +78,6 @@ _NAME_FREE = frozenset(
 #: instances and are not renamed. Any other reaches the renamed schema itself or a part of it.
 _KEPT_REFERENCES = ("#/$defs/", "#/definitions/")
 
-#: The keywords read here by what they hold, which is checked first (`shaped`).
-_OF_KEYS = frozenset(
-    {"properties", "required", "dependentRequired", "dependentSchemas", "dependencies", "enum"}
-)
-
 #: The keywords of a `propertyNames` a renaming reads: the names listed, and their kind.
 _NAMES_LISTED = frozenset({"const", "enum", "type", "$comment", "title", "description"})
 
@@ -131,9 +126,11 @@ def _refuse_references(schema: object) -> None:
     if not isinstance(schema, dict):
         return
     for keyword in ("$ref", "$dynamicRef", "$recursiveRef"):
-        target = schema.get(keyword)
-        if target is not None and not (
-            keyword == "$ref" and isinstance(target, str) and target.startswith(_KEPT_REFERENCES)
+        if keyword not in schema:
+            continue
+        target = schema[keyword]
+        if keyword != "$ref" or not (
+            isinstance(target, str) and target.startswith(_KEPT_REFERENCES)
         ):
             message = (
                 f"`{keyword}: {target!r}` may read the schema being renamed, whose keys a "
@@ -152,8 +149,15 @@ def _rename(schema: object, to: dict[str, str]) -> object:
         message = f"a schema is an object or a boolean, not {type(schema).__name__}"
         raise Unsupported(message)
     out: dict[str, Any] = {}
-    for keyword, value in schema.items():
-        out[keyword] = _keyword(keyword, value, to)
+    try:
+        for keyword, value in schema.items():
+            out[keyword] = _keyword(keyword, value, to)
+    except (AttributeError, TypeError):
+        # A keyword read as what it does not hold raises, and is refused here by a clause, so a
+        # schema held to its shape pays for no check. One read all the same keeps a value no
+        # schema holds, which `compile_schema` refuses of the result as of the schema.
+        _checked(schema)
+        raise
     return out
 
 
@@ -164,18 +168,18 @@ def _keyword(keyword: str, value: Any, to: dict[str, str]) -> Any:  # noqa: PLR0
     if keyword in _SAME_INSTANCE:
         return _rename(value, to)
     if keyword in _SAME_INSTANCE_LISTS:
-        return [_rename(branch, to) for branch in shaped(keyword, value)]
-    if keyword in _OF_KEYS:
-        value = shaped(keyword, value)
+        return [_rename(branch, to) for branch in value]
     match keyword:
         case "properties":
             renamed = {to.get(key, key): sub for key, sub in value.items()}
         case "required":
-            renamed = [to.get(key, key) for key in value]
+            # A text would be read as its characters, and an object as its keys.
+            listed = value if isinstance(value, list) else shaped(keyword, value)
+            renamed = [to.get(key, key) for key in listed]
         case "dependentRequired":
             renamed = {
                 to.get(key, key): [to.get(other, other) for other in keys]
-                for key, keys in value.items()
+                for key, keys in shaped(keyword, value).items()
             }
         case "dependentSchemas":
             renamed = {to.get(key, key): _rename(sub, to) for key, sub in value.items()}
@@ -189,7 +193,8 @@ def _keyword(keyword: str, value: Any, to: dict[str, str]) -> Any:  # noqa: PLR0
         case "const":
             renamed = _renamed_object(value, to)
         case "enum":
-            renamed = [_renamed_object(member, to) for member in value]
+            listed = value if isinstance(value, list) else shaped(keyword, value)
+            renamed = [_renamed_object(member, to) for member in listed]
         case "propertyNames":
             renamed = _renamed_names(value, to)
         case "patternProperties" if not value:

@@ -2690,6 +2690,13 @@ class Compiler:
             for options in self._choices(schema, here, reading):
                 if options != [_NOTHING]:
                     choices[id(options)] = options
+        except (TypeError, IndexError):
+            # A subschema is read here before it is compiled, so what no schema may hold is
+            # refused here too: by a clause, which costs nothing where nothing is raised, and
+            # not by a check of each keyword, which costs 0.5% of a compile.
+            _checked(schema)
+            raise
+        else:
             return done, choices
         finally:
             if entered:
@@ -5864,15 +5871,26 @@ def _checked(schema: dict[str, Any]) -> list[str]:
             continue
         shape, group = known
         if shape is not None and not shape(value):
-            msg = f"keyword {keyword!r} holds {value!r:.60}, as no schema may"
-            if keyword in _FLAGS and isinstance(value, _Older):
-                msg = f"keyword {keyword!r} holds {value:.60}, as no draft-04 schema may"
-            if keyword == "$schema":
-                msg = _through_upgrade(OLDER[value])
-            raise Unsupported(msg)
+            raise Unsupported(_misheld(keyword, value))
         if group is not None and group not in read:
             read.append(group)
     return read
+
+
+def _misheld(keyword: str, value: Any) -> str:
+    """Return the refusal of a ``value`` that no schema holds at ``keyword``."""
+    if keyword in _FLAGS and isinstance(value, _Older):
+        return f"keyword {keyword!r} holds {value:.60}, as no draft-04 schema may"
+    if keyword == "$schema":
+        return _through_upgrade(OLDER[value])
+    return f"keyword {keyword!r} holds {value!r:.60}, as no schema may"
+
+
+def shaped(keyword: str, value: Any) -> Any:
+    """Return ``value``, or refuse it where no schema holds it at ``keyword``."""
+    if not _SHAPES[keyword](value):
+        raise Unsupported(_misheld(keyword, value))
+    return value
 
 
 #: The keywords a failure is read through and not named by, whose subschemas the walk enters.
@@ -6188,7 +6206,7 @@ def _candidates(schema: object, depth: int) -> list[Any] | None:
     if depth >= MAX_SCHEMA_DEPTH:
         return None
     if "enum" in schema:
-        listed = schema["enum"]
+        listed = shaped("enum", schema["enum"])
     elif "const" in schema:
         listed = [schema["const"]]
     elif schema.get("type") == "boolean":
@@ -6196,7 +6214,7 @@ def _candidates(schema: object, depth: int) -> list[Any] | None:
     elif schema.get("type") == "null":
         listed = [None]
     else:
-        for member in schema.get("allOf", ()):
+        for member in shaped("allOf", schema["allOf"]) if "allOf" in schema else ():
             if (listed := _candidates(member, depth + 1)) is not None:
                 return listed
         return None
@@ -6249,17 +6267,16 @@ def interval(schema: object) -> Interval | None:
 
     A fractional ``multipleOf`` is not a step: it is opaque (`_multiple_of`), so a schema
     carrying one is not a range. Nor is one with a non-finite bound, which ``json.loads``
-    returns for ``1e400``: no exact rational denotes it.
+    returns for ``1e400``: no exact rational denotes it. A ``format`` is read as the
+    annotation it is unless a compiler is asked to assert it.
     """
     # A tuple, not a set: `type` may be a list, which a set lookup would try to hash.
     if not isinstance(schema, dict) or schema.get("type") not in ("integer", "number"):
         return None
     if set(schema) - _RANGE_KEYS - ANNOTATIONS:
         return None
-    bounds = [schema.get(k) for k in _RANGE_KEYS - {"type"}]
-    if any(
-        b is not None and (isinstance(b, bool) or not isinstance(b, (int, float))) for b in bounds
-    ):
+    bounds = [schema[k] for k in _RANGE_KEYS - {"type"} if k in schema]
+    if any(isinstance(b, bool) or not isinstance(b, (int, float)) for b in bounds):
         return None
     if any(isinstance(b, float) and not math.isfinite(b) for b in bounds):
         return None
@@ -6317,7 +6334,8 @@ def length(schema: object) -> Length | None:
     `Length` of strings from two to five code points, and an array's ``minItems`` and
     ``maxItems`` and an object's ``minProperties`` and ``maxProperties`` read alike. A count
     is read as the compiler reads it, ``2.0`` as the integer 2. A schema holding any other
-    assertion, a ``type`` list, or a count no non-negative integer is, is no length range.
+    assertion, a ``type`` list, or a count no non-negative integer is, is no length range. A
+    ``format`` is an annotation here, as `interval` reads it.
     """
     if not isinstance(schema, dict) or schema.get("type") not in ("string", "array", "object"):
         return None
@@ -6380,9 +6398,10 @@ def admitted(schema: object) -> list[str] | None:
 
 def _kind_words(schema: object) -> str | None:
     """Return the phrase of a schema of one kind: its kind and its range or length, or None."""
-    if not isinstance(schema, dict) or schema.get("type") not in _KIND_WORDS:
+    if not isinstance(schema, dict) or not isinstance(kind := schema.get("type"), str):
         return None
-    kind = schema["type"]
+    if kind not in _KIND_WORDS:
+        return None
     if kind in ("integer", "number"):
         span = interval(schema)
         return None if span is None else _KIND_WORDS[kind] + _range_words(span)
@@ -6439,22 +6458,59 @@ def _length_words(span: Length, unit: str) -> str:
 def branches(schema: object) -> list[object] | None:
     """Return the subschemas whose union ``schema`` is, when it is a union and nothing more.
 
-    An ``anyOf`` with no other assertion is the union of its branches, and a ``type`` list
-    with nothing else the union of its kinds; a branch that is itself such a union is
-    flattened. Each branch compiles, against the same root, to a set whose union is the
-    one ``schema`` compiles to, so a question about the union can be asked of each branch.
+    An ``anyOf`` with no other assertion is the union of its branches; one that is itself such
+    a union is flattened. A ``type`` list is the union of its kinds, each beside the keywords
+    that read a value of it: a keyword admits every value of a kind it does not read (draft
+    2020-12, section 7.6.1), so ``{"type": ["array", "null"], "items": s}`` is an array of
+    ``s``, or null. A list beside any other keyword is None. A ``format`` may read any kind, so
+    it stays beside each, and an ``anyOf`` beside one is None. Each branch compiles, against
+    the same root, to a set whose union is the one ``schema`` compiles to, so a question about
+    the union can be asked of each branch.
     """
     if not isinstance(schema, dict):
         return None
     keys = set(schema) - ANNOTATIONS
-    if keys == {"anyOf"} and isinstance(schema["anyOf"], list) and len(schema["anyOf"]) > 1:
+    if "format" in schema:
+        keys.add("format")
+    if keys == {"anyOf"} and _are_schemas(schema["anyOf"]) and len(schema["anyOf"]) > 1:
         out: list[object] = []
         for sub in schema["anyOf"]:
             out += branches(sub) or [sub]
         return out
-    if keys == {"type"} and isinstance(schema["type"], list) and len(schema["type"]) > 1:
-        return [{"type": name} for name in schema["type"]]
-    return None
+    names = schema.get("type")
+    if not isinstance(names, list) or not names[1:] or not _is_type(names):
+        return None
+    if keys - _READING_ONE_KIND.keys():
+        return None
+    held = [(key, _READING_ONE_KIND[key]) for key in schema if key in keys and key != "type"]
+    return [
+        {"type": name, **{key: schema[key] for key, kinds in held if name in kinds}}
+        for name in names
+    ]
+
+
+#: The keywords that admit every value but a kind's, each beside the names of that kind, and the
+#: two that may read any (draft 2020-12, sections 7.6.1 and 10.3, and validation, section 6).
+_READING_ONE_KIND: Mapping[str, frozenset[str]] = {
+    **dict.fromkeys(("type", "format"), frozenset(KINDS)),
+    **dict.fromkeys(_RANGE_KEYS - {"type"}, frozenset({"integer", "number"})),
+    **dict.fromkeys(("pattern", "minLength", "maxLength"), frozenset({"string"})),
+    **dict.fromkeys(
+        (
+            *("items", "prefixItems", "contains", "minContains", "maxContains"),
+            *("minItems", "maxItems", "uniqueItems"),
+        ),
+        frozenset({"array"}),
+    ),
+    **dict.fromkeys(
+        (
+            *("properties", "patternProperties", "additionalProperties", "propertyNames"),
+            *("required", "dependentRequired", "dependentSchemas"),
+            *("minProperties", "maxProperties"),
+        ),
+        frozenset({"object"}),
+    ),
+}
 
 
 #: The codes valgebra's walk and parser write for a failure no schema makes (its error model,

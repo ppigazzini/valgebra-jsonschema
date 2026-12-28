@@ -45,6 +45,13 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 - `closed` keeps the keys the root's own `unevaluatedProperties` admits, as it keeps those of an
   `additionalProperties`. `{"unevaluatedProperties": {"type": "number"}}` read closed holds `{"a": 1}`,
   and `{}` alone among objects in 0.0.21.
+- A keyword holding what no schema may is `Unsupported` in every function that reads it. In 0.0.21
+  `{"unevaluatedProperties": false, "allOf": [{"properties": null}]}` raises `TypeError`, and the same
+  keys in the other order `Unsupported`; `finite` and `renamed` raise a bare error for an `enum`, an
+  `allOf` or a `properties` that is no list or object, so a caller that leaves out the tools it refuses
+  loses the listing.
+- `admitted` words a `type` list beside a bound: `{"type": ["number", "null"], "minimum": 0}` is `a number
+  of at least 0`, `null`, and a `TypeError` in 0.0.21.
 - An array of unique items compiles where the first of them holds many values: images of 64 by 64 by 32
   numbers, which 0.0.21 refuses as past valgebra's bound on a schema's size and 0.0.20 compiles. A first
   value of more than 256 values is not written out, and `[]` or `{}` stands for it, so an array of such
@@ -58,6 +65,9 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 - `Compiler.located` and `Compiler.keywords_failed` name `minContains` or `maxContains` where the count
   is what refuses a list, at its own location, and `contains` where no item is in its subschema
   (draft 2020-12, validation, sections 6.4.4 and 6.4.5). In 0.0.21 all three are `contains`.
+- `branches` splits a `type` list beside the keywords that read one kind, each kind beside its own: `{"type":
+  ["array", "null"], "items": s}` is an array of `s`, or null (draft 2020-12, section 7.6.1). An `anyOf`
+  beside a `format`, which may assert, is no union of its branches alone.
 - An array of unique strings that asks for a length compiles in fewer instructions: of 20 characters or
   more in 2.2 million, and 11.3 on 0.0.21; of 100 or more in 0.7, and 185; and of 8 or more under
   `^[a-z]+-[0-9]+$` in 1.7, and 5.0. Unique grids of 64 by 64 numbers compile in 1.9 million, and 54.

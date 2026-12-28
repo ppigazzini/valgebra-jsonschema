@@ -15,6 +15,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from valgebra_jsonschema.errors import Unsupported
+from valgebra_jsonschema.schema import shaped
 
 #: The keywords applying to the instance their schema applies to, each holding one schema.
 _SAME_INSTANCE = frozenset({"not", "if", "then", "else"})
@@ -76,6 +77,11 @@ _NAME_FREE = frozenset(
 #: The references a renamed schema keeps: into its definitions, which hold the schemas of other
 #: instances and are not renamed. Any other reaches the renamed schema itself or a part of it.
 _KEPT_REFERENCES = ("#/$defs/", "#/definitions/")
+
+#: The keywords read here by what they hold, which is checked first (`shaped`).
+_OF_KEYS = frozenset(
+    {"properties", "required", "dependentRequired", "dependentSchemas", "dependencies", "enum"}
+)
 
 #: The keywords of a `propertyNames` a renaming reads: the names listed, and their kind.
 _NAMES_LISTED = frozenset({"const", "enum", "type", "$comment", "title", "description"})
@@ -158,7 +164,9 @@ def _keyword(keyword: str, value: Any, to: dict[str, str]) -> Any:  # noqa: PLR0
     if keyword in _SAME_INSTANCE:
         return _rename(value, to)
     if keyword in _SAME_INSTANCE_LISTS:
-        return [_rename(branch, to) for branch in value]
+        return [_rename(branch, to) for branch in shaped(keyword, value)]
+    if keyword in _OF_KEYS:
+        value = shaped(keyword, value)
     match keyword:
         case "properties":
             renamed = {to.get(key, key): sub for key, sub in value.items()}
@@ -213,5 +221,6 @@ def _renamed_names(value: object, to: dict[str, str]) -> object:
     if isinstance(out.get("const"), str):
         out["const"] = to.get(out["const"], out["const"])
     if "enum" in out:
-        out["enum"] = [to.get(n, n) if isinstance(n, str) else n for n in out["enum"]]
+        listed = shaped("enum", out["enum"])
+        out["enum"] = [to.get(n, n) if isinstance(n, str) else n for n in listed]
     return out

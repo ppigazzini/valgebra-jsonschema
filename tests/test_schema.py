@@ -38,10 +38,15 @@ from valgebra_jsonschema import (
     Length,
     UnsupportedDialect,
     admitted,
+    closed,
     finite,
+    ignored_keywords,
     interval,
     length,
+    older,
     patterns,
+    read_tool,
+    renamed,
     spellings,
 )
 from valgebra_jsonschema import schema as schema_module
@@ -7377,6 +7382,21 @@ class TestAdmitted:
                 ['"a"', "an integer of at least 3"],
             ),
             ({"type": ["string", "null"]}, ["a string", "null"]),
+            ({"type": ["number", "null"], "minimum": 0}, ["a number of at least 0", "null"]),
+            (
+                {"type": ["string", "null"], "pattern": "^obj_[0-9]+$"},
+                ["a string matching ^obj_[0-9]+$", "null"],
+            ),
+            (
+                {"type": ["array", "null"], "items": {"type": "string"}, "minItems": 1},
+                ["an array of at least 1 item", "null"],
+            ),
+            (
+                {"anyOf": [{"const": "a"}, {"type": ["integer", "null"], "maximum": 3}]},
+                ['"a"', "an integer of at most 3", "null"],
+            ),
+            ({"type": ["string", "null"], "not": {"const": "a"}}, None),
+            ({"type": ["string", "null"], "format": "date"}, None),
             ({"type": "boolean", "description": "d"}, ["a boolean"]),
             ({"$ref": "#/$defs/x"}, None),
             ({"type": "string", "format": "date"}, None),
@@ -7390,6 +7410,154 @@ class TestAdmitted:
         self, schema: dict[str, Any], words: list[str] | None
     ):
         assert admitted(schema) == words
+
+
+class TestBranches:
+    """The sets of a union's branches are the union's, whatever stands beside its kinds."""
+
+    #: One value of each keyword that reads one kind, and a `format` of each of two kinds.
+    BESIDE: ClassVar[dict[str, list[object]]] = {
+        "minimum": [0, 1.5],
+        "exclusiveMaximum": [3],
+        "multipleOf": [2],
+        "minLength": [2],
+        "maxLength": [1, 3],
+        "pattern": ["^a", "b$"],
+        "items": [{"type": "integer"}, False],
+        "prefixItems": [[{"type": "string"}]],
+        "contains": [{"const": 1}],
+        "minItems": [1],
+        "maxItems": [1],
+        "uniqueItems": [True],
+        "properties": [{"a": {"type": "integer"}}],
+        "patternProperties": [{"^b": {"type": "null"}}],
+        "additionalProperties": [False],
+        "propertyNames": [{"pattern": "^[ab]"}],
+        "required": [["a"]],
+        "dependentRequired": [{"b": ["a"]}],
+        "dependentSchemas": [{"b": {"required": ["a"]}}],
+        "minProperties": [1],
+        "maxProperties": [1],
+        "format": ["date", "int32"],
+        "title": ["t"],
+    }
+    VALUES: ClassVar[list[object]] = [
+        *(None, True, False, 0, 1, 2, 3, -1, 1.0, 1.5, 0.5, 2**40),
+        *("", "a", "ab", "b", "aab", "abcd", "2020-01-02"),
+        *([], [1], [1, 1], ["a"], ["a", 1], [None, 2]),
+        *({}, {"a": 1}, {"a": "x"}, {"b": None}, {"a": 1, "b": None}, {"b": 1}, {"c": 1}),
+    ]
+
+    def test_the_union_of_the_branches_is_the_schema(self):
+        rng = random.Random("branches")
+        split = decided = 0
+        for _ in range(160):
+            kinds = rng.sample(sorted(schema_module.KINDS), rng.randint(2, 4))
+            names = rng.sample(sorted(self.BESIDE), rng.randint(0, 5))
+            schema = {"type": kinds, **{name: rng.choice(self.BESIDE[name]) for name in names}}
+            held = schema_module.branches(schema)
+            assert held is not None
+            assert [branch["type"] for branch in held if isinstance(branch, dict)] == kinds
+            for asserted in (False, True):
+                whole = compile_schema(schema, assert_format=asserted)
+                parts = [compile_schema(branch, assert_format=asserted) for branch in held]
+                for value in self.VALUES:
+                    assert whole.is_valid(value) == any(part.is_valid(value) for part in parts)
+                    split += any(part.is_valid(value) for part in parts)
+                apart = union(*parts)
+                answers = {whole.relation_to(apart), apart.relation_to(whole)}
+                assert "not_subset" not in answers, schema
+                decided += answers == {"subset"}
+        assert split > 2000
+        assert decided > 280
+
+    @pytest.mark.parametrize(
+        "schema",
+        [
+            {"type": ["string", "null"], "enum": ["a", None]},
+            {"type": ["string", "null"], "x-own": 1},
+            {"type": ["string", "null"], "$ref": "#/$defs/a"},
+            {"type": ["string"]},
+            {"type": ["string", "string"]},
+            {"type": ["string", "text"]},
+            {"anyOf": [{"type": "string"}, {"type": "null"}], "format": "date"},
+            {"anyOf": [{"type": "string"}, 3]},
+            {"anyOf": [{"type": "string"}]},
+        ],
+    )
+    def test_any_other_schema_is_no_union(self, schema: dict[str, Any]):
+        assert schema_module.branches(schema) is None
+
+
+class TestAMalformedKeyword:
+    """A keyword holding what no schema may is `Unsupported` in every reader, or is not read."""
+
+    HELD: ClassVar[list[object]] = [
+        *(None, True, -1, 3, 1.5, math.inf, math.nan, "", "ab", "#/a", "("),
+        *([], [1], [None], [[1]], ["a", "a"], [{"a": 1}]),
+        *({}, {"a": 1}, {"a": None}, {"a": [[1]]}, {"(": {}}),
+    ]
+    READERS: ClassVar[list[Callable[[Any], object]]] = [
+        *(compile_schema, closed, upgrade, older, ignored_keywords),
+        *(interval, length, admitted, schema_module.branches, constants, finite),
+        lambda schema: renamed(schema, {"a": "b"}),
+        lambda schema: read_tool({"name": "t", "inputSchema": schema}),
+        *(lambda schema, draft=draft: compile_schema(upgrade(schema, draft)) for draft in (4, 7)),
+    ]
+
+    @staticmethod
+    def _places(held: dict[str, object]) -> Iterable[dict[str, object]]:
+        """Yield `held` alone, beside each kind, and inside each applicator `unevaluated*` reads."""
+        yield held
+        yield {"type": ["number", "null"], "minimum": 0, **held}
+        yield from ({"type": kind, **held} for kind in ("integer", "string", "array", "object"))
+        yield {"propertyNames": held}
+        for keyword in ("unevaluatedProperties", "unevaluatedItems"):
+            for around in (
+                *({"allOf": [held]}, {"anyOf": [held, {}]}, {"oneOf": [held, {}]}),
+                *({"if": held, "then": {}}, {"if": {}, "else": held}),
+                *({"dependentSchemas": {"a": held}}, {"$ref": "#/$defs/d", "$defs": {"d": held}}),
+                held,
+            ):
+                yield {keyword: False, **around}
+                yield {**around, keyword: False}
+
+    @pytest.mark.parametrize("at", range(4))
+    def test_every_reader_refuses_it_as_unsupported_or_reads_past_it(self, at: int):
+        # Any exception but `Unsupported` fails the test, as it takes down a caller that catches
+        # the one the docs name.
+        keywords = sorted({*schema_module._KEYWORDS, "definitions", "$recursiveRef", "x-own"})
+        refused = read = 0
+        for keyword in keywords[at::4]:
+            for value in self.HELD:
+                for schema in self._places({keyword: value}):
+                    for reader in self.READERS:
+                        try:
+                            reader(schema)
+                        except Unsupported:
+                            refused += 1
+                        else:
+                            read += 1
+        assert refused > 10_000
+        assert read > 10_000
+
+    @pytest.mark.parametrize("keyword", ["unevaluatedProperties", "unevaluatedItems"])
+    def test_it_is_named_whichever_key_comes_first(self, keyword: str):
+        held = {"unevaluatedProperties": "properties", "unevaluatedItems": "prefixItems"}[keyword]
+        why = re.escape(f"keyword {held!r} holds None, as no schema may")
+        for schema in (
+            {keyword: False, "allOf": [{held: None}]},
+            {"allOf": [{held: None}], keyword: False},
+        ):
+            with pytest.raises(Unsupported, match=why):
+                compile_schema(schema)
+
+    def test_an_error_of_a_keyword_a_caller_registers_is_its_own(self):
+        kind: Any = ["number"]
+        registered = {"x-own": Keyword(kind, lambda one, held: one == held)}
+        schema = {"unevaluatedProperties": False, "anyOf": [{"x-own": 3}, {}]}
+        with pytest.raises(TypeError, match="unhashable"):
+            compile_schema(schema, keywords=registered)
 
 
 class TestNodeBudget:

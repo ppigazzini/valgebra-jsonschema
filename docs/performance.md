@@ -484,6 +484,9 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
   `test_an_older_schema_whose_meaning_no_draft_changed_is_the_same_object`,
   `test_upgrade_rewrites_only_the_keywords_a_draft_changed_or_that_hold_subschemas`). The sample
   takes 742 million instructions, and 753 with each object copied.
+- **A refusal is asked for where a reading fails.** An `unevaluated*` reads its subschemas before they are
+  compiled. A clause that catches the error of a malformed one and names its keyword (`_checked`)
+  costs a schema nothing, where a test of each keyword's kind costs 0.5% of its compile.
 - **The common case is tested first.** A name that is ASCII holds no lone surrogate and is not
   scanned (`_field`), a product by the case of no condition is the other list
   (`test_a_product_by_the_case_of_no_condition_is_the_other_list_as_it_stands`), an empty base

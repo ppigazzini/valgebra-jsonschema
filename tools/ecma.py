@@ -75,6 +75,9 @@ WRITTEN = (
     "^[]$",
     "^[\\u{1F600}-\\u{1F64F}]$",
     "^[^\\u{1F600}]$",
+    "^[^\\uD7FF\\uE000]$",
+    "^[^\\u0000-\\uD7FF\\uE000-\\uFFFF]$",
+    "^[^\\W\\d_]+$",
     "^[\\-\\]]$",
     "^\\d$",
     "^\\D$",
@@ -87,6 +90,7 @@ WRITTEN = (
     "a.c",
     "\\bfoo\\b",
     "\\Bfoo",
+    "\\B|\u00e9",
     "^\\b$",
     "^\\p{L}$",
     "^\\p{Lu}+$",
@@ -134,7 +138,8 @@ WRITTEN = (
 )
 
 #: Characters each pattern is asked of alone, and spliced into each text drawn for it: digits and
-#: letters of other scripts, the line terminators `.` refuses, the white space `\s` holds, an
+#: letters of other scripts, the line terminators `.` refuses, the white space `\s` holds, the
+#: first code point past the surrogates, a letter of two bytes between two word characters, an
 #: astral code point, and the characters a case-blind reading would take for `K`, `s` and `i`.
 PROBES = (
     "",
@@ -164,6 +169,8 @@ PROBES = (
     "\u2003",
     "\u3000",
     "\u0085",
+    "\ue000",
+    "a\u00e9a",
     "\U0001f600",
     "\u212a",
     "\u017f",

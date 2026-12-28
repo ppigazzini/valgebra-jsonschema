@@ -23,6 +23,15 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   `$ref` is. In 0.0.21 a root of `{"$dynamicAnchor": "n", "$ref": "b"}` compiles where the resource
   `b` holds `{"$dynamicRef": "#n"}` and a `$defs` that sets the anchor too: a check of any value raises
   `RecursionError`, and under an `anyOf` one the check does not reach admits it.
+- A check of a recursive value takes time linear in its depth where a keyword under the recursion is read
+  by a function. In a tree whose nodes may be of two kinds, `{"multipleOf": 0.01}` at a leaf makes the
+  check of a refused value double with each level on valgebra 0.0.45 and before: 16 levels take 20
+  milliseconds and 18 take 90, where each takes 0.02 here. The value is the caller's.
+- A negated class that holds `\W`, `\D` or `\S` leaves out the two characters beside the surrogates. On
+  valgebra 0.0.45 and before `{"pattern": "^[^\\W]$"}`, a word character, admits U+D7FF and U+E000, and a
+  `not` of it refuses them.
+- A pattern with `\B` alone in one branch and text past ASCII in another finds each match. On valgebra
+  0.0.45 and before `{"pattern": "\\B|é"}` refuses `"aéa"`, and a `not` of it admits it.
 
 ### Added
 
@@ -73,6 +82,8 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 - `upgrade(document)` reads the draft the document's `$schema` declares, and draft-07 where it holds none. In
   0.0.21 it reads draft-07 whatever the document declares: a draft 2019-09 `$ref` loses the keywords beside
   it, and a draft 2020-12 `prefixItems` is dropped.
+- The least valgebra is 0.0.46, which walks a recursive value once and closes the two classes of pattern
+  named under Security.
 - `Compiler.evaluations(schema, keyword)` takes the keyword its cases are read for, `unevaluatedProperties`
   or `unevaluatedItems`, and returns the cases of that one. In 0.0.21 it takes the schema alone and
   returns the cases of both.

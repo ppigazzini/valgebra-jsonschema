@@ -24,6 +24,7 @@ import jsonschema
 import pytest
 from annotated_types import MaxLen, MinLen
 from valgebra import (
+    ErrorItem,
     Regex,
     ValidationError,
     Validator,
@@ -2434,6 +2435,28 @@ def test_unique_items_read_a_reference_under_the_base_around_them():
         assert unique.is_valid(["x"])
         assert not unique.is_valid(["y"])
         assert unique.relation_to(at_most_one) == "subset"
+
+
+@pytest.mark.parametrize(
+    ("items", "contains"),
+    [
+        (
+            {"type": "array", "items": _STR, "minItems": 1},
+            {"type": "array", "contains": {"enum": [1, 2]}, "uniqueItems": True},
+        ),
+        (
+            {"type": "array", "maxItems": 0},
+            {"type": "array", "contains": {"enum": [1, 2]}, "uniqueItems": True},
+        ),
+    ],
+)
+def test_an_array_containing_what_no_item_may_be_is_none(items, contains):
+    """It is asked as a difference, which is empty where the pair it comes from is a subset."""
+    apart = {"type": "array", "items": {"not": contains}}
+    held = compile_schema({"type": "array", "items": items})
+    assert held.relation_to(compile_schema(apart)) == "subset"
+    meet = compile_schema({"type": "array", "items": items, "contains": contains})
+    assert meet.relation_to(compile_schema(False)) == "subset"
 
 
 def test_unique_items_drawn_from_one_schema_lie_inside_those_of_a_larger():
@@ -5574,7 +5597,7 @@ class TestEcmaDialect:
         assert patterns._complement(ranges) == ((0x61, 0xD7FF),)
 
 
-def _failed(schema: object, value: object) -> tuple[Compiler, dict[str, object]]:
+def _failed(schema: object, value: object) -> tuple[Compiler, ErrorItem]:
     """Return a compiler of ``schema`` and the one failure valgebra reports of ``value``."""
     compiler = Compiler(schema)
     values = compiler.compile(schema)
@@ -10042,6 +10065,61 @@ def test_the_answers_kept_end_with_the_test_that_raises():
     assert getattr(once, "__qualname__", "") == raises.__qualname__
     # One with no name of its own is asked under the name of what asks it.
     assert schema_module._asked_once(functools.partial(operator.eq, 1))(1)
+
+
+def _tree(below: object, depth: int) -> object:
+    """Return ``below`` under ``depth`` levels of a tree whose nodes hold a list of nodes."""
+    for _ in range(depth):
+        below = {"nodes": [below]}
+    return below
+
+
+@pytest.mark.parametrize(
+    ("leaf", "value"),
+    [
+        ({"x-seen": True}, "a"),
+        ({"type": "array", "uniqueItems": True, "items": {"x-seen": True}}, ["a", "a"]),
+        ({"type": "array", "contains": {"x-seen": True}, "maxContains": 1}, ["b", "b"]),
+        ({"type": "array", "contains": {"x-seen": True}, "minContains": 2}, ["a"]),
+    ],
+)
+def test_a_tree_is_asked_no_more_of_a_leaf_for_standing_deeper(leaf, value):
+    """Three branches hold a node, two of them its children, and none is walked twice."""
+    asked: list[object] = []
+    seen = Keyword("string", lambda text, _: asked.append(text) or text != "a")
+    nodes = {"type": "array", "items": {"$ref": "#/$defs/node"}}
+    branches = [
+        {"type": "object", "properties": {"nodes": nodes}, "required": ["nodes"]},
+        {"type": "object", "properties": {"nodes": nodes, "x": _INT}, "required": ["nodes"]},
+        {"type": "object", "properties": {"leaf": leaf}, "required": ["leaf"]},
+    ]
+    schema = {"$ref": "#/$defs/node", "$defs": {"node": {"anyOf": branches}}}
+    s = compile_schema(schema, keywords={"x-seen": seen})
+    counts = set()
+    for depth in (1, 4, 12):
+        asked.clear()
+        assert not s.is_valid(_tree({"leaf": value}, depth))
+        counts.add(len(asked))
+    assert len(counts) == 1
+    assert max(counts) <= 6
+
+
+@pytest.mark.parametrize("bounds", [{"maxContains": 3}, {"minContains": 2}, {"minContains": 1}])
+def test_a_count_of_the_schema_it_stands_in_asks_a_level_once(bounds):
+    asked: list[object] = []
+    seen = Keyword("string", lambda text, _: asked.append(text) or True)
+    node = {"properties": {"v": {"x-seen": True}, "nodes": {"contains": {"$ref": "#"}, **bounds}}}
+    s = compile_schema({"type": "object", **node}, keywords={"x-seen": seen})
+    counts = []
+    for depth in (2, 4, 8):
+        value: object = {"v": "a"}
+        for _ in range(depth):
+            value = {"v": "a", "nodes": [value, value]}
+        asked.clear()
+        assert s.is_valid(value)
+        counts.append(len(asked))
+    assert counts[2] - counts[1] == 2 * (counts[1] - counts[0])
+    assert counts[2] <= 2 * 9
 
 
 def test_the_answers_kept_are_their_thread_s():

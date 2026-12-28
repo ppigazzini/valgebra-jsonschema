@@ -9,7 +9,7 @@ is valgebra's walk of one value, in Rust, and calls Python only for a keyword re
 [a predicate](compiler.md#opaque-keywords). So a program spends little by compiling each schema
 once, and a schema is cheap to check where no keyword of it is a predicate.
 
-The counts here are instructions, read on CPython 3.15: the tables on valgebra 0.0.45, and the two
+The counts here are instructions, read on CPython 3.15: the tables on valgebra 0.0.46, and the two
 counts of a technique on one valgebra, 0.0.41 or later. They move with the interpreter and the
 release, so read them against each other. The [release notes](changelog.md) give what a version
 changed.
@@ -46,7 +46,7 @@ is every 29th of them by path, 327 documents with `cityjson` left out, each comp
 
 ## Spending less
 
-**Compile once and hold the set.** Compiling an object of two properties costs 109,000
+**Compile once and hold the set.** Compiling an object of two properties costs 106,000
 instructions and checking a value against it 1,800. A process compiles at its start, at module
 level or behind `functools.cache`.
 
@@ -54,9 +54,9 @@ level or behind `functools.cache`.
 reference points, the sets built, the pairs of branches compared, the parts of a schema object
 `located` asks a value of, the locations `at` walked that enter no reference's target twice. Each is
 bounded by the document, whatever values are asked about: a location through a recursion is walked
-again each time. Reading what eight string keys, each under a `maxLength`, hold with `below` takes 417,000
-instructions on one compiler and 771,000 on a new one for each key, and naming with `located` the
-keyword a `filter` of two branches fails for four values takes 1,114,000 on one compiler and 2,093,000
+again each time. Reading what eight string keys, each under a `maxLength`, hold with `below` takes 408,000
+instructions on one compiler and 732,000 on a new one for each key, and naming with `located` the
+keyword a `filter` of two branches fails for four values takes 949,000 on one compiler and 1,458,000
 on a new one for each value: a compiler reads its whole document once, to refuse one that names an
 older draft inside.
 A compiler answers one thread at a time, since a question compiles on stacks it holds: a server
@@ -70,10 +70,10 @@ around one.
 | `{"type": "number", "multipleOf": 2}` | `6` | 1,600 |
 | `{"type": "number", "multipleOf": 0.5}` | `6.5` | 3,100 |
 | `{"type": "number", "multipleOf": 0.01}` | `6` | 2,200 |
-| `{"type": "number", "multipleOf": 0.01}` | `6.25` | 11,000 |
+| `{"type": "number", "multipleOf": 0.01}` | `6.25` | 10,900 |
 | an array, `contains` integers | `[1, "a", 2]` | 1,800 |
-| the same, `"minContains": 2` | `[1, 2, 3]` | 3,200 |
-| the same, `"minContains": 2` | `[1, "a", 2]` | 8,300 |
+| the same, `"minContains": 2` | `[1, 2, 3]` | 3,100 |
+| the same, `"minContains": 2` | `[1, "a", 2]` | 8,200 |
 
 - A step that is an integer, or a half of one as `0.5` and `2.5`, is a set. Another fraction is
   compared in exact integers, which costs four times as much on a number with a fraction. An
@@ -89,7 +89,7 @@ since JSON tells `true` from `1` and Python does not.
 | strings | 11,400 |
 | integers | 11,800 |
 | eleven integers and `true` | 18,400 |
-| objects of one integer, `{"a": 0}` | 45,600 |
+| objects of one integer, `{"a": 0}` | 45,500 |
 | objects of one array, `{"a": [0]}` | 57,700 |
 
 Where an object has an `id`, an array of the ids is checked for a quarter of what the objects cost.
@@ -102,12 +102,12 @@ different texts, where `a` and `b` found anywhere both match `ab`.
 | An object of the ten keys `a0` to `j9`, each holding a string | Instructions a check |
 |---|---:|
 | ten names in `properties` | 3,000 |
-| one pattern, `^a` | 12,100 |
-| five patterns, `^a` to `^e`, one value schema | 38,600 |
-| five patterns, `^a` to `^e`, four value schemas | 41,400 |
-| five patterns, `a` to `e`, four value schemas | 93,000 |
-| 400 patterns, `^x000` to `^x399`, one value schema | 2,443,000 |
-| 400 patterns, `^x000` to `^x399`, four value schemas | 2,451,000 |
+| one pattern, `^a` | 11,900 |
+| five patterns, `^a` to `^e`, one value schema | 37,700 |
+| five patterns, `^a` to `^e`, four value schemas | 40,600 |
+| five patterns, `a` to `e`, four value schemas | 91,500 |
+| 400 patterns, `^x000` to `^x399`, one value schema | 2,319,000 |
+| 400 patterns, `^x000` to `^x399`, four value schemas | 2,328,000 |
 
 **Tell the branches of a `oneOf` apart by a required `const`.** The schema's text then shows them
 disjoint, and a check goes to the one the value names. Where the branches cannot overlap, `anyOf`
@@ -116,12 +116,12 @@ meet.
 
 | Eight object branches of one or two keys | Instructions to compile | To check a value of the sixth |
 |---|---:|---:|
-| `anyOf`, a required `const` in each | 775,000 | 2,500 |
-| `oneOf`, a required `const` in each | 1,118,000 | 2,500 |
-| `oneOf`, a required key of its own in each | 2,115,000 | 6,600 |
+| `anyOf`, a required `const` in each | 746,000 | 2,500 |
+| `oneOf`, a required `const` in each | 1,091,000 | 2,500 |
+| `oneOf`, a required key of its own in each | 2,085,000 | 6,400 |
 
 Closing the objects tells them apart too, where no two name a key alike: `"additionalProperties":
-false` on eight objects of one optional key each is checked in 3,900 instructions.
+false` on eight objects of one optional key each is checked in 3,800 instructions.
 
 **State `type` beside a keyword.** `{"minimum": 0}` admits every string, and a check reads that
 too: 1,700 instructions, where 1,500 with `"type": "integer"`. Beside `allOf`, `anyOf`, `oneOf` and
@@ -129,7 +129,7 @@ too: 1,700 instructions, where 1,500 with `"type": "integer"`. Beside `allOf`, `
 `uniqueItems` which repeats a list may hold, which every `oneOf` around it reads.
 
 **Write a schema in draft 2020-12.** An older document is written again in it before it compiles:
-129,000 instructions for the object above in draft-07, where 109,000.
+126,000 instructions for the object above in draft-07, where 106,000.
 
 ## How the speed is made
 

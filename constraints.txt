@@ -4,5 +4,5 @@ annotated-types==0.9.0
     # via valgebra-jsonschema
 typing-extensions==4.16.0
     # via valgebra-jsonschema
-valgebra==0.0.45
+valgebra==0.0.46
     # via valgebra-jsonschema

@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Annotated, Any
 
 import pytest
-from valgebra import ValidationError, Validator
+from valgebra import ErrorItem, ValidationError, Validator
 
 from valgebra_jsonschema import (
     INTEGER_FORMATS,
@@ -333,7 +333,7 @@ def test_a_time_s_offset_is_bounded_and_places_its_leap_second(text: str, *, adm
     assert _strings("date-time").is_valid(f"2024-02-29T{text}") is admitted
 
 
-def _refused(schema: dict[str, Any], value: object) -> tuple[Compiler, dict[str, Any]]:
+def _refused(schema: dict[str, Any], value: object) -> tuple[Compiler, ErrorItem]:
     """Return a compiler asserting ``schema``'s formats, and what it says of a value refused."""
     compiler = Compiler(schema, assert_format=True)
     with pytest.raises(ValidationError) as refused:

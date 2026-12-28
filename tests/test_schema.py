@@ -10,8 +10,10 @@ import random
 import re
 import subprocess
 import sys
+import threading
 import time
 import unittest.mock
+import weakref
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import replace
 from fractions import Fraction
@@ -9452,3 +9454,228 @@ class TestPlacesAndArounds:
             compiler.compile(root).validate({"pos": 2})
         located = compiler.located(refused.value.errors[0], {"pos": 2})
         assert located["absoluteKeywordLocation"] == f"https://example.com/r#{pointer}/maximum"
+
+
+def _recursive_count(**counts: int) -> dict[str, Any]:
+    """Return the schema of a node, each of its nodes below under a counted ``contains``."""
+    node = {"$ref": "#/$defs/n", "required": ["ok"]}
+    kids = {"type": "array", "contains": node, **counts}
+    return {
+        "$ref": "#/$defs/n",
+        "$defs": {"n": {"type": "object", "properties": {"kids": kids}}},
+    }
+
+
+def test_a_test_is_asked_once_of_a_value_while_another_runs():
+    """The answers live as long as the first test that runs, and are by identity."""
+    asked: list[object] = []
+    answers = {"inner": True}
+
+    def inner(value: object) -> bool:
+        asked.append(value)
+        return answers["inner"]
+
+    once = schema_module._asked_once(inner)
+    part, equal = [1], [1]
+
+    def outer(value: list[object]) -> bool:
+        return all(once(one) for one in (*value, *value))
+
+    around = schema_module._asked_once(outer)
+    assert around([part, equal])
+    assert [id(one) for one in asked] == [id(part), id(equal)]
+    # Nothing is kept past it: the next check asks again, and may be answered otherwise.
+    asked.clear()
+    answers["inner"] = False
+    assert not around([part])
+    assert asked == [part]
+    # Outside every other test it is the first itself, asked at each call.
+    asked.clear()
+    assert not once(part)
+    assert not once(part)
+    assert asked == [part, part]
+
+
+def test_the_answers_kept_are_of_one_test_and_of_one_value():
+    """A value a test makes on the way takes the identity of the one freed before it."""
+    small, even = (
+        schema_module._asked_once(t) for t in (lambda n: n[0] < 3, lambda n: n[0] % 2 == 0)
+    )
+    part = [4]
+    asked = schema_module._asked_once(lambda _: small(part) is False and even(part) is True)
+    assert asked(None)
+    answers: list[bool] = []
+    schema_module._asked_once(lambda _: answers.extend(even([n]) for n in range(8)) or True)(None)
+    assert answers == [n % 2 == 0 for n in range(8)]
+
+
+def test_the_answers_kept_end_with_the_test_that_raises():
+    def raises(value: object) -> bool:
+        raise ValueError(value)
+
+    once = schema_module._asked_once(raises)
+    for _ in range(2):
+        with pytest.raises(ValueError, match="1"):
+            once(1)
+        assert schema_module._ANSWERS == {}
+    assert getattr(once, "__qualname__", "") == raises.__qualname__
+
+
+def test_the_answers_kept_are_their_thread_s():
+    """A test another thread asks while one runs is the first of its own thread."""
+    kept: list[object] = []
+    once = schema_module._asked_once(
+        lambda _: kept.append(schema_module._ANSWERS[threading.get_ident()]) or True
+    )
+
+    def beside(_: object) -> bool:
+        other = threading.Thread(target=once, args=(1,))
+        other.start()
+        other.join()
+        return once(1)
+
+    assert schema_module._asked_once(beside)(1)
+    assert len(kept) == 2
+    assert kept[0] is not kept[1]
+
+
+def test_a_test_that_keeps_answers_is_freed_with_the_set_that_holds_it():
+    """It holds itself nowhere, so no collection is waited for."""
+    held = schema_module._asked_once(lambda _: True)
+    left = weakref.ref(held)
+    assert held(1)
+    del held
+    assert sys.implementation.name != "cpython" or left() is None
+
+
+@pytest.fixture
+def kept(monkeypatch) -> list[str]:
+    """Return what keeps its answers, a set's own test or another, as each is made."""
+    made: list[str] = []
+    asked_once = schema_module._asked_once
+
+    def noted(test: Callable[[Any], bool]) -> Callable[[Any], bool]:
+        # The test of one set is the set's own bound method.
+        made.append("a set" if hasattr(test, "__self__") else "a test")
+        return asked_once(test)
+
+    monkeypatch.setattr(schema_module, "_asked_once", noted)
+    return made
+
+
+def _counting(schema: object) -> dict[str, Any]:
+    return {"contains": schema, "minContains": 3}
+
+
+#: Definitions whose sets have no test, one, and two and three inside each other.
+_COUNTS = {
+    "plain": {"items": {"type": "object", "properties": {"a": _INT}}},
+    "one": _counting(_STR),
+    "two": _counting(_counting(_STR)),
+    "three": _counting({"$ref": "#/$defs/two"}),
+}
+
+
+@pytest.mark.parametrize(
+    ("schema", "deep"),
+    [
+        (_COUNTS["plain"], 0),
+        (_COUNTS["one"], 1),
+        (_COUNTS["two"], 2),
+        (_COUNTS["three"], 3),
+        ({"allOf": [_COUNTS["two"], _COUNTS["one"], _COUNTS["plain"]]}, 2),
+        *(({"$ref": f"#/$defs/{name}"}, deep) for deep, name in enumerate(_COUNTS)),
+        # Read again from what the compile kept of the reference.
+        ({"allOf": [{"$ref": "#/$defs/two"}, {"items": {"$ref": "#/$defs/two"}}]}, 2),
+        ({"allOf": [{"$ref": "#/$defs/two"}, {"$ref": "#/$defs/plain"}]}, 2),
+    ],
+)
+def test_a_test_keeps_answers_where_two_stand_inside_each_other_below_it(schema, deep, kept):
+    """Around fewer it asks as often as keywords are written, and pays nothing to keep them."""
+    compiler = Compiler({"$defs": _COUNTS})
+    built = compiler.compile(schema)
+    assert compiler._deep == deep
+    made = len(kept)
+    assert made == max(0, deep - 2)
+    compiler.shared(schema_module._counted, [schema], 2)
+    assert compiler._deep == deep + 1
+    assert (len(kept) > made) == (deep > 1)
+    # A reading handed the sets is told as much of each.
+    compiler = compiler.replace(by_clauses=False, by_predicate=False)
+    assert compiler.compile(schema) == built
+    assert compiler._deep == deep
+
+
+def test_a_reference_asked_as_a_predicate_keeps_answers_around_two_tests(kept):
+    """Its own test is one more, whether its set is built now or by the reading before."""
+    for handed in (False, True):
+        for deep, name in enumerate(_COUNTS):
+            compiler = Compiler({"$defs": _COUNTS}, by_predicate=not handed)
+            if handed:
+                compiler.compile({"$ref": f"#/$defs/{name}"})
+                compiler = compiler.replace(by_clauses=False, by_predicate=True)
+            kept.clear()
+            compiler.compile({"$ref": f"#/$defs/{name}"})
+            # The reference inside `three` is a test as well.
+            inside = name == "three"
+            assert compiler._deep == deep + 1 + inside
+            assert kept.count("a set") == (deep > 1) + inside
+
+
+def test_a_set_of_unevaluated_read_again_is_as_many_tests_deep():
+    """It is the set the first reading built, so a test around it keeps its answers."""
+    held = {"$ref": "#", "unevaluatedItems": _COUNTS["two"]}
+    compiler = Compiler({"contains": held, "prefixItems": [_INT]})
+    compiler.compile(compiler.root)
+    [(key, (_, needs))] = [one for one in compiler._scoped.items() if len(one[0]) == 3]
+    assert not needs
+    assert compiler._tested[key] == compiler._deep == 2
+    # Told by the set kept, and by nothing beside it.
+    compiler._tested = {key: 7}
+    compiler._deep = 0
+    compiler.compile(held)
+    assert compiler._deep == 7
+
+
+def test_each_set_kept_is_as_many_tests_deep_as_its_own_schema_says():
+    """What is read before it is not counted as its own, and is still what stands beside it."""
+    compiler = Compiler({"$defs": _COUNTS})
+    compiler.compile(
+        {"allOf": [_COUNTS["two"], {"$ref": "#/$defs/plain"}, {"$ref": "#/$defs/one"}]}
+    )
+    assert compiler._deep == 2
+    assert [*compiler._tested.values()] == [1]
+    # A set of its own under a keyword whose reading leads back to it, and is begun again.
+    held = {"$ref": "#", "unevaluatedItems": _INT}
+    compiler = Compiler({"contains": held, "prefixItems": [_INT], "$defs": _COUNTS})
+    compiler.compile({"allOf": [_COUNTS["two"], held]})
+    assert compiler._deep == 2
+    assert any(len(key) == 3 for key in compiler._scoped)
+    assert compiler._tested == {}
+
+
+def test_a_test_in_a_fixpoint_keeps_answers(kept):
+    """Its set reads the placeholder, whose fixpoint holds the test."""
+    compile_schema(_recursive_count(maxContains=1))
+    assert set(kept) == {"a test"}
+    kept.clear()
+    compile_schema({**_recursive_count(), "maxItems": 4})
+    assert kept == []
+
+
+@pytest.mark.parametrize(
+    "counts",
+    [{"maxContains": 1}, {"minContains": 2}, {"minContains": 1, "maxContains": 2}],
+)
+def test_a_count_inside_itself_is_the_specified_one(counts):
+    """Kept or asked, the answer at each node is the one `jsonschema` gives."""
+    schema = _recursive_count(**counts)
+    s, package = compile_schema(schema), jsonschema.Draft202012Validator(schema)
+    values: list[Any] = [1, {}, {"ok": 1}, {"kids": 3}]
+    leaf = {"ok": 1}
+    for _ in range(3):
+        values += [{"ok": 1, "kids": [*kids]} for kids in ([values[-1], leaf], [leaf, leaf, leaf])]
+        values += [{"ok": 1, "kids": [values[-1], values[-2], values[-1]]}, {"kids": [values[-1]]}]
+    answers = [package.is_valid(value) for value in values]
+    assert set(answers) == {True, False}
+    assert [s.is_valid(value) for value in values] == answers

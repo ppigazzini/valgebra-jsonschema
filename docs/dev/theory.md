@@ -196,6 +196,24 @@ IMPLEMENTED-BY: schema.py::Compiler.evaluations, schema.py::Compiler._always, sc
 
 HELD-BY: test_unevaluated_a_reference_leads_back_to_is_a_fixpoint, test_unevaluated_read_inside_each_other_are_bounded, test_a_key_is_evaluated_where_a_holding_subschema_names_it, test_branches_that_evaluate_no_more_than_every_other_are_one_case, test_unevaluated_beside_definitions_that_share_a_base_reads_each_once, test_unevaluated_keywords_agree_with_the_jsonschema_package_on_random_schemas, test_sixty_four_cases_are_read, test_a_key_an_if_and_its_branches_evaluate_through_references_is_evaluated, test_every_case_the_compiler_accepts_gets_the_specified_verdict
 
+## What a check costs
+
+**A check asks each test once of each part of the value.** A keyword read by a function asks its
+sets of the items or of the value, and a set that holds such functions asks each of them of the
+parts below, so the asking multiplies with every level of the value. Validation that keeps each
+answer beside its schema and its instance answers alike (Attouche et al. 2024, Thm. 8), and in time
+polynomial in the two sizes where no reference is dynamic (Attouche et al. 2024, Cor. 10). A
+function around two or more that stand inside each other, or around a fixpoint that holds it, keeps
+its answers for as long as the outermost one runs. **[LOAD-BEARING: tests-asked-once]**
+
+One function around another asks it as often as keywords are written around them, which the schema
+bounds and the value does not, so it keeps nothing. No answer outlives the check, since the caller
+may change the value after it.
+
+IMPLEMENTED-BY: schema.py::_asked_once
+
+HELD-BY: test_a_test_is_asked_once_of_a_value_while_another_runs, test_the_answers_kept_are_of_one_test_and_of_one_value, test_a_test_keeps_answers_where_two_stand_inside_each_other_below_it, test_a_test_in_a_fixpoint_keeps_answers, test_a_count_inside_itself_is_the_specified_one
+
 ## Values spelled out
 
 **A schema spelling its values out is inside another where each value is.** One set lies inside

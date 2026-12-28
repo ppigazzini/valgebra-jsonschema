@@ -51,6 +51,7 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from decimal import Decimal
 from fractions import Fraction
+from threading import get_ident
 from typing import Annotated, Any, Literal, NamedTuple, TypeAlias
 from urllib.parse import quote, unquote, urljoin
 from weakref import WeakValueDictionary
@@ -589,14 +590,56 @@ _SHARED: WeakValueDictionary[tuple[object, ...], Callable[[Any], bool]] = WeakVa
 
 
 def _shared(
-    test: _Test, sets: tuple[Validator[Any], ...], beside: tuple[object, ...]
+    test: _Test, sets: tuple[Validator[Any], ...], beside: tuple[object, ...], *, deep: int
 ) -> Callable[[Any], bool]:
     """Return ``test`` of ``sets``, the one a schema holds where one does.
 
     Two validators are equal where their normal forms are, and equal ones denote one set.
+    ``deep`` says how many such tests stand inside each other in a set of ``sets``. One test is
+    asked of a part by each keyword around it, so where one alone stands inside, none is asked
+    of a part more often than keywords are written, and past that the test keeps its answers
+    (`_asked_once`).
     """
     made = test(lambda: sets, *beside)
+    if deep > 1:
+        made = _asked_once(made)
     return _SHARED.setdefault((test, sets, beside), made)
+
+
+#: By thread, while a test runs there, what the tests answered of the parts of its value
+#: (`_asked_once`): by a test and a value's identity, the answer, beside the value, which so
+#: keeps its identity from another.
+_ANSWERS: dict[int, dict[tuple[object, int], tuple[bool, object]]] = {}
+
+
+def _asked_once(test: Callable[[Any], bool]) -> Callable[[Any], bool]:
+    """Return ``test``, asked once of a value for as long as the first such test runs.
+
+    A test asks its sets of a value's parts, and a set holding other tests asks each of them
+    of the parts below. Two that reach one part ask everything below it twice, so a check costs
+    a factor more with every level of the value. With each answer kept beside its test and its
+    value, a check costs at most as many as there are pairs of the two (Attouche et al. 2024,
+    Alg. 2, Thm. 9), and answers as without (Attouche et al. 2024, Thm. 8).
+    """
+    # In place of the function itself, which would hold itself and wait for a collection.
+    this = object()
+
+    def asked(value: Any) -> bool:
+        thread = get_ident()
+        kept = _ANSWERS.get(thread)
+        if kept is None:
+            _ANSWERS[thread] = {}
+            try:
+                return test(value)
+            finally:
+                del _ANSWERS[thread]
+        key = this, id(value)
+        if (found := kept.get(key)) is None:
+            found = kept[key] = test(value), value
+        return found[0]
+
+    asked.__qualname__ = getattr(test, "__qualname__", asked.__qualname__)
+    return asked
 
 
 def _built_once(read: Sequence[tuple[Validator[Any], Callable[[], Validator[Any]]]]) -> _Sets:
@@ -930,6 +973,7 @@ class Compiler:
         "_by_clauses",
         "_by_predicate",
         "_claimed_twice",
+        "_deep",
         "_done",
         "_dynamic",
         "_dynamic_in",
@@ -953,6 +997,7 @@ class Compiler:
         "_scoped",
         "_shaped",
         "_sizes",
+        "_tested",
         "_typed",
         "_used",
         "_walking",
@@ -1090,7 +1135,7 @@ class Compiler:
         self._escaped: list[bool] = []
         #: How many schema objects were compiled, a set a reference names again counting as
         #: many as it took (`_sizes`): the difference over one part is the part's size.
-        self.compiled = 0
+        self.compiled = self._deep = 0
         self._sizes: dict[_Key, int] = {}
         #: The set of each target whose compile read `by_clauses` nowhere, which is the same set
         #: under either setting of it, and of each that read `by_predicate` nowhere either:
@@ -1098,6 +1143,9 @@ class Compiler:
         #: identity a target is found by, and its size (`_sizes`).
         self._alike: dict[_Key, _Built] = {}
         self._exact: dict[_Key, _Built] = {}
+        #: How many tests over sets (`shared_beside`) stand inside each other in what is being
+        #: compiled, and in the set of each target holding one.
+        self._tested: dict[_Key, int] = {}
         #: What the sets a fixpoint being built leaves open read (`_held_open`): most compiles
         #: build none of them, and make none of it.
         self._opened: _Opened | None = None
@@ -2125,6 +2173,7 @@ class Compiler:
         # A set named again was compiled under what its own compile read.
         if target in self._done:
             self.compiled += self._sizes[target]
+            self._deep = max(self._deep, self._tested.get(target, 0))
             self.by_clauses_read += target not in self._alike
             return self._done[target]
         if target in self._open:
@@ -2137,16 +2186,20 @@ class Compiler:
             self.compiled += self._sizes[target]
             return built
         mark, before = len(self._used), self.compiled
+        deep, self._deep = self._deep, 0
         reads = self.by_clauses_read, self.by_predicate_read
         if self._reaches_itself(node, around):
             # A closure here would make each local it holds a cell, dearer to read on every call.
             build = functools.partial(self._compile_at, node, around)
             built = self._fixpoint(target, build, reference)
         elif by_predicate:
-            built = self._checked_at(node, around, self._exact.get(target))
+            built = self._checked_at(node, around, target)
         else:
             built = self._compile_at(node, around)
         self._sizes[target] = self.compiled - before
+        if self._deep:
+            self._tested[target] = self._deep
+        self._deep = max(self._deep, deep)
         if needs := frozenset(self._used[mark:]):
             self._scoped[target] = (built, needs)
             return built
@@ -2194,19 +2247,22 @@ class Compiler:
         self._used[mark:] = [t for t in self._used[mark:] if t != key]
         return built
 
-    def _checked_at(self, schema: object, base: str, kept: _Built | None) -> Validator[Any]:
+    def _checked_at(self, schema: object, base: str, target: _Key) -> Validator[Any]:
         """Return the values of ``schema``, under ``base``, as a predicate over its own set.
 
-        ``kept`` is that set where a compile before this one built it (`replace`). It holds no
-        placeholder of a fixpoint being built, which a target naming its way back to one is.
+        The set is the one a compile before this one built of ``target``, where one did
+        (`replace`). It holds no placeholder of a fixpoint being built, which a target naming
+        its way back to one is.
         """
         self.opaque.add("$ref")
-        if kept is None:
+        if (kept := self._exact.get(target)) is None:
             built = self._compile_at(schema, base)
         else:
-            built = kept[1]
+            built, self._deep = kept[1], self._tested.get(target, 0)
             self.compiled += kept[2]
-        return intersection(JSON, opaque(object, _shared(_in_it, (built,), ())))
+        self._deep += 1
+        asked = _shared(_in_it, (built,), (), deep=self._deep - 1)
+        return intersection(JSON, opaque(object, asked))
 
     def _entering(self, uri: str) -> _Scope:
         """Return the dynamic scope with the resource at ``uri`` entered.
@@ -2329,12 +2385,14 @@ class Compiler:
         (`compile_closed`), and the test of one is found by what the set is read from, where
         that is told (`_source`).
         """
-        mark = len(self._used)
+        mark, deep, self._deep = len(self._used), self._deep, 0
         read = [self.compile_closed(schema) for schema in schemas]
         sets = [built for built, _ in read]
+        inside, self._deep = self._deep, max(self._deep + 1, deep)
         if len(self._used) == mark:
-            return _shared(test, tuple(sets), beside), sets
-        made = test(_built_once(read), *beside)
+            return _shared(test, tuple(sets), beside, deep=inside), sets
+        # The placeholder's fixpoint may hold this very test.
+        made = _asked_once(test(_built_once(read), *beside))
         if (source := self._source(schemas)) is not None:
             made = _SHARED.setdefault((test, source, beside), made)
         return made, sets
@@ -2579,13 +2637,18 @@ class Compiler:
             built, needs = self._scoped[key]
             self._used.extend(needs)
             self.compiled += self._sizes[key]
+            self._deep = max(self._deep, self._tested.get(key, 0))
             return built
         if sum(len(opened) == len(key) for opened in self._open) == _HELD:
             msg = f"unevaluated* holds itself through more than {_HELD} schema objects"
             raise Unsupported(msg)
         mark, before = len(self._used), self.compiled
+        deep, self._deep = self._deep, 0
         built = self._fixpoint(key, functools.partial(read, self, schema))
         self._sizes[key] = self.compiled - before
+        if self._deep:
+            self._tested[key] = self._deep
+        self._deep = max(self._deep, deep)
         self._scoped[key] = built, frozenset(self._used[mark:])
         return built
 
@@ -2800,7 +2863,7 @@ class Compiler:
             again._alike = self._alike
             for target, (_, built, size) in self._alike.items():
                 again._done[target], again._sizes[target] = built, size
-        again._exact = self._exact
+        again._exact, again._tested = self._exact, dict(self._tested)
         again.opaque = set(self.opaque)
         again.patterns = {text: set(named) for text, named in self.patterns.items()}
         return again

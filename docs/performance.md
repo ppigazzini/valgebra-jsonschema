@@ -168,6 +168,16 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
   integers take 0.57 of the time.
 - **A count maps the check.** `sum(map(set.is_valid, items))` runs no generator frame for an item
   (`_counted`).
+- **A test keeps its answers while a check runs.** Two keywords that count one schema's items ask
+  everything below an item twice, and twice again at each level under it. A function around two
+  more, or around the fixpoint that holds it, keeps each answer beside its part of the value until
+  the outermost one returns (`_asked_once`, `Compiler.shared_beside`,
+  `test_a_test_keeps_answers_where_two_stand_inside_each_other_below_it`). On valgebra 0.0.46, in a
+  value twelve levels deep whose every level is a `contains` with a `maxContains` of itself, the
+  count runs 78 times, and 4,095 with none kept. It is keyed by an object of its own and not by
+  itself, which would leave each set to the collector and add 23% to a compile. A function around
+  one other, or around none, asks as often as keywords are written and keeps nothing, which spares
+  a count of counts 7% of its check.
 - **Keys that take one schema are one set of keys.** Patterns with equal value schemas are joined,
   so a key is asked once for each value schema and not once for each pattern (`_object_by_each`,
   `test_patterns_of_one_value_schema_split_the_keys_once`). Ten keys against five patterns take a

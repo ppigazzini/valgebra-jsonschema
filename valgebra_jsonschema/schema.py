@@ -517,9 +517,9 @@ class _Asked:
     #: The path of the failure asked about, from the root of the instance.
     path: tuple[object, ...]
     #: Each schema object read and how many steps are left at it, in the order met, and what tells
-    #: one read: its identity, its base and those steps.
+    #: one read: its identity, its base and those steps. None while each was led to by one alone.
     sites: list[tuple[_Site, int]]
-    entered: set[tuple[int, str, int]]
+    entered: set[tuple[int, str, int]] | None
 
     def __init__(self, failures: Sequence[Mapping[str, Any]] = (), *, whole: bool = False) -> None:
         #: The failures valgebra reports, and whether they are all it reports.
@@ -541,9 +541,14 @@ class _Absent:
 _ABSENT = _Absent()
 
 
+#: What JSON's object is read as: a ``dict``, told by its class, before any other mapping, which
+#: an abstract class is asked for in Python.
+_MAPPINGS = (dict, Mapping)
+
+
 def _at(value: object, step: object) -> object:
     """Return the field or item one ``step`` inside ``value``, or `_ABSENT`."""
-    if isinstance(value, Mapping):
+    if isinstance(value, _MAPPINGS):
         return value.get(step, _ABSENT)
     if isinstance(value, list) and isinstance(step, int) and 0 <= step < len(value):
         return value[step]
@@ -3068,7 +3073,7 @@ class Compiler:
         """Return each schema object read on the way to ``path``, and the steps left at it."""
         if not self._root_read:
             self._read_root()
-        asked.path, asked.sites, asked.entered = path, [], set()
+        asked.path, asked.sites, asked.entered = path, [], None
         self._apply(_Site(self.root, "", "", "", instance), path, asked)
         return asked.sites
 
@@ -3080,9 +3085,10 @@ class Compiler:
             if left:
                 continue
             if isinstance(site.node, dict):
-                asked = [name for name in site.node if name not in _REFUSING_NONE]
-                if among is not None:
-                    asked = [name for name in asked if name in among]
+                if among is None:
+                    asked = [name for name in site.node if name not in _REFUSING_NONE]
+                else:
+                    asked = [name for name in site.node if name in among]
                 if asked[1:]:
                     asked.sort(key=_place)
                 for keyword in asked:
@@ -3409,29 +3415,44 @@ class Compiler:
 
         The failures of the ones with none left, on the value at ``path``, are the site's own, and
         a schema that is ``true`` or ``false`` is added there alone.
+
+        A path most often leads down a chain, one schema object below another, and a chain meets
+        none twice: what was read is kept from the first object that leads to several.
         """
-        node = site.node
-        if not isinstance(node, dict):
-            if not path:
-                asked.sites.append((site, 0))
-            return
-        read = id(node), site.base, len(path)
-        if read in asked.entered:
-            return
-        asked.entered.add(read)
-        if "$id" in node:
-            site = site._replace(base=_within(site.base, node))
-        asked.sites.append((site, len(path)))
-        if not _APPLIED_IN_PLACE.isdisjoint(node):
-            for child in self._in_place(site, path, asked):
-                self._apply(child, path, asked)
-        below = _at(site.value, path[0]) if path else _ABSENT
-        if below is _ABSENT:
-            return
-        for child, at in self._children_at(node, path[0]):
-            by = at.partition("/")[0]
-            inner = _Site(child, site.base, f"{site.where}/{at}", by, below)
-            self._apply(inner, path[1:], asked)
+        while isinstance(node := site.node, dict):
+            left, base, entered = len(path), site.base, asked.entered
+            if entered is not None:
+                read = id(node), base, left
+                if read in entered:
+                    return
+                entered.add(read)
+            if "$id" in node:
+                site = site._replace(base=_within(base, node))
+            asked.sites.append((site, left))
+            if not _APPLIED_IN_PLACE.isdisjoint(node):
+                if entered is None:
+                    asked.entered = {(id(node), base, left)}
+                for child in self._in_place(site, path, asked):
+                    self._apply(child, path, asked)
+            below = _at(site.value, path[0]) if path else _ABSENT
+            if below is _ABSENT:
+                return
+            children = self._children_at(node, path[0])
+            if not children:
+                return
+            path = path[1:]
+            child, at = children.pop()
+            if children:
+                asked.entered = asked.entered or set()
+                for other, there in children:
+                    by = there.partition("/")[0]
+                    self._apply(
+                        _Site(other, site.base, f"{site.where}/{there}", by, below), path, asked
+                    )
+            by = "" if child else at.partition("/")[0]
+            site = _Site(child, site.base, f"{site.where}/{at}", by, below)
+        if not path:
+            asked.sites.append((site, 0))
 
     def _in_place(self, site: _Site, path: tuple[object, ...], asked: _Asked) -> Iterator[_Site]:
         """Yield the subschemas a schema object applies to its own value and fails by."""
@@ -3453,7 +3474,7 @@ class Compiler:
         if "if" in node and (branch := self._picked(site)) is not None:
             yield _Site(node[branch], base, f"{where}/{branch}", branch, value)
         for keyword, name, member in _dependent_schemas_of(node):
-            if isinstance(value, Mapping) and name in value:
+            if isinstance(value, _MAPPINGS) and name in value:
                 at = f"{keyword}/{_escaped(name)}"
                 yield _Site(member, base, f"{where}/{at}", keyword, value)
 
@@ -3478,13 +3499,13 @@ class Compiler:
         node, base, _, _, value = site
         branches = [*enumerate(node[keyword])]
         # A scalar or an array is refused at its own place by the union, and no branch tells more.
-        if not (path or isinstance(value, Mapping)) or not branches[1:]:
+        if not (path or isinstance(value, _MAPPINGS)) or not branches[1:]:
             return branches
         at = asked.path[: len(asked.path) - len(path)]
         known = (id(node), keyword, base, at)
         if known in asked.told:
             return asked.told[known]
-        if isinstance(value, Mapping):
+        if isinstance(value, _MAPPINGS):
             branches = self._tagged(branches, base, value, path)
         if asked.failures and branches[1:]:
             made = [
@@ -3594,13 +3615,12 @@ class Compiler:
         """Return whether ``keyword`` refuses the site's value, its siblings' failures left out."""
         node, base, _, _, value = site
         held = node[keyword]
-        # A least count of zero holds every list, whatever `contains` alone would ask (draft
-        # 2020-12, section 10.3.1.3).
-        if keyword == "contains" and node.get("minContains") == 0:
-            return False
         named = _BESIDE.get(keyword)
         if named is None and keyword != "dependencies":
-            return self._holds(node, keyword, {keyword: held}, base, value) is False
+            refused = self._holds(node, keyword, {keyword: held}, base, value) is False
+            # A least count of zero holds every list, whatever `contains` alone would ask (draft
+            # 2020-12, section 10.3.1.3).
+            return refused and not (keyword == "contains" and node.get("minContains") == 0)
         # The keywords as the document holds them, an older draft's marked (`_Older`).
         beside = {name: node[name] for name in node if name in named} if named else {}
         if keyword == "dependencies":
@@ -3624,7 +3644,7 @@ class Compiler:
             left = "unevaluatedProperties" if isinstance(step, str) else "unevaluatedItems"
             if left in node and self._refuses(site, left):
                 found.append(left)
-        elif isinstance(value, Mapping):
+        elif isinstance(value, _MAPPINGS):
             if step in node.get("required", ()):
                 found.append("required")
             for keyword, name, names in _dependent_names_of(node):
@@ -3641,18 +3661,17 @@ class Compiler:
             return [(node["items"], "items")] if "items" in node else []
         if not isinstance(step, str):
             return []
-        named = node.get("properties")
+        named, patterns = node.get("properties"), node.get("patternProperties")
         children: list[tuple[object, str]] = []
         if isinstance(named, dict) and step in named:
             children.append((named[step], f"properties/{_escaped(step)}"))
-        patterns = node.get("patternProperties")
-        matched = [
-            (sub, f"patternProperties/{_escaped(pattern)}")
-            for pattern, sub in (patterns.items() if isinstance(patterns, dict) else [])
-            if search(pattern).is_valid(step)
-        ]
-        children.extend(matched)
-        if "additionalProperties" in node and not matched and not children:
+        if isinstance(patterns, dict):
+            children += [
+                (sub, f"patternProperties/{_escaped(pattern)}")
+                for pattern, sub in patterns.items()
+                if search(pattern).is_valid(step)
+            ]
+        if not children and "additionalProperties" in node:
             children.append((node["additionalProperties"], "additionalProperties"))
         return children
 

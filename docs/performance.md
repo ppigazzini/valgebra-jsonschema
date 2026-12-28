@@ -425,6 +425,14 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
   `test_a_failure_deep_in_a_recursion_reads_as_many_schemas_a_level`). Where three branches each
   refer back to their union, a walk of every branch triples at each level. A failure six levels deep
   is named in 3.5 million instructions, and 163 million with every branch walked.
+- **A chain is walked in a loop, and remembers nothing.** One schema object below another is met
+  once, so `Compiler._apply` steps down it in place, and keeps what it read from the first object
+  that leads to several (`test_a_schema_object_two_keywords_hold_is_read_once_at_a_value`). The
+  failures of an object of three keys are named in 148,000 instructions, and 160,000 with a call and
+  an entry for each object.
+- **A class is asked before an abstract one.** `isinstance(value, (dict, Mapping))` tells a `dict` by
+  its class, where `Mapping` alone runs Python to say so (`_MAPPINGS`,
+  `test_a_mapping_is_walked_as_the_object_it_holds`): the same failures take 152,000.
 - **A recursive walk writes to one list.** A generator that yields from itself passes each result
   through every level above it, the square of the depth in all. `_apply` appends to a list the walk
   holds, and naming a failure takes 27 calls a level at any depth (`_Asked.sites`).

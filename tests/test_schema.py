@@ -17,6 +17,7 @@ import weakref
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import replace
 from fractions import Fraction
+from types import MappingProxyType
 from typing import Annotated, Any, ClassVar
 
 import jsonschema
@@ -8142,6 +8143,39 @@ class TestLocated:
         compiler = Compiler(schema)
         assert compiler.keywords_failed(1, ()) == [("type", "/type")]
         assert compiler.below(("a",)).is_equivalent(compile_schema({"type": "string"}))
+
+    def test_a_schema_object_two_keywords_hold_is_read_once_at_a_value(self):
+        # One object under both, as a program that builds its schema writes it, on the first
+        # step and after a chain of one.
+        text = {"type": "string"}
+        both = {"properties": {"a": text}, "patternProperties": {"^a": text}}
+        assert Compiler(both).keywords_failed({"a": 1}, ("a",)) == [("type", "/properties/a/type")]
+        chain = {"properties": {"b": both}}
+        assert Compiler(chain).keywords_failed({"b": {"a": 1}}, ("b", "a")) == [
+            ("type", "/properties/b/properties/a/type")
+        ]
+
+    def test_a_mapping_is_walked_as_the_object_it_holds(self):
+        # A caller's own reading of a document, no `dict`, reads as JSON's object at each step.
+        value = MappingProxyType({"a": MappingProxyType({"b": 1})})
+        schema = {"properties": {"a": {"properties": {"b": {"type": "string"}}}}}
+        assert Compiler(schema).keywords_failed(value, ("a", "b")) == [
+            ("type", "/properties/a/properties/b/type")
+        ]
+        tagged = {
+            "oneOf": [
+                {"required": ["k"], "properties": {"k": {"const": k}, "v": {"type": held}}}
+                for k, held in (("s", "string"), ("i", "integer"))
+            ]
+        }
+        assert Compiler(tagged).keywords_failed(MappingProxyType({"k": "i", "v": "x"}), ("v",)) == [
+            ("type", "/oneOf/1/properties/v/type")
+        ]
+
+    def test_no_code_names_a_keyword_that_refuses_no_value_of_its_own(self):
+        # So the keywords of a code are asked with no look at the others.
+        named = frozenset().union(*schema_module._OF_CODE.values())
+        assert named.isdisjoint(schema_module._REFUSING_NONE)
 
     def test_a_keyword_the_compiler_refuses_is_named_by_no_failure(self):
         # Compiled, the schema is refused; asked directly, the walk names each keyword that

@@ -400,8 +400,10 @@ failed check, and both are stable. The keyword that made a failure is the compil
 along the evaluation path through each `$ref` as a JSON Pointer, as JSON Schema's output names an
 error, so a `minimum` refusing `0` is named `minimum` at `/minimum` where valgebra reports
 `union_error`,
-and a missing key is named by the `required` asking for it. A branch of an `anyOf` that holds, an
-`if` and the branch it does not pick name nothing, and a failure no keyword made gains neither
+and a missing key is named by the `required` asking for it. A failure of a union is located in the
+branch it is of: the one whose `const` or `enum` holds the value's tag, and where no key is a tag
+the one that makes that failure when it is checked alone. A branch of an `anyOf` that holds, an
+`if` and the side it does not pick name nothing, and a failure no keyword made gains neither
 key. `Compiler(schema).at(location)` returns the schema object the location's keyword sits in,
 each `$ref` on the way followed as evaluation followed it, which a plain pointer walk cannot do:
 `/properties/pos/$ref/maximum` gives the object under `$defs` holding the `maximum`. Where that
@@ -411,6 +413,43 @@ object admits, one phrase for each value or branch, from `constants`, `branches`
 `length`: `['"mug"', '"bottle"', '"box"']`, `['a number from 0.2 to 0.6']`, `['a string of 1 to
 300 characters']`, and `None` for a schema those readers do not read. Joining the phrases, `or`
 between them or `one of` before them, is the caller's.
+
+**Read a whole refusal with `failures`,** where the schema holds an `if` or a union. A set holds no
+order between the two sides of an `if`, so valgebra reports the one nearer the value, which may be
+the side the `if` does not pick: it says of a slow walk past the slow limit that its mode is not
+`"fast"`, and whoever follows that walks faster. `Compiler.failures(error, value)` returns each
+failure as `located` does, with the ones of the side the `if` picks in place of the other's, as
+valgebra reports that side alone:
+
+```python
+from valgebra import ValidationError
+from valgebra_jsonschema import Compiler
+
+walk = {
+    "properties": {"mode": {"enum": ["slow", "fast"]}, "speed": {"type": "number"}},
+    "required": ["mode", "speed"],
+    "if": {"properties": {"mode": {"const": "fast"}}},
+    "then": {"properties": {"speed": {"maximum": 1.5}}},
+    "else": {"properties": {"speed": {"maximum": 0.5}}},
+}
+compiler = Compiler(walk)
+values = compiler.compile(walk)
+call = {"mode": "slow", "speed": 0.8}
+try:
+    values.validate(call)
+except ValidationError as error:
+    assert [failure["path"] for failure in error.errors] == [("mode",)]
+    told = compiler.failures(error, call)
+
+assert [(failure["path"], failure["keywordLocation"]) for failure in told] == [
+    (("speed",), "/else/properties/speed/maximum")
+]
+```
+
+It reads the branch of a union off every failure of the report, where `located` has one, so it tells
+two branches that share a failure apart. `limit` bounds how many failures it returns, as it bounds
+those of `validate`.
+
 A file in TOML or YAML is parsed by the library that owns the
 format, and the value it returns checked with `validate`, which reads only what `json.loads`
 could return: a TOML date is no JSON value, and no schema admits it. `assert_format=True`

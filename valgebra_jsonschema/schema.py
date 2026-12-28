@@ -486,6 +486,32 @@ class _Site(NamedTuple):
     value: object
 
 
+#: A failure by its path and the set it names, which tell it from another of one value.
+_Failed: TypeAlias = tuple[tuple[object, ...], object]
+
+
+class _Asked:
+    """The failures a walk of the schemas around one of them is asked about, and what it read."""
+
+    __slots__ = ("entered", "failures", "named", "path", "sites", "told", "whole")
+
+    #: The path of the failure asked about, from the root of the instance.
+    path: tuple[object, ...]
+    #: Each schema object read and how many steps are left at it, in the order met, and what tells
+    #: one read: its identity, its base and those steps.
+    sites: list[tuple[_Site, int]]
+    entered: set[tuple[int, str, int]]
+
+    def __init__(self, failures: Sequence[Mapping[str, Any]] = (), *, whole: bool = False) -> None:
+        #: The failures valgebra reports, and whether they are all it reports.
+        self.failures, self.whole = failures, whole
+        #: Each by what tells it from another, read at the first union of several branches.
+        self.named: frozenset[_Failed] | None = None
+        #: The branches each union read is told by, by its object, its keyword, its base and the
+        #: path of its value.
+        self.told: dict[tuple[int, str, str, tuple[object, ...]], Sequence[tuple[int, object]]] = {}
+
+
 class _Absent:
     """The type of `_ABSENT` alone, so no value a document or its caller holds is of it."""
 
@@ -504,6 +530,49 @@ def _at(value: object, step: object) -> object:
         return value[step]
     return _ABSENT
 
+
+def _refusal(
+    values: Validator[Any], value: object, limit: int | None = None
+) -> Sequence[Mapping[str, Any]]:
+    """Return the failures valgebra reports of ``value`` against ``values``, none where it is in."""
+    told: list[Mapping[str, Any]] = []
+    try:
+        values.validate(value, limit=limit)
+    except ValidationError as refused:
+        told.extend(refused.errors)
+    return told
+
+
+def _shared_keys(maps: Sequence[Mapping[str, object]]) -> list[str]:
+    """Return the keys every one of ``maps`` holds."""
+    first, *rest = maps
+    return [key for key in first if all(key in one for one in rest)]
+
+
+def _placed(failure: Mapping[str, Any], at: tuple[object, ...]) -> dict[str, object]:
+    """Return a failure of the value at ``at``, its path and its message from the root."""
+    if not at:
+        return dict(failure)
+    message = failure["message"]
+    if failure["path"]:
+        message = message.removeprefix("at ")
+        message = message if message.startswith("[") else f".{message}"
+    else:
+        message = f": {message}"
+    where = "".join(f"[{step}]" if isinstance(step, int) else _key_told(step) for step in at)
+    path = (*at, *failure["path"])
+    return {**failure, "path": path, "message": f"at {where.removeprefix('.')}{message}"}
+
+
+def _key_told(key: object) -> str:
+    """Return how valgebra's message writes a key after another step: ``.name`` or ``['a b']``."""
+    (failure,) = _refusal(_TO_A_NUMBER, {key: None})
+    told = failure["message"].removeprefix("at ").removesuffix(_NO_NUMBER)
+    return told if told.startswith("[") else f".{told}"
+
+
+#: The objects of integers, and what a message says after the key a null is under in one.
+_TO_A_NUMBER, _NO_NUMBER = Validator({str: int}), ": expected int, got None [int_type]"
 
 #: What a predicate's test reads when a value is checked: the sets its subschemas compile to.
 _Sets: TypeAlias = Callable[[], Sequence[Validator[Any]]]
@@ -737,11 +806,11 @@ class _Outline:
     as bits (`_NO_KEY`). ``listed`` holds the keys (`json_key`) of the values a ``const`` or an
     ``enum`` confines them to, or None. ``met`` holds the schema objects each value satisfies
     whole, with the base URI inside each, ``either`` the outlines of the branches of each `anyOf`
-    and `oneOf` among them, ``tags`` what `Compiler.tag` read of a key, and ``firsts`` what
-    `Compiler.first` read of a kind.
+    and `oneOf` among them, ``tags`` what `Compiler.tag` read of a key, ``firsts`` what
+    `Compiler.first` read of a kind, and ``listing`` what `Compiler._tags` read of every key.
     """
 
-    __slots__ = ("either", "firsts", "kinds", "listed", "met", "samples", "tags")
+    __slots__ = ("either", "firsts", "kinds", "listed", "listing", "met", "samples", "tags")
 
     def __init__(
         self,
@@ -755,6 +824,7 @@ class _Outline:
         self.either = either
         self.tags: dict[str, tuple[frozenset[str], frozenset[object] | None]] = {}
         self.firsts: dict[tuple[str, int], Any] = {}
+        self.listing: Mapping[str, frozenset[object]] | None = None
 
     def beside(self, other: _Outline) -> _Outline:
         """Return the outline of the values both hold."""
@@ -2862,7 +2932,9 @@ class Compiler:
         and ``$ref``, the ``then`` or ``else`` its ``if`` picks, the ``dependentSchemas`` of a
         key the object holds, and the branches of an ``anyOf`` or a ``oneOf`` none of which
         holds, since an applicator combines its branches' results and one that holds leaves the
-        others' out (Attouche et al. 2024, §4.3). A key the object lacks is named by the
+        others' out (Attouche et al. 2024, §4.3). Where each branch lists constants for a key, the
+        ones that hold the value's are read, and one schema object two of them lead to is named at
+        the first location. A key the object lacks is named by the
         ``required`` or ``dependentRequired`` asking for it, one refused as it stands by
         ``propertyNames`` or ``unevaluatedProperties``, and a value no schema admits by the
         applicator of its ``false``. Where none is found there, the value is a part of one read
@@ -2872,15 +2944,19 @@ class Compiler:
         keyword made, as one valgebra reports of a
         branch that does not apply, is named by none, and the list is empty.
         """
-        sites = self._sites(instance, path)
+        sites = self._sites(instance, tuple(path), _Asked())
         failed = [*self._refusing(sites), *self._missing(sites, path)]
         return failed or self._refusing_around(sites)
 
-    def _sites(self, instance: object, path: Sequence[object]) -> list[tuple[_Site, int]]:
+    def _sites(
+        self, instance: object, path: tuple[object, ...], asked: _Asked
+    ) -> Sequence[tuple[_Site, int]]:
         """Return each schema object read on the way to ``path``, and the steps left at it."""
         if not self._root_read:
             self._read_root()
-        return list(self._applying(_Site(self.root, "", "", "", instance), tuple(path)))
+        asked.path, asked.sites, asked.entered = path, [], set()
+        self._apply(_Site(self.root, "", "", "", instance), path, asked)
+        return asked.sites
 
     def _refusing(
         self, sites: Sequence[tuple[_Site, int]], among: frozenset[str] | None = None
@@ -2935,13 +3011,97 @@ class Compiler:
         itself, one changed while the walk read it, and a document the parser refused before
         any schema saw it, each valgebra's walk or parser reports, and a keyword read on the
         value again would name one that did not make it. Every other key is valgebra's.
+
+        A failure of a union is located in the branch that makes it when checked alone, the first
+        of them where several do. `failures` reads a whole refusal, which tells those apart and
+        tells a conditional by the side it picks.
         """
         out = dict(failure)
         if failure.get("code") in _NO_KEYWORD:
             return out
         path = failure.get("path")
         steps = path if isinstance(path, tuple) else ()
-        sites = self._sites(instance, steps)
+        asked = _Asked((failure,))
+        return self._keyworded(out, steps, self._sites(instance, steps, asked))
+
+    def failures(
+        self, error: ValidationError, instance: object, *, limit: int | None = None
+    ) -> list[dict[str, object]]:
+        """Return the failures of a refusal `located`, a conditional told by the side it picks.
+
+        ``error`` is what a set of this compiler's raised of ``instance``. A set holds no order
+        between the two sides of an ``if``, so valgebra reports ``{"mode": "slow", "speed": 0.8}``
+        by the nearer one, that ``mode`` is not ``"fast"``, where the schema applies ``else`` and
+        its bound on ``speed`` is what the value breaks (draft 2020-12, section 10.2.2). A failure
+        of the side not picked is no keyword's: the failures of the side picked take its place,
+        as valgebra reports them of that side alone, their paths and messages from the root.
+
+        The branch of a union a failure is of is read off the whole report, where `located` has
+        one failure to tell it by. Each failure is told once, and ``limit`` bounds how many are.
+        """
+        return self._reported(error.errors, instance, "", limit)
+
+    def _reported(
+        self,
+        failures: Sequence[Mapping[str, Any]],
+        instance: object,
+        within: str,
+        limit: int | None,
+    ) -> list[dict[str, object]]:
+        """Return `failures` of one report, its conditionals the ones ``within`` a location."""
+        asked = _Asked(failures, whole=True)
+        out: dict[_Failed, dict[str, object]] = {}
+        read: set[tuple[str, tuple[object, ...]]] = set()
+        for failure in failures:
+            if limit is not None and len(out) >= limit:
+                break
+            named = path, _ = self._named(failure)
+            if failure.get("code") in _NO_KEYWORD:
+                out.setdefault(named, dict(failure))
+                continue
+            sites = self._sites(instance, path, asked)
+            one = self._keyworded(dict(failure), path, sites)
+            sides = [*self._sides(sites, one.get("keywordLocation"), within)]
+            if not sides:
+                out.setdefault(named, one)
+            for site, left, branch in sides:
+                at, side = path[: len(path) - left], f"{site.where}/{branch}"
+                if (side, at) not in read:
+                    read.add((side, at))
+                    refused = self._refusal(site, branch, site.node[branch], limit)
+                    made = [_placed(one, at) for one in refused]
+                    for one in self._reported(made, instance, side, limit):
+                        out.setdefault(self._named(one), one)
+        return [*out.values()][:limit]
+
+    def _sides(
+        self, sites: Sequence[tuple[_Site, int]], location: object, within: str
+    ) -> Iterator[tuple[_Site, int, str]]:
+        """Yield each conditional a failure is of, the steps left at it, and the side it picks.
+
+        A failure a keyword made is of the outermost side it was made in, and one no keyword made
+        may be of each side that refuses its value, but for the ones inside another.
+        """
+        told: tuple[str, ...] = ()
+        for site, left in sites:
+            node, base, where, _, value = site
+            if not isinstance(node, dict) or not where.startswith(within) or where.startswith(told):
+                continue
+            if "if" not in node or (branch := self._picked(site)) is None:
+                continue
+            side = f"{where}/{branch}"
+            inside = location is None or f"{location}/".startswith(f"{side}/")
+            if inside and self._holds(node, branch, node[branch], base, value) is False:
+                told = (*told, side)
+                yield site, left, branch
+
+    def _keyworded(
+        self,
+        failure: dict[str, object],
+        steps: tuple[object, ...],
+        sites: Sequence[tuple[_Site, int]],
+    ) -> dict[str, object]:
+        """Return a failure with the keyword of ``sites`` that made it, as `located` does."""
         # Two keywords that fail at one place make a failure each, told by its code, so the ones
         # that make this code are asked first, and the rest where none of them refuses.
         made = next(self._refusing(sites, _OF_CODE.get(failure.get("code"))), None)
@@ -2950,11 +3110,11 @@ class Compiler:
         if made is None:
             made = next(iter(self._refusing_around(sites)), None)
         if made is not None:
-            out["keyword"], out["keywordLocation"] = made
+            failure["keyword"], failure["keywordLocation"] = made
             walked = self._walked(made[1])
             if walked[1] is not None:
-                out["absoluteKeywordLocation"] = walked[1]
-        return out
+                failure["absoluteKeywordLocation"] = walked[1]
+        return failure
 
     def at(self, location: str) -> object:
         """Return the schema object holding the keyword a location along the evaluation path names.
@@ -3117,41 +3277,42 @@ class Compiler:
             self._placed = placed
         return self._placed
 
-    def _applying(
-        self, site: _Site, path: tuple[object, ...], seen: frozenset[int] = frozenset()
-    ) -> Iterator[tuple[_Site, int]]:
-        """Yield each schema object on the way to ``path``, and how many steps are left at it.
+    def _apply(self, site: _Site, path: tuple[object, ...], asked: _Asked) -> None:
+        """Add each schema object on the way to ``path`` to `_Asked.sites`, and the steps left.
+
+        The steps left name the value, so an object's answers are the same wherever it is met with
+        as many left under one base: each is read once, at the first location it is met at,
+        however many branches and references lead to it.
 
         The failures of the ones with none left, on the value at ``path``, are the site's own, and
-        a schema that is ``true`` or ``false`` is yielded there alone.
+        a schema that is ``true`` or ``false`` is added there alone.
         """
         node = site.node
         if not isinstance(node, dict):
             if not path:
-                yield site, 0
+                asked.sites.append((site, 0))
             return
-        if id(node) in seen:
+        read = id(node), site.base, len(path)
+        if read in asked.entered:
             return
+        asked.entered.add(read)
         if "$id" in node:
             site = site._replace(base=_within(site.base, node))
-        yield site, len(path)
+        asked.sites.append((site, len(path)))
         if not _APPLIED_IN_PLACE.isdisjoint(node):
-            seen |= {id(node)}
-            for child in self._in_place(site):
-                yield from self._applying(child, path, seen)
+            for child in self._in_place(site, path, asked):
+                self._apply(child, path, asked)
         below = _at(site.value, path[0]) if path else _ABSENT
         if below is _ABSENT:
             return
         for child, at in self._children_at(node, path[0]):
             by = at.partition("/")[0]
             inner = _Site(child, site.base, f"{site.where}/{at}", by, below)
-            yield from self._applying(inner, path[1:])
+            self._apply(inner, path[1:], asked)
 
-    def _in_place(self, site: _Site) -> Iterator[_Site]:
+    def _in_place(self, site: _Site, path: tuple[object, ...], asked: _Asked) -> Iterator[_Site]:
         """Yield the subschemas a schema object applies to its own value and fails by."""
         node, base, where, _, value = site
-        if not isinstance(node, dict):
-            return
         for at, member in enumerate(node.get("allOf", ())):
             yield _Site(member, base, f"{where}/allOf/{at}", "allOf", value)
         if isinstance(reference := node.get("$ref"), str):
@@ -3164,41 +3325,147 @@ class Compiler:
                 continue
             branches = {"anyOf": node[keyword]}
             if self._holds(node, f"a branch of {keyword}", branches, base, value) is False:
-                for at, member in enumerate(node[keyword]):
+                for at, member in self._told(site, keyword, path, asked):
                     yield _Site(member, base, f"{where}/{keyword}/{at}", keyword, value)
-        picked = self._holds(node, "if", node["if"], base, value) if "if" in node else None
-        if picked is not None:
-            branch = "then" if picked else "else"
-            if branch in node:
-                yield _Site(node[branch], base, f"{where}/{branch}", branch, value)
+        if "if" in node and (branch := self._picked(site)) is not None:
+            yield _Site(node[branch], base, f"{where}/{branch}", branch, value)
         for keyword, name, member in _dependent_schemas_of(node):
             if isinstance(value, Mapping) and name in value:
                 at = f"{keyword}/{_escaped(name)}"
                 yield _Site(member, base, f"{where}/{at}", keyword, value)
 
-    def _holds(
-        self, node: dict[str, Any], part: str, schema: object, base: str, value: object
-    ) -> bool | None:
-        """Return whether a part of ``node`` at ``base`` admits ``value``: None where it is refused.
+    def _picked(self, site: _Site) -> str | None:
+        """Return which of ``then`` and ``else`` a site's ``if`` applies to its value, if either."""
+        node, base, _, _, value = site
+        held = self._holds(node, "if", node["if"], base, value)
+        branch = "then" if held else "else"
+        return None if held is None or branch not in node else branch
+
+    def _told(
+        self, site: _Site, keyword: str, path: tuple[object, ...], asked: _Asked
+    ) -> Sequence[tuple[int, object]]:
+        """Return the branches a refusal of the site's value is told by, none of which holds it.
+
+        valgebra reports a union by one branch: the record whose constants hold the value's own
+        where each lists some for one key, as every other refuses that tag whatever else it
+        holds, and the one that went furthest where no tag tells. A branch checked alone makes the
+        failures the union reports by it, so of the branches left the ones making the most of them
+        are told, and all where none makes any.
+        """
+        node, base, _, _, value = site
+        branches = [*enumerate(node[keyword])]
+        # A scalar or an array is refused at its own place by the union, and no branch tells more.
+        if not (path or isinstance(value, Mapping)) or not branches[1:]:
+            return branches
+        at = asked.path[: len(asked.path) - len(path)]
+        known = (id(node), keyword, base, at)
+        if known in asked.told:
+            return asked.told[known]
+        if isinstance(value, Mapping):
+            branches = self._tagged(branches, base, value, path)
+        if asked.failures and branches[1:]:
+            made = [
+                self._making(site, f"{keyword}/{place}", member, at, asked)
+                for place, member in branches
+            ]
+            most = max(made)
+            if most[0]:
+                branches = [*itertools.compress(branches, (count == most for count in made))]
+        asked.told[known] = branches
+        return branches
+
+    def _tagged(
+        self,
+        branches: list[tuple[int, object]],
+        base: str,
+        value: Mapping[Any, object],
+        path: tuple[object, ...],
+    ) -> list[tuple[int, object]]:
+        """Return the branches whose tags hold those of ``value``, or all where the tags disagree.
+
+        A tag is a key every branch lists constants for, and one no branch holds tells nothing. At
+        the key itself each branch refusing it is told, so a failure there is read by the others
+        alone.
+        """
+        listed = [self._tags(self.outline(one, base)) for _, one in branches]
+        left = {*range(len(branches))}
+        for key in _shared_keys(listed):
+            if key in value and key not in path[:1]:
+                held = json_key(value[key])
+                left &= {at for at, tags in enumerate(listed) if held in tags[key]} or left
+        return [branches[at] for at in sorted(left)] or branches
+
+    def _tags(self, told: _Outline) -> Mapping[str, frozenset[object]]:
+        """Return the values an outline lists for each key it lists some for."""
+        if told.listing is None:
+            listing: dict[str, frozenset[object]] = {}
+            for key in {key for schema, _ in told.met for key in schema.get("properties", ())}:
+                if (listed := self.tag(told, key)[1]) is not None:
+                    listing[key] = listed
+            for either in told.either:
+                each = [self._tags(one) for one in either]
+                for key in _shared_keys(each):
+                    held = frozenset().union(*(one[key] for one in each))
+                    listing[key] = listing.get(key, held) & held
+            told.listing = listing
+        return told.listing
+
+    def _making(
+        self, site: _Site, part: str, schema: object, at: tuple[object, ...], asked: _Asked
+    ) -> tuple[int, int]:
+        """Return how many failures reported a part of the site's object makes, checked alone.
+
+        Beside them, below zero, is how many it makes that are not reported, where the report is
+        whole. The first `_REPORTED` are read, so a value failing throughout costs no more.
+        """
+        refused = map(self._named, self._refusal(site, part, schema, _REPORTED))
+        made = {((*at, *path), expected) for path, expected in refused}
+        if asked.named is None:
+            asked.named = frozenset(map(self._named, asked.failures))
+        known = len(made & asked.named)
+        return known, (known - len(made)) * asked.whole
+
+    def _refusal(
+        self, site: _Site, part: str, schema: object, limit: int | None
+    ) -> Sequence[Mapping[str, Any]]:
+        """Return the failures of the site's value against a part of its object."""
+        # A part that is refused holds nothing.
+        held = self._part(site.node, part, schema, site.base) or nothing
+        return _refusal(held, site.value, limit)
+
+    def _named(self, failure: Mapping[str, Any]) -> _Failed:
+        """Return what tells a failure of a value from another: its path and the set it names."""
+        return failure["path"], self.reworded(failure).get("expected")
+
+    def _part(
+        self, node: dict[str, Any], part: str, schema: object, base: str
+    ) -> Validator[Any] | None:
+        """Return the set of a part of ``node`` at ``base``, or None where it is refused.
 
         ``part`` names ``schema`` among the parts of the schema object ``node``. A part's set is
         compiled at the first value asked of it and kept, so a compiler keeps as many as its
         document has keywords, however many values it is asked about.
         """
         key = (id(node), part, base)
-        try:
-            if key not in self._parted:
+        if key not in self._parted:
+            try:
                 self._parted[key] = self._compile_at(schema, base)
-            held = self._parted[key]
-            return None if held is None else held.is_valid(value)
-        except _DynamicScope:
-            # Start again here: under a base, `compile` reads a schema object past `_parts`.
-            self._keep_the_dynamic_scope()
-            return self._holds(node, part, schema, base, value)
-        except Unsupported:
-            # Kept for a part refused as it compiled, and not for one refused at this value.
-            self._parted.setdefault(key)
-            return None
+            except _DynamicScope:
+                # Start again here: under a base, `compile` reads a schema object past `_parts`.
+                self._keep_the_dynamic_scope()
+                return self._part(node, part, schema, base)
+            except Unsupported:
+                self._parted[key] = None
+        return self._parted[key]
+
+    def _holds(
+        self, node: dict[str, Any], part: str, schema: object, base: str, value: object
+    ) -> bool | None:
+        """Return whether a part of ``node`` admits ``value``: None where it is refused."""
+        # Most parts were asked of before: the call to `_part` is spared.
+        kept, key = self._parted, (id(node), part, base)
+        held = kept[key] if key in kept else self._part(node, part, schema, base)
+        return None if held is None else held.is_valid(value)
 
     def _refuses(self, site: _Site, keyword: str) -> bool:
         """Return whether ``keyword`` refuses the site's value, its siblings' failures left out."""
@@ -4132,12 +4399,7 @@ def _asked_worded() -> tuple[tuple[str, str], ...]:
 
 def _expected_of(admitted: Validator[Any]) -> str:
     """Return the text a failure of ``admitted``, a set of strings and ``null``, names it by."""
-    told = ""
-    try:
-        admitted.validate(0)
-    except ValidationError as refused:
-        told = str(refused.errors[0]["expected"])
-    return told
+    return str(_refusal(admitted, 0)[0]["expected"])
 
 
 @functools.lru_cache(maxsize=4096)
@@ -5491,6 +5753,9 @@ def _place(keyword: str) -> int:
     """Return where `Compiler.keywords_failed` names a keyword among those of its object."""
     return _RANK.get(keyword, _ASSERTED)
 
+
+#: The failures of a branch read to tell whether a report is of it (`Compiler._making`).
+_REPORTED = 64
 
 #: The keywords that refuse no value of their own: the ones walked into, the ones that name a
 #: schema, and the annotations. A ``format`` is read as the compiler reads it (draft 2020-12,

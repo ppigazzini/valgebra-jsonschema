@@ -14,9 +14,25 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   `{"next": {"other": 1}}` in 0.0.21, which the published one refuses, and is `not_subset` of it; so under
   a `oneOf` and an `if`. Through any other keyword the closed schema refuses a node with a key of its
   own, as a tree's, and keeps it here.
+- `Compiler.located` and `Compiler.keywords_failed` read each schema object once for a value. In 0.0.21
+  they read every branch of a union at each level of a recursion, so the work multiplies by the number
+  of branches at each level of the value: a failure six levels into a tree of three kinds of node takes
+  163 million instructions, twelve levels are out of reach, and here they take 3.5 and 9.1 million. The
+  value is the caller's, and a schema of a few lines suffices.
+
+### Added
+
+- `Compiler.failures(error, value)` returns the failures of a refusal, each as `located` returns it, and
+  tells an `if` by the side it picks. valgebra reports the side nearer the value, which in 11,948 of
+  23,260 refusals drawn is not the one picked: for `{"mode": "slow", "speed": 0.8}` past a slow limit of
+  0.5 it says that `mode` is not `"fast"`, and `failures` that `speed` is past the `maximum` of `else`.
 
 ### Fixed
 
+- `Compiler.located` names a failure of a union in the branch it is of. In 0.0.21 it names the first
+  branch that refuses the same value, so a walk past its bound of 1.5 is told the 0.3 of a turn. Of the
+  failures of unions drawn with a tag it names 97% in their branch, and 66% in 0.0.21; with none, 87%
+  and 70%. The rest are failures two branches share, which `failures` tells apart.
 - A failure of a keyword read by a function names the keyword, `a passing uniqueItems`, where in 0.0.21
   it names the function, as `a passing Compiler._registered.<locals>.<lambda>` for a registered keyword.
 - `closed` keeps the keys the root's own `unevaluatedProperties` admits, as it keeps those of an

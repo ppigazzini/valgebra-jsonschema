@@ -56,7 +56,7 @@ reference points, the sets built, the pairs of branches compared, the parts of a
 bounded by the document, whatever values are asked about: a location through a recursion is walked
 again each time. Reading what eight string keys, each under a `maxLength`, hold with `below` takes 417,000
 instructions on one compiler and 771,000 on a new one for each key, and naming with `located` the
-keyword a `filter` of two branches fails for four values takes 987,000 on one compiler and 1,795,000
+keyword a `filter` of two branches fails for four values takes 1,114,000 on one compiler and 2,093,000
 on a new one for each value: a compiler reads its whole document once, to refuse one that names an
 older draft inside.
 A compiler answers one thread at a time, since a question compiles on stacks it holds: a server
@@ -404,6 +404,18 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
   those of each value around it, where a missing key is named and a `const` refusing the value whole
   (`Compiler._sites`, `test_a_failure_is_named_by_one_walk_of_the_schemas_on_its_path`). A failure
   eight keys deep is named in 168,000 instructions, and 547,000 with a walk for each.
+- **A schema object is read once for a value.** The steps left on a failure's path name the value, so
+  an object met again with as many left under one base answers as it did (`Compiler._apply`,
+  `test_a_failure_deep_in_a_recursion_reads_as_many_schemas_a_level`). Where three branches each
+  refer back to their union, a walk of every branch triples at each level. A failure six levels deep
+  is named in 3.5 million instructions, and 163 million with every branch walked.
+- **A recursive walk writes to one list.** A generator that yields from itself passes each result
+  through every level above it, the square of the depth in all. `_apply` appends to a list the walk
+  holds, and naming a failure takes 27 calls a level at any depth (`_Asked.sites`).
+- **A cheap test goes before the exact one.** A failure of a union is of the branch that makes it when
+  checked alone, which costs a report for each branch. The tags are read first, once a schema
+  (`Compiler._tags`), and settle most unions: a failure among twelve tagged branches is named in
+  240,000 instructions, and 649,000 with the keywords of all twelve asked.
 - **A failure's text is searched for what it can hold.** `reworded` reads the patterns a schema wrote
   only for a failure naming one, and keeps what a text of formats reads as by the text
   (`Compiler.reworded`, `_formats_worded`). A wrong type beside sixteen patterns is worded in 2,200

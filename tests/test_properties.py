@@ -447,6 +447,80 @@ def test_every_keyword_named_is_one_the_jsonschema_package_reports(seed):
     assert unnamed == 0
 
 
+def _failed(schema, value):
+    """Return what valgebra reports of ``value``, by path, code and message, and the error."""
+    try:
+        compile_schema(schema).validate(value)
+    except ValidationError as refused:
+        return sorted((f["path"], f["code"], f["message"]) for f in refused.errors), refused
+    return [], None
+
+
+def _record(rng, tag):
+    """Draw an object schema of a few fields, one a ``tag`` where it is given."""
+    fields = {key: _schema(rng, 0) for key in rng.sample("abcd", rng.randrange(1, 4))}
+    fields |= {} if tag is None else {"t": rng.choice([{"const": tag}, {"enum": [tag, tag * 2]}])}
+    required = [key for key in fields if key == "t" or rng.random() < 0.5]
+    closed = {"additionalProperties": False} if rng.random() < 0.2 else {}
+    return {"type": "object", "properties": fields, "required": required, **closed}
+
+
+def _object(rng):
+    return {key: rng.choice(SCALARS) for key in rng.sample("abcd", rng.randrange(1, 5))}
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_a_refusal_of_a_union_is_told_by_the_branch_it_is_of(seed):
+    # A branch checked alone makes the failures the union reports by it, so where one branch alone
+    # makes just those, each is located in it.
+    rng = random.Random(f"told:{seed}")
+    tagged = untagged = 0
+    for _ in range(150):
+        tags = "xyz" if rng.random() < 0.5 else [None] * 3
+        branches = [_record(rng, tag) for tag in tags[: rng.randrange(2, 4)]]
+        keyword = rng.choice(["anyOf", "oneOf"])
+        schema = {keyword: branches}
+        compiler = Compiler(schema)
+        for _ in range(6):
+            value = {**_object(rng), **({"t": rng.choice("xyzw")} if tags[0] else {})}
+            reported, refused = _failed(schema, value)
+            alone = [_failed(branch, value)[0] for branch in branches]
+            own = [at for at, failed in enumerate(alone) if failed == reported]
+            if refused is None or len(own) != 1 or [] in alone:
+                continue
+            tagged, untagged = tagged + bool(tags[0]), untagged + (not tags[0])
+            for failure in compiler.failures(refused, value):
+                location = str(failure.get("keywordLocation"))
+                assert location.startswith(f"/{keyword}/{own[0]}/"), (schema, value, failure)
+    assert min(tagged, untagged) > 50
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_a_refusal_of_a_conditional_is_told_by_the_side_it_picks(seed):
+    # The failures are the ones of the side picked, checked in the conditional's place: no other
+    # is told, and each reads as if the schema held that side alone.
+    rng = random.Random(f"picked:{seed}")
+    sides = {"then": 0, "else": 0}
+    for _ in range(150):
+        either = {part: _record(rng, None) for part in ("if", *sides)}
+        schema = {"properties": {"x y": {"items": either}}}
+        compiler = Compiler(schema)
+        for _ in range(4):
+            item = _object(rng)
+            value = {"x y": [item]}
+            _, refused = _failed(schema, value)
+            if refused is None:
+                continue
+            side = "then" if compile_schema(either["if"]).is_valid(item) else "else"
+            alone, _ = _failed({"properties": {"x y": {"items": either[side]}}}, value)
+            told = compiler.failures(refused, value)
+            assert sorted((f["path"], f["code"], f["message"]) for f in told) == alone
+            under = f"/properties/x y/items/{side}/"
+            assert all(str(f.get("keywordLocation")).startswith(under) for f in told)
+            sides[side] += 1
+    assert min(sides.values()) > 50
+
+
 #: What a property may hold, how many properties an object may have, and what both schemas of a
 #: pair declare beside the two.
 _HELD = [None, {"type": "integer"}, {"type": ["string", "integer"]}, {"type": "string"}, False]

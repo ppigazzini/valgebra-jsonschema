@@ -7323,6 +7323,41 @@ class TestNodeBudget:
 class TestLocated:
     """A failure names the keyword that made it, as JSON Schema's output names an error."""
 
+    def test_a_branch_is_checked_alone_where_that_tells_it(self, monkeypatch):
+        making, asked = Compiler._making, []
+        monkeypatch.setattr(Compiler, "_making", lambda *a: (asked.append(a[2]), making(*a))[1])
+        text, null = {"type": "string"}, {"type": "null"}
+        either = {"anyOf": [{"properties": {"a": text}}, {"properties": {"a": null}}]}
+        listed = {"properties": {"a": {"anyOf": [text, null]}}}
+        tagged = {"anyOf": [{"properties": {"t": {"const": t}, "a": text}} for t in "xyz"]}
+        for schema, value, parts in (
+            (either, {"a": 1}, ["anyOf/0", "anyOf/1"]),
+            # The union refuses a scalar whole, and a tag leaves one branch to tell it by.
+            (listed, {"a": 1}, []),
+            (listed, {"a": [1]}, []),
+            (tagged, {"t": "y", "a": 1}, []),
+        ):
+            compiler, failure = _failed(schema, value)
+            asked.clear()
+            assert "keyword" in compiler.located(failure, value)
+            assert asked == parts
+            # With no failure to tell a branch by, none is asked.
+            asked.clear()
+            assert compiler.keywords_failed(value, ("a",))
+            assert asked == []
+
+    def test_no_more_failures_are_read_of_a_branch_than_a_count_tells(self, monkeypatch):
+        refusal, read = schema_module._refusal, []
+        lists = [{"properties": {"a": {"items": {"type": kind}}}} for kind in ("string", "null")]
+        compiler, value = Compiler({"anyOf": lists}), {"a": [1] * 200}
+        with pytest.raises(ValidationError) as refused:
+            compiler.compile(compiler.root).validate(value)
+        monkeypatch.setattr(
+            schema_module, "_refusal", lambda *a: (read.append(refusal(*a)), read[-1])[1]
+        )
+        assert compiler.located(refused.value.errors[0], value)["keyword"] == "type"
+        assert [len(made) for made in read] == [schema_module._REPORTED] * 2
+
     @staticmethod
     def _located(schema: object, value: object) -> list[tuple[object, object, object]]:
         compiler = Compiler(schema)
@@ -7811,12 +7846,6 @@ class TestLocated:
         compiler = Compiler({"additionalProperties": False})
         assert compiler.keywords_failed({None: 1}, (None,)) == []
 
-    def test_a_boolean_schema_applies_no_subschema_in_place(self):
-        # `_applying` hands `_in_place` schema objects alone, so no document reaches the guard;
-        # asked directly of a boolean, it yields nothing.
-        site = schema_module._Site(True, "", "", "", 1)
-        assert list(Compiler({})._in_place(site)) == []
-
     def test_a_location_in_a_resource_with_an_absolute_uri_is_located_there_too(self):
         # A failure past a reference into a resource with an absolute `$id` carries the
         # dereferenced location, its canonical URI and a fragment (draft 2020-12, 12.3.2).
@@ -7995,6 +8024,138 @@ class TestLocated:
         ]
         assert entered == ["a", "b"]
 
+    @pytest.mark.parametrize("tagged", [True, False], ids=["tags", "no-tags"])
+    def test_a_failure_deep_in_a_recursion_reads_as_many_schemas_a_level(self, monkeypatch, tagged):
+        # Every branch refuses the value at each level and holds a reference to them all, so a
+        # walk of each branch would read three times as many at each level as at the one above. A
+        # level is the union, and each branch told and its reference back to the union.
+        def node(place: int) -> dict[str, Any]:
+            own = {"k": {"const": f"k{place}"}} if tagged else {f"o{place}": {"type": "string"}}
+            fields = {**own, "next": {"$ref": "#"}, "v": {"type": "integer"}}
+            return {"type": "object", "properties": fields}
+
+        read = []
+        children = Compiler._children_at
+        monkeypatch.setattr(
+            Compiler, "_children_at", lambda *asked: read.append(asked[2]) or children(*asked)
+        )
+        compiler = Compiler({"anyOf": [node(0), node(1), node(2)]})
+        counts = []
+        for depth in (4, 8, 12):
+            value: dict[str, Any] = {"k": "k1", "v": "x"}
+            for _ in range(depth):
+                value = {"k": "k1", "next": value}
+            read.clear()
+            path = ("next",) * depth + ("v",)
+            assert compiler.keywords_failed(value, path)[0][0] == "type"
+            counts.append(len(read))
+        assert counts[1] - counts[0] == counts[2] - counts[1] == (12 if tagged else 28)
+
+    @pytest.mark.parametrize("keyword", ["anyOf", "oneOf"])
+    @pytest.mark.parametrize("turned", [False, True], ids=["first", "last"])
+    def test_a_failure_of_a_tagged_union_is_named_by_the_branch_of_its_tag(self, keyword, turned):
+        # A turn past its bound is under the bound a walk has, whichever branch stands first.
+        turn = {"properties": {"type": {"const": "turn"}, "speed": {"maximum": 0.3}}}
+        walk = {"properties": {"type": {"enum": ["walk", "run"]}, "speed": {"maximum": 1.5}}}
+        spelled = {
+            "each": ([turn, walk], "", ""),
+            "a reference": ([{"$ref": "#/$defs/t"}, {"$ref": "#/$defs/w"}], "/$ref", "/$ref"),
+            "a conjunction": ([{"allOf": [turn]}, {"allOf": [{}, walk]}], "/allOf/0", "/allOf/1"),
+            "a union": (
+                [{"anyOf": [turn, {"properties": {"type": {"const": "stop"}}}]}, walk],
+                "/anyOf/0",
+                "",
+            ),
+        }
+        places = (1, 0) if turned else (0, 1)
+        for branches, *inside in spelled.values():
+            placed = branches[::-1] if turned else branches
+            schema = {"$defs": {"t": turn, "w": walk}, "type": "object", keyword: placed}
+            for at, tag, under in zip(places, ("turn", "walk"), inside, strict=True):
+                value = {"type": tag, "speed": 9}
+                compiler, failure = _failed(schema, value)
+                assert failure["path"] == ("speed",)
+                location = f"/{keyword}/{at}{under}/properties/speed/maximum"
+                assert compiler.located(failure, value)["keywordLocation"] == location
+                assert compiler.keywords_failed(value, ("speed",)) == [("maximum", location)]
+
+    def test_a_tag_no_branch_holds_is_named_by_each(self):
+        kinds = [{"properties": {"type": {"const": kind}, "n": {"type": "null"}}} for kind in "ab"]
+        compiler = Compiler({"type": "object", "oneOf": kinds})
+        refusing = [("const", f"/oneOf/{at}/properties/type/const") for at in range(2)]
+        assert compiler.keywords_failed({"type": "c"}, ("type",)) == refusing
+        assert compiler.keywords_failed({"type": "a", "n": 1}, ("type",)) == refusing[1:]
+        nulls = [("type", f"/oneOf/{at}/properties/n/type") for at in range(2)]
+        assert compiler.keywords_failed({"type": "c", "n": 1}, ("n",)) == nulls
+        assert compiler.keywords_failed({"n": 1}, ("n",)) == nulls
+        assert compiler.keywords_failed({"type": "b", "n": 1}, ("n",)) == nulls[1:]
+
+    def test_a_tag_is_what_an_object_and_its_branches_list_for_it(self):
+        # `b` is listed beside a union whose branches list `a` and `c` alone.
+        kind = {"properties": {"kind": {"enum": ["a", "b", "c"]}, "n": {"type": "null"}}}
+        inner = [{"properties": {"kind": {"const": one}}} for one in "ac"]
+        other = {"properties": {"kind": {"const": "b"}, "n": {"type": "null"}}}
+        compiler = Compiler({"anyOf": [{**kind, "anyOf": inner}, other]})
+        for held, at in (("a", 0), ("b", 1), ("c", 0)):
+            failed = compiler.keywords_failed({"kind": held, "n": 1}, ("n",))
+            assert failed == [("type", f"/anyOf/{at}/properties/n/type")]
+        # What the object lists narrows what they do: it holds `c`, and no `a`.
+        kind["properties"]["kind"] = {"enum": ["b", "c"]}
+        other["properties"]["kind"] = {"const": "a"}
+        compiler = Compiler({"anyOf": [{**kind, "anyOf": inner}, other]})
+        for held, at in (("a", 1), ("c", 0)):
+            failed = compiler.keywords_failed({"kind": held, "n": 1}, ("n",))
+            assert failed == [("type", f"/anyOf/{at}/properties/n/type")]
+        # A key one inner branch leaves free is no tag of theirs.
+        for free in ([inner[0], {}], [{}, inner[0]]):
+            several = Compiler(
+                {"anyOf": [{"properties": {"n": {"type": "null"}}, "anyOf": free}, other]}
+            )
+            assert len(several.keywords_failed({"kind": "b", "n": 1}, ("n",))) == 2
+
+    def test_a_key_named_as_the_tag_further_in_is_told_by_the_tag(self):
+        body = {"properties": {"kind": {"type": "null"}}}
+        kinds = [{"properties": {"kind": {"const": one}, "body": body}} for one in "ab"]
+        value = {"kind": "b", "body": {"kind": 1}}
+        failed = Compiler({"anyOf": kinds}).keywords_failed(value, ("body", "kind"))
+        assert failed == [("type", "/anyOf/1/properties/body/properties/kind/type")]
+
+    def test_two_tags_that_disagree_leave_the_branch_to_its_report(self):
+        def one(kind: str, size: int) -> dict[str, Any]:
+            fields = {"kind": {"const": kind}, "size": {"const": size}, "n": {"type": "null"}}
+            return {"properties": fields}
+
+        compiler = Compiler({"type": "object", "anyOf": [one("a", 1), one("b", 2), one("c", 3)]})
+        nulls = [("type", f"/anyOf/{at}/properties/n/type") for at in range(3)]
+        for kind, size, told in (("a", 1, nulls[:1]), ("c", 9, nulls[2:]), ("z", 2, nulls[1:2])):
+            value = {"kind": kind, "size": size, "n": 0}
+            assert compiler.keywords_failed(value, ("n",)) == told
+        assert compiler.keywords_failed({"kind": "a", "size": 2, "n": 0}, ("n",)) == nulls
+
+    def test_a_key_some_branches_leave_free_is_no_tag(self):
+        free = {"properties": {"n": {"type": "null"}}}
+        kinds = [{"properties": {"type": {"const": "a"}, "n": {"type": "null"}}}, free]
+        compiler = Compiler({"type": "object", "anyOf": kinds})
+        assert compiler.keywords_failed({"type": "c", "n": 1}, ("n",)) == [
+            ("type", f"/anyOf/{at}/properties/n/type") for at in range(2)
+        ]
+
+    def test_a_failure_of_a_union_with_no_tag_is_named_by_the_branch_that_makes_it(self):
+        # Each branch refuses the key, and the report is of the one whose own refusal it is.
+        texts = {"properties": {"a": {"type": "string"}, "b": {"type": "integer"}}}
+        lists = {"properties": {"a": {"type": "array"}, "c": {"type": "integer"}}}
+        value = {"a": 3, "b": "x"}
+        for branches, at in (([texts, lists], 1), ([lists, texts], 0)):
+            compiler, failure = _failed({"type": "object", "anyOf": branches}, value)
+            assert (failure["path"], failure["code"]) == (("a",), "list_type")
+            assert compiler.located(failure, value)["keywordLocation"] == (
+                f"/anyOf/{at}/properties/a/type"
+            )
+            # A failure in the schema's words is of the branch it was of before.
+            assert compiler.located(compiler.reworded(failure), value)["keywordLocation"] == (
+                f"/anyOf/{at}/properties/a/type"
+            )
+
     @pytest.mark.parametrize(
         ("schema", "value", "said"),
         [
@@ -8037,7 +8198,7 @@ class TestLocated:
 
     def test_a_compiler_compiles_each_part_it_asks_a_value_of_once(self):
         # A failure is named by asking the value of parts of each schema object, one keyword
-        # beside those it depends on, an `if`, the branches of an `anyOf`: as many as the
+        # beside those it depends on, an `if`, the branches of an `anyOf` and each: as many as the
         # document has keywords, whatever values its failures came from. Kept for each value, a
         # part grew a held compiler with every failure it named.
         schema = {
@@ -8075,7 +8236,7 @@ class TestLocated:
         assert None not in first
         # A part no keyword names has a name no keyword is.
         parts = {part for _, part, _ in compiler._parted}
-        assert parts - set(SUPPORTED) == {"a branch of oneOf", "a name"}
+        assert parts - set(SUPPORTED) == {"a branch of oneOf", "oneOf/0", "oneOf/1", "a name"}
         kept = compiler.compiled, len(compiler._shaped), len(compiler._parted)
         for n in range(2, 40):
             assert named(n) == first
@@ -8372,6 +8533,203 @@ class TestLocated:
         self, schema, value, path, keyword, where
     ):
         assert (path, keyword, where) in self._located(schema, value)
+
+
+#: A limit on ``speed`` that ``mode`` picks.
+_BY_MODE: dict[str, Any] = {
+    "if": {"properties": {"mode": {"const": "fast"}}, "required": ["mode"]},
+    "then": {"properties": {"speed": {"maximum": 1.5}}},
+    "else": {"properties": {"speed": {"maximum": 0.5}, "why": {"type": "string"}}},
+}
+
+
+def _told(schema: object, value: object, **limit: int) -> list[tuple[object, object]]:
+    """Return the path and the location of each failure of ``value``, `Compiler.failures` read."""
+    compiler = Compiler(schema)
+    with pytest.raises(ValidationError) as refused:
+        compiler.compile(schema).validate(value)
+    found = compiler.failures(refused.value, value, **limit)
+    return [(one["path"], one.get("keywordLocation")) for one in found]
+
+
+class TestFailures:
+    @pytest.mark.parametrize(
+        ("value", "failing"),
+        [
+            ({"mode": "slow", "speed": 0.8}, ["/else/properties/speed/maximum"]),
+            ({"speed": 0.8}, ["/else/properties/speed/maximum"]),
+            ({"mode": "slow", "speed": 9}, ["/else/properties/speed/maximum"]),
+            ({"mode": "fast", "speed": 9}, ["/then/properties/speed/maximum"]),
+            (
+                {"mode": "slow", "speed": 9, "why": 1},
+                ["/else/properties/speed/maximum", "/else/properties/why/type"],
+            ),
+        ],
+    )
+    def test_a_conditional_is_told_by_the_side_its_if_picks(self, value, failing):
+        for schema in (_BY_MODE, {"type": "object", **_BY_MODE}):
+            assert [at for _, at in _told(schema, value)] == failing
+        # The other side is told by valgebra, whose nearest branch asks for the other mode.
+        assert compile_schema(_BY_MODE).is_valid({"mode": "fast", "speed": 0.8})
+
+    def test_a_conditional_inside_a_side_is_told_by_its_own_side(self):
+        inner = {"if": {"required": ["a"]}, "then": False, "else": _BY_MODE}
+        speed = "/else/else/properties/speed/maximum"
+        assert _told(inner, {"mode": "slow", "speed": 1}) == [(("speed",), speed)]
+        assert _told(inner, {"mode": "slow", "a": 1}) == [((), "/then")]
+
+    def test_each_conditional_of_a_conjunction_is_told(self):
+        by_arm = {
+            "if": {"properties": {"arm": {"const": "left"}}, "required": ["arm"]},
+            "then": {"properties": {"grip": {"maximum": 1}}},
+            "else": {"properties": {"grip": {"maximum": 9}}},
+        }
+        schema = {"allOf": [_BY_MODE, by_arm], "required": ["id"], "maxProperties": 4}
+        value = {"mode": "slow", "speed": 1, "arm": "right", "grip": 10}
+        assert sorted(_told(schema, value)) == [
+            (("grip",), "/allOf/1/else/properties/grip/maximum"),
+            (("id",), "/required"),
+            (("speed",), "/allOf/0/else/properties/speed/maximum"),
+        ]
+
+    def test_a_conditional_beside_one_whose_side_holds_is_told_by_its_own(self):
+        by_arm = {"if": {"required": ["arm"]}, "else": {"maxProperties": 9}}
+        schema = {"allOf": [by_arm, _BY_MODE]}
+        speed = "/allOf/1/else/properties/speed/maximum"
+        assert _told(schema, {"mode": "slow", "speed": 0.8}) == [(("speed",), speed)]
+
+    def test_a_reference_in_a_side_or_a_branch_is_read_in_its_resource(self):
+        limits = {"slow": {"maximum": 0.5}, "word": {"type": "string"}}
+        side = {"properties": {"speed": {"$ref": "#/$defs/slow"}}}
+        by_mode = {"$id": "https://a.example/mode", "$defs": limits, **_BY_MODE, "else": side}
+        speed = "/$ref/else/properties/speed/$ref/maximum"
+        # The root's own `slow` holds the value.
+        schema = {"$defs": {"slow": True, "m": by_mode}, "$ref": "#/$defs/m"}
+        assert _told(schema, {"mode": "slow", "speed": 0.8}) == [(("speed",), speed)]
+        words = {"properties": {"a": {"type": "null"}, "b": {"$ref": "#/$defs/word"}}}
+        either = {"$id": "https://a.example/e", "$defs": limits, "anyOf": [{"type": "null"}, words]}
+        schema = {"$defs": {"word": True, "e": either}, "$ref": "#/$defs/e"}
+        word = "/$ref/anyOf/1/properties/b/$ref/type"
+        assert _told(schema, {"a": None, "b": 1}) == [(("b",), word)]
+
+    def test_a_conditional_that_holds_tells_nothing(self):
+        schema = {"allOf": [_BY_MODE, {"properties": {"arm": {"type": "null"}}}]}
+        value = {"mode": "slow", "speed": 0, "arm": 1}
+        assert _told(schema, value) == [(("arm",), "/allOf/1/properties/arm/type")]
+
+    @pytest.mark.parametrize("key", ["a", "a b", "a.b", "", "k" * 90, "\n", "\u00e9", "0"])
+    def test_a_message_of_a_side_reads_as_one_from_the_root(self, key):
+        def under(side: dict[str, Any]) -> dict[str, Any]:
+            deep = {"properties": {"x": {"additionalProperties": {"items": side}}}}
+            return {"properties": {key: deep}, "type": "object"}
+
+        # A value of the side itself, one under a name, and one under a subscript.
+        side = {"maxProperties": 2, "properties": {"speed": {"type": "null"}, "s t": {"items": {}}}}
+        side["properties"]["s t"] = {"type": "null"}
+        schema = under({**_BY_MODE, "else": side})
+        for held in ({"speed": 1}, {"s t": 1}, {"a": 1, "b": 2, "c": 3}):
+            value = {key: {"x": {key: [{}, held]}}}
+            compiler = Compiler(schema)
+            with pytest.raises(ValidationError) as refused:
+                compiler.compile(schema).validate(value)
+            with pytest.raises(ValidationError) as alone:
+                compile_schema(under(side)).validate(value)
+            (told,) = compiler.failures(refused.value, value)
+            (failure,) = alone.value.errors
+            assert {name: told[name] for name in failure} == failure
+
+    def test_a_branch_is_told_by_every_failure_of_the_report(self):
+        # Each branch requires the key that is missing, so one failure alone is of the first.
+        first = {"properties": {"a": {"type": "string"}, "b": {"type": "null"}}, "required": ["c"]}
+        last = {"properties": {"a": {"type": "string"}, "b": {"type": "string"}}, "required": ["c"]}
+        schema = {"type": "object", "anyOf": [first, last]}
+        value = {"a": "x", "b": "x"}
+        compiler, failure = _failed(schema, value)
+        assert failure["path"] == ("c",)
+        assert compiler.located(failure, value)["keywordLocation"] == "/anyOf/0/required"
+        assert _told(schema, value) == [(("c",), "/anyOf/1/required")]
+
+    def test_a_failure_no_branch_makes_is_told_beside_the_union(self):
+        # The union refuses the value too, and one of its branches holds it where two do.
+        nulls = {"properties": {"b": {"type": "null"}}}
+        texts = {"properties": {"b": {"type": "string"}}}
+        for keyword, branches, held in (
+            ("anyOf", [nulls, texts], 1),
+            ("oneOf", [{"minProperties": 1}, nulls, texts, {"required": ["a"]}], "x"),
+        ):
+            schema = {"properties": {"a": {"type": "null"}}, keyword: branches}
+            compiler, value = Compiler(schema), {"a": 1, "b": held}
+            with pytest.raises(ValidationError) as refused:
+                compiler.compile(schema).validate(value)
+            assert (("a",), "/properties/a/type") in _told(schema, value)
+            for failure in refused.value.errors:
+                if failure["path"] == ("a",):
+                    located = compiler.located(failure, value)
+                    assert located["keywordLocation"] == "/properties/a/type"
+
+    def test_no_more_is_read_of_a_side_than_is_asked(self, monkeypatch):
+        refusal, read = schema_module._refusal, []
+        sites, walked = Compiler._sites, []
+
+        def reading(values, value, limit=None):
+            read.append((limit, refusal(values, value, limit)))
+            return read[-1][1]
+
+        side = {"properties": {"speed": {"maximum": 0.5}, "at": {"items": {"type": "null"}}}}
+        schema = {**_BY_MODE, "else": {"if": {"required": ["mode"]}, "then": side}}
+        value = {"mode": "slow", "speed": 1, "at": [1] * 9}
+        compiler = Compiler(schema)
+        with pytest.raises(ValidationError) as refused:
+            compiler.compile(schema).validate(value)
+        monkeypatch.setattr(schema_module, "_refusal", reading)
+        for limit, told in ((None, 10), (2, 2), (1, 1)):
+            read.clear()
+            assert len(compiler.failures(refused.value, value, limit=limit)) == told
+            # The side of each of the two conditionals is asked for its report once.
+            assert [(asked, len(made)) for asked, made in read] == [(limit, told)] * 2
+        several = {"allOf": [{"required": ["x"]}, {"required": ["y"]}], "required": ["z"]}
+        compiler = Compiler(several)
+        with pytest.raises(ValidationError) as refused:
+            compiler.compile(several).validate({})
+        monkeypatch.setattr(Compiler, "_sites", lambda *a: (walked.append(a[2]), sites(*a))[1])
+        assert len(refused.value.errors) == 3
+        assert len(compiler.failures(refused.value, {}, limit=2)) == len(walked) == 2
+
+    def test_a_side_failed_twice_is_asked_for_its_report_once(self, monkeypatch):
+        refusal, read = schema_module._refusal, []
+        nulls = {"properties": {key: {"type": "null"} for key in "abc"}}
+        fast = {"properties": {"mode": {"const": "fast"}, "gear": {"const": 5}}}
+        schema = {"if": fast, "else": nulls}
+        value = {"mode": "slow", "gear": 1, "a": 2, "b": 2, "c": 2}
+        compiler = Compiler(schema)
+        with pytest.raises(ValidationError) as refused:
+            compiler.compile(schema).validate(value)
+        monkeypatch.setattr(schema_module, "_refusal", lambda *a: (read.append(a), refusal(*a))[1])
+        told = compiler.failures(refused.value, value)
+        assert [one["keywordLocation"] for one in told] == [
+            f"/else/properties/{key}/type" for key in "abc"
+        ]
+        assert len(refused.value.errors) == 3
+        assert len(read) == 1
+
+    def test_each_failure_is_told_once_and_as_many_as_asked(self):
+        value = [{"mode": "slow", "speed": at, "why": 1} for at in (1, 2, 3)]
+        each = [
+            ((at, key), f"/items/else/properties/{key}/{keyword}")
+            for at in range(3)
+            for key, keyword in (("speed", "maximum"), ("why", "type"))
+        ]
+        assert _told({"items": _BY_MODE}, value) == each
+        for limit in (1, 2, 3):
+            assert _told({"items": _BY_MODE}, value, limit=limit) == each[:limit]
+
+    def test_a_failure_no_schema_makes_is_kept_as_it_is(self):
+        value: list[object] = []
+        value.append(value)
+        compiler = Compiler({"items": _BY_MODE})
+        with pytest.raises(ValidationError) as refused:
+            compiler.compile(compiler.root).validate(value)
+        assert compiler.failures(refused.value, value) == [*refused.value.errors]
 
 
 class TestLength:

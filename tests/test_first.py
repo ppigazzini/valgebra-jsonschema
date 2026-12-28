@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from valgebra_jsonschema import patterns
 from valgebra_jsonschema.formats import _GRAMMARS, FIRST, LANGUAGES, PREDICATES
 from valgebra_jsonschema.patterns import first, in_order
 from valgebra_jsonschema.schema import (
@@ -102,6 +103,9 @@ def test_the_first_string_a_pattern_is_found_in_is_the_one_a_search_finds():
         ("^(a?){9}b$", 2, "ab"),
         # The greatest count, and a letter, which counts nothing.
         ("^a{1,3}$", 3, "aaa"),
+        # A group fewer times than its greatest count, and as many.
+        ("^(ab){1,3}$", 3, "abab"),
+        ("^(ab){1,3}$", 5, "ababab"),
         ("^aX$", 0, "aX"),
         # Nothing matches, or nothing as long: the first string of the length.
         ("^[]$", 2, "00"),
@@ -353,6 +357,23 @@ def test_an_array_that_may_repeat_an_item_is_outside_unique_items(items):
         assert unique.relation_to(plain) == "subset"
         assert plain.relation_to(unique) == "not_subset"
         assert unique.relation_to(unique) == "subset"
+
+
+@pytest.mark.parametrize(
+    ("least", "read"),
+    [(10, [10, 20, 48]), (30, [30, 48]), (48, [48]), (49, []), (100, [])],
+)
+def test_the_first_text_of_a_pattern_reads_no_length_twice(monkeypatch, least, read):
+    """No string of 48 characters or fewer is of 49, so none is read for one."""
+    bounds = []
+
+    def by_length(_branches: object, most: int) -> dict[int, str]:
+        bounds.append(most)
+        return {}
+
+    monkeypatch.setattr(patterns, "_by_length", by_length)
+    assert first.__wrapped__("^[a-z]+$", least) == "0" * least
+    assert bounds == read
 
 
 def _grid(*sides: int, **leaf: Any) -> dict[str, Any]:

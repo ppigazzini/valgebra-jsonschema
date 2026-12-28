@@ -15,7 +15,9 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 ### Changed
 
-- Unique grids of 64 by 64 numbers compile in 1.9 million instructions, and 54 on 0.0.21.
+- An array of unique strings that asks for a length compiles in fewer instructions: of 20 characters or
+  more in 2.2 million, and 11.3 on 0.0.21; of 100 or more in 0.7, and 185; and of 8 or more under
+  `^[a-z]+-[0-9]+$` in 1.7, and 5.0. Unique grids of 64 by 64 numbers compile in 1.9 million, and 54.
 
 ## [0.0.21] - 2026-12-27
 

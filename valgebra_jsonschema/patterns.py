@@ -586,7 +586,8 @@ def first(pattern: str, least: int = 0) -> str:
         return floor
     if len(shortest) >= least:
         return shortest
-    for most in (min(least, _READ), min(2 * least, _READ), _READ):
+    # No string read to `_READ` characters is of more, and a length read once is not read again.
+    for most in sorted({least, min(2 * least, _READ), _READ}) if least <= _READ else ():
         held = _by_length(branches, most)
         if found := [text for size, text in held.items() if size >= least]:
             return min(found, key=in_order)
@@ -709,7 +710,7 @@ def _by_length(branches: list[list[_Item]], most: int) -> dict[int, str]:
             else:
                 one = {} if atom is None else {1: atom}
             texts = _joined(texts, _repeated(one, low, high, most), most)
-        out = _merged(out, texts)
+        out = _merged(out, texts.values())
     return out
 
 
@@ -717,19 +718,28 @@ def _joined(before: dict[int, str], after: dict[int, str], most: int) -> dict[in
     out: dict[int, str] = {}
     for (m, one), (n, other) in itertools.product(before.items(), after.items()):
         if m + n <= most:
-            out = _merged(out, {m + n: one + other})
+            _keep(out, one + other)
     return out
 
 
-def _merged(one: dict[int, str], other: dict[int, str]) -> dict[int, str]:
+def _merged(one: dict[int, str], texts: Iterable[str]) -> dict[int, str]:
     out = dict(one)
-    for size, text in other.items():
-        out[size] = min(out.get(size, text), text, key=in_order)
+    for text in texts:
+        _keep(out, text)
     return out
+
+
+def _keep(held: dict[int, str], text: str) -> None:
+    """Hold ``text`` as the string of its length, unless one before it in order is held."""
+    size = len(text)
+    held[size] = min(held[size], text, key=in_order) if size in held else text
 
 
 def _repeated(one: dict[int, str], low: int, high: float, most: int) -> dict[int, str]:
     """Return the first string of each length some count of ``one`` from ``low`` to ``high`` is."""
+    if one.keys() == {1}:
+        # The one string of each length a character repeats to.
+        return {size: one[1] * size for size in range(low, int(min(high, most)) + 1)}
     held = {0: ""}
     for _ in range(low):
         longer = _joined(held, one, most)
@@ -737,7 +747,7 @@ def _repeated(one: dict[int, str], low: int, high: float, most: int) -> dict[int
             break
         held = longer
     more = high - low
-    once_more = _merged(one, {0: ""})
+    once_more = _merged(one, [""])
     while more > 0:
         longer = _joined(held, once_more, most)
         if longer == held:

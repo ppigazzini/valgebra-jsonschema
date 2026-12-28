@@ -238,6 +238,12 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
 
 ### Compiling a schema
 
+- **The first string of a pattern is read at the lengths that can answer**, each length once
+  (`patterns.first`, `test_the_first_text_of_a_pattern_reads_no_length_twice`): none where more than 48
+  characters are asked for, which no string read to 48 has. A repeated character is written as the one
+  string of each length, and the strings of a join are held in one table. An array of unique strings of
+  20 characters or more compiles in 2.2 million instructions, and 11.3 million with each table copied
+  for each pair of lengths; of 100 characters or more in 0.7 million, and 185 million.
 - **What a set writes out has a bound of its own**, `_VALUES` through every level, beside the bound at
   each (`Compiler.first`, `test_a_first_value_holds_so_many_values_at_most`). An array of unique grids
   of 64 rows of 64 numbers compiles in 1.9 million instructions, and 54 million with the 4,096 written.

@@ -952,6 +952,11 @@ class TestDocuments:
         assert s.is_valid(1)
         assert not s.is_valid("1")
 
+    def test_a_supplied_document_may_be_a_boolean(self):
+        for held in (True, False):
+            s = compile_schema({"$ref": "http://e.com/b"}, documents={"http://e.com/b": held})
+            assert s.is_valid(1) is held
+
     def test_an_anchor_in_a_supplied_document_names_its_schema(self):
         documents = {"http://example.com/s.json": {"$defs": {"n": {"$anchor": "n", **_INT}}}}
         s = compile_schema({"$ref": "http://example.com/s.json#n"}, documents=documents)
@@ -7545,6 +7550,66 @@ class TestBranches:
         assert schema_module.branches(schema) is None
 
 
+def test_a_reader_says_which_keyword_holds_which_value():
+    with pytest.raises(Unsupported) as told:
+        finite({"enum": 3})
+    assert str(told.value) == "keyword 'enum' holds 3, as no schema may"
+
+
+def test_the_cases_of_an_any_of_are_paired_no_further_than_the_bound():
+    """Past it they are refused, so the rest of the pairs are not built first."""
+    asked: list[int] = []
+
+    class Evaluated:
+        """What one case evaluates, which is inside no other's."""
+
+        def within(self, other: object) -> bool:
+            return other is self
+
+        def __or__(self, other: object) -> "Evaluated":
+            asked.append(1)
+            return Evaluated()
+
+    bound = schema_module._EVALUATION_CASES
+    branches: Any = [[([], Evaluated()) for _ in range(bound // 2)] for _ in range(2)]
+    with pytest.raises(Unsupported, match=f"reads more than {bound} cases"):
+        schema_module._some_of(branches)
+    assert len(asked) == bound
+
+
+def test_a_scope_is_entered_only_where_a_dynamic_reference_reads_one(monkeypatch):
+    entered: list[str] = []
+    entering = Compiler._entering
+    noted = lambda self, uri: entered.append(uri) or entering(self, uri)  # noqa: E731
+    monkeypatch.setattr(Compiler, "_entering", noted)
+    held = {
+        "$dynamicAnchor": "n",
+        # A reference to an anchor has every anchor of the document read, the dynamic one too.
+        "allOf": [{"$ref": "#a"}],
+        "$defs": {"a": {"$anchor": "a", "properties": {"a": _INT}}},
+        "unevaluatedProperties": False,
+    }
+    assert not compile_schema(held).is_valid({"b": 1})
+    assert entered == []
+
+
+def test_what_a_branch_evaluates_is_read_against_its_own_base():
+    documents = {
+        f"http://e.com/{at}t": {"properties": {key: True}} for at, key in (("", "a"), ("s/", "b"))
+    }
+    held = {"$id": "s/", "$ref": "t"}
+    for around in (
+        {"if": True, "then": held},
+        {"if": False, "else": held},
+        {"dependentSchemas": {"b": held}},
+    ):
+        s = compile_schema(
+            {"$id": "http://e.com/", "unevaluatedProperties": False, **around}, documents=documents
+        )
+        assert s.is_valid({"b": 1})
+        assert not s.is_valid({"a": 1})
+
+
 class TestAMalformedKeyword:
     """A keyword holding what no schema may is `Unsupported` in every reader, or is not read."""
 
@@ -9806,6 +9871,8 @@ def test_the_answers_kept_end_with_the_test_that_raises():
             once(1)
         assert schema_module._ANSWERS == {}
     assert getattr(once, "__qualname__", "") == raises.__qualname__
+    # One with no name of its own is asked under the name of what asks it.
+    assert schema_module._asked_once(functools.partial(operator.eq, 1))(1)
 
 
 def test_the_answers_kept_are_their_thread_s():
@@ -9922,6 +9989,10 @@ def test_a_set_of_unevaluated_read_again_is_as_many_tests_deep():
     compiler._deep = 0
     compiler.compile(held)
     assert compiler._deep == 7
+    compiler._tested = {}
+    compiler._deep = 0
+    compiler.compile(held)
+    assert compiler._deep == 0
 
 
 def test_each_set_kept_is_as_many_tests_deep_as_its_own_schema_says():

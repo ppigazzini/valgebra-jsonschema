@@ -6,8 +6,20 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- `closed` admits no value its schema refuses. A `$ref` to the root reads the published root, where in
+  0.0.21 it reads the closed one, so an object told by being outside the root is told from less. For
+  `{"type": "object", "properties": {"next": {"not": {"$ref": "#"}}}}` the closed schema admits
+  `{"next": {"other": 1}}` in 0.0.21, which the published one refuses, and is `not_subset` of it; so under
+  a `oneOf` and an `if`. Through any other keyword the closed schema refuses a node with a key of its
+  own, as a tree's, and keeps it here.
+
 ### Fixed
 
+- `closed` keeps the keys the root's own `unevaluatedProperties` admits, as it keeps those of an
+  `additionalProperties`. `{"unevaluatedProperties": {"type": "number"}}` read closed holds `{"a": 1}`,
+  and `{}` alone among objects in 0.0.21.
 - An array of unique items compiles where the first of them holds many values: images of 64 by 64 by 32
   numbers, which 0.0.21 refuses as past valgebra's bound on a schema's size and 0.0.20 compiles. A first
   value of more than 256 values is not written out, and `[]` or `{}` stands for it, so an array of such

@@ -313,6 +313,56 @@ def test_a_closed_schema_is_below_its_schema_and_held_as_jsonschema_holds_it(see
 
 
 #: The keywords a failure below is reported under by its subschema's own.
+
+
+def _recursive(rng, depth=3):
+    """Draw an object schema whose fields, and what an operator tells of them, may be the root."""
+
+    def field(depth):
+        kind = rng.randrange(8 if depth else 2)
+        if kind == 0:
+            return {"$ref": "#"}
+        if kind == 1:
+            return rng.choice([{"type": "integer"}, {}, {"required": ["a"]}])
+        inner = field(depth - 1)
+        return rng.choice(
+            [
+                lambda: {"not": inner},
+                lambda: {"oneOf": [inner, field(depth - 1)]},
+                lambda: {"anyOf": [inner, {"type": "string"}]},
+                lambda: {"if": inner, "then": field(depth - 1), "else": {"type": "integer"}},
+                lambda: {"properties": {rng.choice("abc"): inner}},
+            ]
+        )()
+
+    names = rng.sample(["a", "b", "c"], 2)
+    schema = {"properties": {name: field(depth) for name in names}}
+    if rng.randrange(3) == 0:
+        schema["unevaluatedProperties"] = field(1)
+    return schema
+
+
+@pytest.mark.parametrize("seed", range(10))
+def test_a_closing_lets_out_the_keys_the_root_leaves_unevaluated_and_no_other_value(seed):
+    """An object closed is the object as published but for a key at its own top."""
+    rng = random.Random(seed)
+    let_out = 0
+    for _ in range(60):
+        schema = _recursive(rng)
+        published, reading = compile_schema(schema), compile_schema(closed(schema))
+        assert reading.relation_to(published) != "not_subset", schema
+        # What the root evaluates: each key where it holds the keyword, else the ones it names.
+        evaluated = "abcd" if "unevaluatedProperties" in schema else schema["properties"]
+        for _ in range(12):
+            value = _value(rng, 3)
+            expected = published.is_valid(value) and (
+                not isinstance(value, dict) or set(value) <= set(evaluated)
+            )
+            assert reading.is_valid(value) == expected, (schema, value)
+            let_out += published.is_valid(value) != expected
+    assert let_out
+
+
 READING_DOWN = {
     *("properties", "patternProperties", "additionalProperties", "unevaluatedProperties"),
     *("prefixItems", "items", "unevaluatedItems", "contains", "propertyNames"),

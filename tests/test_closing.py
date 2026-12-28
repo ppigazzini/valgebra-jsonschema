@@ -74,11 +74,115 @@ def test_a_value_of_another_kind_is_held_as_the_schema_holds_it() -> None:
     assert closed(False) is False
 
 
-def test_an_unevaluated_schema_is_replaced_by_its_closing() -> None:
-    schema = {"properties": {"a": {}}, "unevaluatedProperties": {"type": "integer"}}
-    assert closed(schema) == {"properties": {"a": {}}, "unevaluatedProperties": False}
-    assert compile_schema(schema).is_valid({"a": 1, "b": 2})
-    assert not compile_schema(closed(schema)).is_valid({"a": 1, "b": 2})
+def test_a_key_the_root_evaluates_by_unevaluated_properties_is_kept() -> None:
+    limit = {"type": "number", "maximum": 3}
+    for keyword in ("additionalProperties", "unevaluatedProperties"):
+        schema = {"properties": {"a": {}}, keyword: limit}
+        reading = compile_schema(closed(schema))
+        assert reading.is_valid({"a": 1, "b": 2})
+        assert not reading.is_valid({"a": 1, "b": 4})
+        assert reading.relation_to(compile_schema(schema)) == "subset"
+    shut = {"properties": {"a": {}}, "unevaluatedProperties": False}
+    assert closed(shut) == shut
+
+
+#: Schemas a reference leads back to the root of, each way one is named, and the same with none.
+RECURSIVE = {
+    "pointer": {"properties": {"next": {"$ref": "#"}}},
+    "empty": {"properties": {"next": {"$ref": ""}}},
+    "identifier": {"$id": "https://a.test/t", "properties": {"next": {"$ref": "https://a.test/t"}}},
+    "relative": {"$id": "t.json", "properties": {"next": {"$ref": "t.json"}}},
+    "empty fragment": {"$id": "t.json#", "properties": {"next": {"$ref": "t.json#"}}},
+    "anchor": {"$anchor": "root", "properties": {"next": {"$ref": "#root"}}},
+    "dynamic": {"$dynamicAnchor": "root", "properties": {"next": {"$dynamicRef": "#root"}}},
+    "definition": {
+        "$defs": {"Node": {"properties": {"next": {"$ref": "#"}}}},
+        "properties": {"next": {"$ref": "#/$defs/Node"}},
+    },
+    "2019-09": {
+        "$schema": "https://json-schema.org/draft/2019-09/schema",
+        "$recursiveAnchor": True,
+        "properties": {"next": {"$recursiveRef": "#"}},
+    },
+    # Draft-06 knows no `if`, and a pointer finds what it holds all the same.
+    "left out": {
+        "$schema": "http://json-schema.org/draft-06/schema#",
+        "if": {"allOf": [{"$ref": "#"}]},
+        "properties": {"next": {"$ref": "#/if"}},
+    },
+    "none": {"properties": {"next": {"properties": {"next": {}}}}},
+}
+
+
+@pytest.mark.parametrize("name", RECURSIVE)
+def test_the_root_alone_is_closed_however_a_reference_names_it(name: str) -> None:
+    schema = RECURSIVE[name]
+    reading = compile_schema(closed(schema))
+    assert reading.is_valid({"next": {"next": {}, "other": 1}})
+    assert reading.is_valid({"next": 1})
+    assert not reading.is_valid({"next": {}, "other": 1})
+    assert reading.relation_to(compile_schema(schema)) == "subset"
+
+
+@pytest.mark.parametrize(
+    "outer",
+    [
+        lambda inner: {"not": inner},
+        lambda inner: {"oneOf": [inner, {"properties": {"end": True}, "required": ["end"]}]},
+        lambda inner: {"if": inner, "then": True, "else": False},
+    ],
+    ids=["not", "oneOf", "if"],
+)
+def test_a_closing_is_no_wider_where_a_record_is_told_by_being_outside_the_root(outer) -> None:
+    """Closed too, the root an object is told apart from holds less, and its complement more."""
+    root = {"type": "object", "properties": {"next": outer({"$ref": "#"})}}
+    published, reading = compile_schema(root), compile_schema(closed(root))
+    assert reading.relation_to(published) == "subset"
+    for value in ({"next": {"other": 1}}, {"next": {"end": True}}, {"next": {}}, {"next": 1}):
+        assert reading.is_valid(value) == published.is_valid(value)
+
+
+def test_a_schema_no_reference_leads_back_in_is_closed_as_it_stands() -> None:
+    for schema in (DETECTION, INHERITED, {"properties": {"$ref": {"type": "string"}}}):
+        assert closed(schema) == {**schema, "unevaluatedProperties": False}
+
+
+def test_a_value_json_has_no_kind_for_is_left_to_the_compile() -> None:
+    schema: dict[str, object] = {"const": (1, "$ref")}
+    assert closed(schema) == {**schema, "unevaluatedProperties": False}
+    reading = closed({**schema, "items": {"$ref": "#"}})
+    assert isinstance(reading, dict)
+    assert reading["$ref"] == "https://published.invalid/schema"
+
+
+def test_a_document_nested_past_the_bound_is_closed_and_refused_when_it_compiles() -> None:
+    holds_itself: dict[str, object] = {"type": "object"}
+    holds_itself["not"] = holds_itself
+    reading = closed(holds_itself)
+    assert isinstance(reading, dict)
+    assert "$ref" in reading
+    with pytest.raises(Unsupported, match="nests past 256"):
+        compile_schema(reading)
+
+
+def test_a_closing_written_around_the_root_keeps_its_identity_and_its_dialect() -> None:
+    dialect = "https://json-schema.org/draft/2020-12/schema"
+    schema = {"$schema": dialect, "$id": "https://a.test/t#", "items": {"$ref": "#"}}
+    assert closed(schema) == {
+        "$schema": dialect,
+        "$ref": "https://a.test/t",
+        "$defs": {"published": {**schema, "$id": "https://a.test/t"}},
+        "unevaluatedProperties": False,
+    }
+    assert schema["$id"] == "https://a.test/t#"
+    # An `$id` that is no text names nothing, and neither does one that is a fragment alone.
+    for identifier in (7, "", "#t"):
+        unnamed = closed({"$id": identifier, "items": {"$ref": "#"}})
+        assert isinstance(unnamed, dict)
+        assert unnamed["$ref"] == "https://published.invalid/schema"
+    other = closed({"$schema": "https://a.test/dialect", "items": {"$ref": "#"}})
+    with pytest.raises(Unsupported, match="this dialect is not supported"):
+        compile_schema(other)
 
 
 def test_an_older_draft_is_upgraded_before_it_is_closed() -> None:
@@ -107,6 +211,12 @@ def test_a_closing_keeps_what_a_pointer_finds_by_a_keyword_left_out() -> None:
         assert reading.is_valid({"a": 1, "b": [1, "s"]})
         assert not reading.is_valid({"a": "s"})
         assert not reading.is_valid({"b": ["s"]})
+    assert not reading.is_valid({"c": 1})
+    # Around the root, which a reference leads back to, a pointer finds the same.
+    recursive = {**schema, "properties": {**schema["properties"], "next": {"$ref": "#"}}}
+    reading = compile_schema(closed(recursive))
+    assert reading.is_valid({"a": 1, "next": {"b": [1, "s"], "c": 1}})
+    assert not reading.is_valid({"next": {"b": ["s"]}})
     assert not reading.is_valid({"c": 1})
 
 

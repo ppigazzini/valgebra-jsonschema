@@ -504,6 +504,9 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
 - **A format of a long pattern as a set**, which would decide `iri` inside `uri-template`. A failure
   prints the pattern, at some 60 instructions a character, and `reworded` reads it back: a refused
   `email` is worded in 121,600 instructions, and 15,500 through a function.
+- **A closing written around the root for every schema**, with no document searched for a reference to
+  it. `closed` reads a document of 96 strings in twelve definitions in 356,000 instructions, and the
+  keyword around the root costs the compile 2,140,000 more than beside it.
 - **String branches told apart a pair at a time by the texts they open with.** It asks valgebra of 72
   pairs over JSONSchemaBench where 98 are asked, and costs each pair it does not settle: two of its
   documents compile in 7% more.

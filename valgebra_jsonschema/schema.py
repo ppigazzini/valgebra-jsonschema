@@ -2000,7 +2000,7 @@ class Compiler:
         self.opaque.add(name)
         # The caller may edit the document once it is compiled.
         held = _copied(value, {})
-        holding = opaque(_KINDS[keyword.kind], lambda instance: keyword.holds(instance, held))
+        holding = opaque(_KINDS[keyword.kind], lambda one: keyword.holds(one, held), name)
         if keyword.kind == "number":
             holding = intersection(holding, NOT_BOOL)
         return self.guard(keyword.kind, holding)
@@ -3204,6 +3204,10 @@ class Compiler:
         """Return whether ``keyword`` refuses the site's value, its siblings' failures left out."""
         node, base, _, _, value = site
         held = node[keyword]
+        # A least count of zero holds every list, whatever `contains` alone would ask (draft
+        # 2020-12, section 10.3.1.3).
+        if keyword == "contains" and node.get("minContains") == 0:
+            return False
         named = _BESIDE.get(keyword)
         if named is None and keyword != "dependencies":
             return self._holds(node, keyword, {keyword: held}, base, value) is False
@@ -4042,11 +4046,13 @@ def _multiples_of(exact: Fraction) -> tuple[Validator[Any], Validator[Any]]:
     """
     step, multiple = exact.numerator, _multiples(exact)
     if step > EXACT_STEP:
-        return opaque(int | float, multiple), _constant(1)
+        return opaque(int | float, multiple, "multipleOf"), _constant(1)
     integral = _number(_IntegralStep(step))
     if exact.denominator == _HALF:
         return union(integral, Annotated[float, MultipleOf(float(exact))]), nothing
-    fractions = intersection(opaque(float, multiple), complement(Annotated[float, MultipleOf(1)]))
+    fractions = intersection(
+        opaque(float, multiple, "multipleOf"), complement(Annotated[float, MultipleOf(1)])
+    )
     halfway = float(1 / Fraction(2 * exact.denominator))
     return union(integral, fractions), nothing if multiple(halfway) else _constant(halfway)
 
@@ -4096,7 +4102,9 @@ def _alternatives(name: str) -> Validator[Any]:
     A string of the format is one of each wider format, so its function is met with theirs and
     a relation finds the wider one's among them. A string its own refuses is asked of no other.
     """
-    functions = [opaque(str, PREDICATES[one]) for one in (name, *WIDER.get(name, ()))]
+    functions = [
+        opaque(str, PREDICATES[one], f"format {one!r}") for one in (name, *WIDER.get(name, ()))
+    ]
     return union(Annotated[str, Regex(INSIDE[name])], intersection(*functions))
 
 
@@ -4277,7 +4285,7 @@ def _contains(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
 
     def counted(count: int) -> Validator[Any]:
         c.opaque.add("minContains/maxContains")
-        return opaque(list[Any], c.shared(_counted, [s["contains"]], count))
+        return opaque(list[Any], c.shared(_counted, [s["contains"]], count), "contains")
 
     # A set that reads each element names the ones it refuses, and here none of them is at
     # fault, the list is: each such set stands under a complement, whose failure is the list's.
@@ -4538,7 +4546,9 @@ def _object_by_pattern(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
         tuple(search(p, c.patterns) for p in patterns),
     )
     keys = (has(_field(key)) for key in s.get("required", []))
-    return c.guard("object", intersection(*keys, opaque(dict[str, Any], admits)))
+    return c.guard(
+        "object", intersection(*keys, opaque(dict[str, Any], admits, "patternProperties"))
+    )
 
 
 def _by_pattern(
@@ -4600,7 +4610,7 @@ def _property_names(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
     c.opaque.add("propertyNames")
     admits = c.shared(_named, [s["propertyNames"]])
     unkeyed = Annotated[dict[str, Any], MaxLen(0)]
-    return c.guard("object", union(unkeyed, opaque(dict[str, Any], admits)))
+    return c.guard("object", union(unkeyed, opaque(dict[str, Any], admits, "propertyNames")))
 
 
 def _listed(names: list[Any]) -> dict[object, object]:
@@ -4781,7 +4791,7 @@ def _distinct_but(repeating: Validator[Any]) -> tuple[Validator[Any], Validator[
     for each set of values listed, so a compile after the first builds no set for the keyword.
     A list of one item or none is read with no callback.
     """
-    distinct = union(Annotated[list[Any], MaxLen(1)], opaque(list[Any], _unique))
+    distinct = union(Annotated[list[Any], MaxLen(1)], opaque(list[Any], _unique, "uniqueItems"))
     outside = complement(repeating)
     guarded = intersection(implies(FAMILIES["array"][1], distinct), outside)
     return intersection(distinct, outside), guarded
@@ -5125,7 +5135,7 @@ def _one_of_by_count(c: Compiler, branches: list[object]) -> Validator[Any]:
     """
     c.opaque.add("oneOf")
     one, sets = c.shared_beside(_in_one_at_most, branches)
-    return intersection(union(*sets), opaque(object, one))
+    return intersection(union(*sets), opaque(object, one, "oneOf"))
 
 
 def _in_one_at_most(parts: _Sets) -> Callable[[Any], bool]:
@@ -5420,11 +5430,8 @@ def _checked(schema: dict[str, Any]) -> list[str]:
     return read
 
 
-#: The keywords a failure is read through and not named by: an applicator whose subschemas
-#: the walk enters, and a keyword that only alters another.
-_ENTERED = frozenset(
-    {"allOf", "$ref", "if", "then", "else", "dependentSchemas", "minContains", "maxContains"}
-)
+#: The keywords a failure is read through and not named by, whose subschemas the walk enters.
+_ENTERED = frozenset({"allOf", "$ref", "if", "then", "else", "dependentSchemas"})
 
 #: The keywords whose subschemas evaluate an object's fields or an array's items, which
 #: ``unevaluatedProperties`` and ``unevaluatedItems`` leave out (draft 2020-12, section 11).
@@ -5456,7 +5463,8 @@ _READING_WHOLE = ("const", "enum", "unevaluatedProperties", "unevaluatedItems")
 #: The keywords a keyword depends on, beside which it is compiled to be named.
 _BESIDE: Mapping[str, tuple[str, ...]] = {
     "items": ("prefixItems",),
-    "contains": ("minContains", "maxContains"),
+    "minContains": ("contains",),
+    "maxContains": ("contains",),
     "additionalProperties": ("properties", "patternProperties"),
     "unevaluatedProperties": _EVALUATING,
     "unevaluatedItems": _EVALUATING,

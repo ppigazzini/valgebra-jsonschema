@@ -5760,17 +5760,29 @@ class TestWhatAPredicateLeavesDecided:
 
     def test_a_count_fails_the_list_and_names_no_item(self):
         # No one item has to be in the subschema, so none is at fault.
-        for counts, value in (
-            ({"minContains": 2}, [1, "a", "b"]),
-            ({"minContains": 2}, [1]),
-            ({"minContains": 0, "maxContains": 1}, [1, 2, "a"]),
-            ({"minContains": 0, "maxContains": 0}, ["a", 2]),
+        # The count that refuses is named, and `contains` where no item is in the subschema.
+        for counts, value, keyword in (
+            ({"minContains": 2}, [1, "a", "b"], "minContains"),
+            ({"minContains": 2}, [1], "minContains"),
+            ({"minContains": 2, "maxContains": 3}, [1], "minContains"),
+            ({"minContains": 2}, ["a"], "contains"),
+            ({"maxContains": 1}, [1, 2], "maxContains"),
+            ({"minContains": 0, "maxContains": 1}, [1, 2, "a"], "maxContains"),
+            ({"minContains": 0, "maxContains": 0}, ["a", 2], "maxContains"),
+            # A least count of zero holds a list with no such item.
+            ({"minContains": 0, "minItems": 2}, ["a"], "minItems"),
         ):
             compiler = Compiler({"contains": _INT, **counts})
             with pytest.raises(ValidationError) as refused:
                 compiler.compile(compiler.root).validate(value)
             assert [e["path"] for e in refused.value.errors] == [()]
-            assert compiler.keywords_failed(value, ()) == [("contains", "/contains")]
+            assert compiler.keywords_failed(value, ()) == [(keyword, f"/{keyword}")]
+
+    def test_a_count_of_one_schema_object_is_not_another_s(self):
+        text = {"contains": {"type": "string"}}
+        schema = {"allOf": [{**text, "maxContains": 2}, {**text, "maxContains": 1}]}
+        failed = Compiler(schema).keywords_failed(["a", "b"], ())
+        assert failed == [("maxContains", "/allOf/1/maxContains")]
 
     def test_two_schemas_asking_one_count_or_one_name_hold_one_predicate(self):
         # One test of equal sets is one callable while a schema holds it, however many schemas
@@ -7982,6 +7994,46 @@ class TestLocated:
             ("const", "/properties/a/const")
         ]
         assert entered == ["a", "b"]
+
+    @pytest.mark.parametrize(
+        ("schema", "value", "said"),
+        [
+            ({"uniqueItems": True}, ["a", "a"], "uniqueItems"),
+            ({"multipleOf": 0.1}, 0.25, "multipleOf"),
+            ({"multipleOf": 2**60}, 3, "multipleOf"),
+            ({"contains": _INT, "minContains": 2}, [1, "a"], "contains"),
+            ({"propertyNames": {"not": {"pattern": "a"}}}, {"a": 1}, "propertyNames"),
+            ({"format": "email"}, "a@", "format 'email'"),
+            ({"x-even": True}, 3, "x-even"),
+        ],
+        ids=lambda case: case if isinstance(case, str) else "",
+    )
+    def test_a_predicate_is_named_by_the_keyword_it_reads(self, schema, value, said):
+        even = Keyword("number", lambda number, _: number % 2 == 0)
+        compiler = Compiler(schema, assert_format=True, keywords={"x-even": even})
+        with pytest.raises(ValidationError) as refused:
+            compiler.compile(schema).validate(value)
+        assert f"a passing {said}" in str(refused.value)
+        assert "<" not in str(refused.value).replace("<=", "")
+
+    def test_a_predicate_past_valgebras_limit_is_named_by_the_keyword_it_reads(self):
+        fields = {"patternProperties": {"^a": _INT}}
+        either = {"oneOf": [_INT, {"minimum": 2}]}
+        for schema, value, keyword, options in (
+            (fields, {"a": "x"}, "patternProperties", {"by_clauses": False, "by_predicate": False}),
+            (either, 3, "oneOf", {"by_clauses": True, "by_predicate": True}),
+        ):
+            compiler = Compiler(schema).replace(**options)
+            with pytest.raises(ValidationError, match=f"a passing {keyword}"):
+                compiler.compile(compiler.root).validate(value)
+
+    def test_a_definition_is_checked_by_one_predicate_whichever_reading_built_it(self):
+        named = {"$ref": "#/$defs/n", "$defs": {"n": {"maxLength": 41}}}
+        read = Compiler(named)
+        read.compile(named)
+        flags = {"by_clauses": False, "by_predicate": True}
+        fresh, again = (one.replace(**flags).compile(named) for one in (Compiler(named), read))
+        assert fresh.relation_to(again) == "subset"
 
     def test_a_compiler_compiles_each_part_it_asks_a_value_of_once(self):
         # A failure is named by asking the value of parts of each schema object, one keyword

@@ -184,11 +184,17 @@ def fixed(parts: list[Validator[Any]]) -> Validator[Any]:
     return Validator(parts)
 
 
-def opaque(base: object, test: Any) -> Validator[Any]:
+def opaque(base: object, test: Any, keyword: str | None = None) -> Validator[Any]:
     """Return the members of ``base`` that ``test`` admits: valgebra's callback path.
+
+    valgebra's failure names a function by its qualified name, so the function takes the name of
+    the ``keyword`` it reads: ``a passing uniqueItems``. A method of a set's own is given none, and
+    keeps its name.
 
     Membership is exact; every relation that has to look inside ``test`` answers
     "undecided". It is the last resort, kept as small as the part of a meaning the
     algebra cannot carry.
     """
+    if keyword is not None:
+        test.__qualname__ = keyword
     return Validator(Annotated[base, Predicate(test)])  # ty: ignore[invalid-type-form]

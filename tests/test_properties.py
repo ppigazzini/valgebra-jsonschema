@@ -398,7 +398,10 @@ def _reported(schema, value):
     errors = list(jsonschema.Draft202012Validator(schema).iter_errors(value))
     while errors:
         error = errors.pop()
-        where.add("".join(f"/{step}" for step in error.absolute_schema_path))
+        *around, last = error.absolute_schema_path
+        # A count is told at the `contains` beside it, and the error names the keyword.
+        last = error.validator if last == "contains" else last
+        where.add("".join(f"/{step}" for step in [*around, last]))
         errors += error.context
     return where
 

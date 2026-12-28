@@ -17,6 +17,8 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 ### Fixed
 
+- A failure of a keyword read by a function names the keyword, `a passing uniqueItems`, where in 0.0.21
+  it names the function, as `a passing Compiler._registered.<locals>.<lambda>` for a registered keyword.
 - `closed` keeps the keys the root's own `unevaluatedProperties` admits, as it keeps those of an
   `additionalProperties`. `{"unevaluatedProperties": {"type": "number"}}` read closed holds `{"a": 1}`,
   and `{}` alone among objects in 0.0.21.
@@ -27,6 +29,9 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 ### Changed
 
+- `Compiler.located` and `Compiler.keywords_failed` name `minContains` or `maxContains` where the count
+  is what refuses a list, at its own location, and `contains` where no item is in its subschema
+  (draft 2020-12, validation, sections 6.4.4 and 6.4.5). In 0.0.21 all three are `contains`.
 - An array of unique strings that asks for a length compiles in fewer instructions: of 20 characters or
   more in 2.2 million, and 11.3 on 0.0.21; of 100 or more in 0.7, and 185; and of 8 or more under
   `^[a-z]+-[0-9]+$` in 1.7, and 5.0. Unique grids of 64 by 64 numbers compile in 1.9 million, and 54.

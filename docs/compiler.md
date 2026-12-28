@@ -409,6 +409,11 @@ and among those as long an ASCII letter or digit before any other character, the
 denominator and nearest to 0, the array and the object that hold the least. Fewer items have the same
 first value or refuse it, so unique items of a schema stay inside those of a larger one.
 
+A value is written out up to 256 values inside it, 64 items or keys at one level and strings of 256
+characters. Past any of these the first of its kind stands for it, `[]`, `{}` or `""`, which is no later
+in the order: items that hold it are read as before, and where they refuse it the relation is
+`undecided`, as for an array of grids of 64 rows of 64 numbers.
+
 The keywords read are `type`, `const`, `enum`, `minLength`, `pattern`, a `format` that asserts, the four
 bounds of a number, an integral `multipleOf`, `required` with the values of its keys, `minItems` with its
 items, and `allOf`, `anyOf`, `oneOf` and `$ref` over any of these. Any other keyword, `not` among them,

@@ -238,6 +238,9 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
 
 ### Compiling a schema
 
+- **What a set writes out has a bound of its own**, `_VALUES` through every level, beside the bound at
+  each (`Compiler.first`, `test_a_first_value_holds_so_many_values_at_most`). An array of unique grids
+  of 64 rows of 64 numbers compiles in 1.9 million instructions, and 54 million with the 4,096 written.
 - **What is built from text alone is kept for the process**: a string, a number, a pattern, its
   translation, a format's language, a reference joined to a base. Each is a least-recently-used
   cache of 4,096 entries around a function of that text (`_literal_set`, `_number_set`,

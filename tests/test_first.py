@@ -17,6 +17,7 @@ from valgebra_jsonschema.formats import _GRAMMARS, FIRST, LANGUAGES, PREDICATES
 from valgebra_jsonschema.patterns import first, in_order
 from valgebra_jsonschema.schema import (
     _NO_VALUE,
+    _VALUES,
     Compiler,
     _first_number,
     _of_key,
@@ -352,6 +353,48 @@ def test_an_array_that_may_repeat_an_item_is_outside_unique_items(items):
         assert unique.relation_to(plain) == "subset"
         assert plain.relation_to(unique) == "not_subset"
         assert unique.relation_to(unique) == "subset"
+
+
+def _grid(*sides: int, **leaf: Any) -> dict[str, Any]:
+    """Return an array of ``sides[0]`` items, each of ``sides[1]``, and so on to ``leaf``."""
+    schema = leaf or {"type": "number"}
+    for side in reversed(sides):
+        schema = {"type": "array", "items": schema, "minItems": side, "maxItems": side}
+    return schema
+
+
+def test_a_first_value_holds_so_many_values_at_most():
+    """An array of ``n`` of ``m`` is ``n * (m + 1)`` values; past the bound it is the empty one."""
+    compiler = Compiler({})
+
+    def first_of(schema):
+        return compiler.first(compiler.outline(schema, ""), "array")
+
+    empty = ("array", ())
+    row = ("array", (0, 0, 0))
+    assert first_of(_grid(64, 3)) == ("array", (row,) * 64)
+    assert _VALUES == 64 * 4
+    # One value more, and one object of a key in the place of a number.
+    assert (
+        first_of({"type": "array", "prefixItems": [_grid(4)], "items": _grid(3), "minItems": 64})
+        == empty
+    )
+    keyed = {"type": "object", "required": ["a"], "properties": {"a": {"const": 0}}}
+    assert first_of(_grid(64, 1, **keyed)) == (
+        "array",
+        (("array", (("object", frozenset({("a", 0)})),)),) * 64,
+    )
+    assert first_of(_grid(64, 2, **keyed)) == empty
+    # An inner array past the bound is the empty one, and the outer is written of those.
+    assert first_of(_grid(5, 64, 64)) == ("array", (empty,) * 5)
+
+
+def test_an_array_of_large_grids_compiles_and_tells_two_apart():
+    images = compile_schema({"type": "array", "uniqueItems": True, "items": _grid(64, 64, 32)})
+    dark = [[[0] * 32 for _ in range(64)] for _ in range(64)]
+    lit = [*dark[:-1], [*dark[-1][:-1], [0] * 31 + [1]]]
+    assert images.is_valid([dark, lit])
+    assert not images.is_valid([dark, lit, dark])
 
 
 def test_an_array_of_one_item_is_inside_unique_items():

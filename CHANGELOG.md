@@ -6,6 +6,17 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- An array of unique items compiles where the first of them holds many values: images of 64 by 64 by 32
+  numbers, which 0.0.21 refuses as past valgebra's bound on a schema's size and 0.0.20 compiles. A first
+  value of more than 256 values is not written out, and `[]` or `{}` stands for it, so an array of such
+  images is `undecided` against the same array of unique ones. No answer about a value moves.
+
+### Changed
+
+- Unique grids of 64 by 64 numbers compile in 1.9 million instructions, and 54 on 0.0.21.
+
 ## [0.0.21] - 2026-12-27
 
 A release that decides most relations through a `format` a function reads, refutes an array inside the

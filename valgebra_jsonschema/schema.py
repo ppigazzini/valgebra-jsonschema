@@ -1215,7 +1215,7 @@ class Compiler:
                 elif "patternProperties" not in schema and "additionalProperties" in schema:
                     told.append(self.outline(schema["additionalProperties"], base))
             out[name] = self._first_of(told, hops)
-        return _NO_VALUE if _NO_VALUE in out.values() else ("object", frozenset(out.items()))
+        return self._written("object", frozenset(out.items()), out.values())
 
     def _first_array(self, met: Sequence[tuple[dict[str, Any], str]], hops: int) -> Any:
         """Return as many items as each array of ``met`` asks for, each the first at its place."""
@@ -1228,7 +1228,17 @@ class Compiler:
                 item = placed[place] if place < len(placed) else schema.get("items", True)
                 told.append(self.outline(item, base))
             out.append(self._first_of(told, hops))
-        return _NO_VALUE if _NO_VALUE in out else ("array", tuple(out))
+        return self._written("array", tuple(out), out)
+
+    @staticmethod
+    def _written(kind: str, held: object, values: Collection[Any]) -> Any:
+        """Return the key of the array or the object ``held`` of ``values``, `_NO_VALUE` for none.
+
+        Past `_VALUES` values it is the first of its kind, which is no later in order.
+        """
+        if _NO_VALUE in values:
+            return _NO_VALUE
+        return (kind, held) if _few(values) else _OF_A_KIND[kind]
 
     def _first_of(self, told: Sequence[_Outline], hops: int) -> Any:
         """Return `first` of the values all of ``told`` hold, a kind's before the next kind's."""
@@ -4735,6 +4745,10 @@ def json_key(value: Any) -> object:
 
 #: How often `_first_number` halves its unit: a range narrower than the last holds none it reads.
 _HALVED = 64
+#: The most values an array or an object `Compiler.first` returns holds, through each inside it.
+#: Each is written out in the set of the repeats, a node or more of valgebra's bound apiece, and
+#: an array of ``n`` arrays of ``n`` items is ``n * n`` of them.
+_VALUES = 256
 #: The key (`json_key`) of the value of each kind that `_rank` puts first: null, `false`, 0, the
 #: empty string, `[]` and `{}`.
 _OF_A_KIND: Mapping[str, object] = {
@@ -4801,6 +4815,23 @@ def _repeating(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
     if listed and (len(listed) > _COUNTED or not _SCALARS.issuperset(map(_kind_of, listed))):
         listed = None
     return _repeats(firsts - {_NO_VALUE}, listed)
+
+
+def _few(keys: Iterable[Any]) -> bool:
+    """Return whether ``keys`` are of `_VALUES` values or fewer, counted through each container."""
+    pending = list(keys)
+    held = len(pending)
+    while pending and held <= _VALUES:
+        match pending.pop():
+            case ("array", items):
+                inside = items
+            case ("object", fields):
+                inside = [value for _, value in fields]
+            case _:
+                continue
+        held += len(inside)
+        pending += inside
+    return held <= _VALUES
 
 
 def _first_among(keys: Iterable[Any]) -> Any:

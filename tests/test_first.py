@@ -256,6 +256,9 @@ _EMPTY = {"minimum": 3, "maximum": 2}
         ({"enum": [1e400, -1e400]}, "number", -1e400),
         ({"minItems": 2, "items": {"const": "x"}}, "array", ["x", "x"]),
         ({"minItems": 2, "prefixItems": [WHOLE], "items": TEXT}, "array", [0, ""]),
+        # A kind of one value or two has its own first, whatever a keyword not read here refuses.
+        ({"if": {}}, "null", None),
+        ({"if": {}}, "boolean", False),
         # The branches' firsts, one a keyword beside them empties left aside.
         ({"anyOf": [{"minLength": 3}, {"pattern": "^zz"}]}, "string", "zz"),
         ({"anyOf": [{"maximum": -1}, {"minimum": 4}], "minimum": 1}, "number", 4),

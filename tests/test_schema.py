@@ -4285,11 +4285,7 @@ def test_a_dependency_written_either_way_is_decided_one_set():
     ],
 )
 def test_the_keys_a_dependency_asks_for_are_counted(dependency, keys):
-    """A relation counts them in the record of JSON values each reading meets its rules with.
-
-    Without that meet the first four are left undecided, and without it under a ``type`` of
-    objects alone, the last.
-    """
+    """A relation counts them in the record of JSON values each reading meets its rules with."""
     s = compile_schema(dependency)
     for keyword in ("dependentSchemas", "dependencies"):
         for least in range(1, keys + 1):
@@ -4297,6 +4293,17 @@ def test_the_keys_a_dependency_asks_for_are_counted(dependency, keys):
             assert s.relation_to(fewer) == "subset"
         more = compile_schema({keyword: {"b": {"minProperties": keys + 1}}})
         assert s.relation_to(more) == "not_subset"
+
+
+def test_a_dependency_is_refuted_below_a_bound_on_the_count_of_keys():
+    """An object of three keys, none of them the dependency's, is in the first set alone."""
+    three = {"a": 1, "c": 1, "d": 1}
+    for keyword in ("dependentSchemas", "dependencies"):
+        s = compile_schema({keyword: {"b": {"minProperties": 2}}})
+        fewer = compile_schema({"minProperties": 0, "maxProperties": 2})
+        assert s.is_valid(three)
+        assert not fewer.is_valid(three)
+        assert s.relation_to(fewer) == "not_subset"
 
 
 def test_two_hundred_definitions_compile_in_place():

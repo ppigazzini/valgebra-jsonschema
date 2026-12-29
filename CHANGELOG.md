@@ -17,8 +17,8 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 - `Compiler.located` and `Compiler.keywords_failed` read each schema object once for a value. In 0.0.21
   they read every branch of a union at each level of a recursion, so the work multiplies by the number
   of branches at each level of the value: a failure six levels into a tree of three kinds of node takes
-  163 million instructions, twelve levels are out of reach, and here they take 3.5 and 9.1 million. The
-  value is the caller's, and a schema of a few lines suffices.
+  163 million instructions and one twelve levels deep 23 seconds, where here they take 3.5 and 9.1
+  million instructions. The value is the caller's, and a schema of a few lines suffices.
 - A schema that applies itself to one instance through a `$dynamicRef` is refused, as one through a
   `$ref` is. In 0.0.21 a root of `{"$dynamicAnchor": "n", "$ref": "b"}` compiles where the resource
   `b` holds `{"$dynamicRef": "#n"}` and a `$defs` that sets the anchor too: a check of any value raises
@@ -82,6 +82,10 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 - `branches` splits a `type` list beside the keywords that read one kind, each kind beside its own: `{"type":
   ["array", "null"], "items": s}` is an array of `s`, or null (draft 2020-12, section 7.6.1). An `anyOf`
   beside a `format`, which may assert, is no union of its branches alone.
+- `Compiler.located` and `Compiler.reworded` take fewer instructions. A failure among twelve tagged branches
+  is named in 618,000 by a new compiler, where 0.0.21 takes 1,943,000, and in 75,000 by one that has named
+  one, where it takes 354,000; a failure of an object of three keys in 7% fewer, and a refused `email` is
+  worded in 6% fewer.
 - An array of unique strings that asks for a length compiles in fewer instructions: of 20 characters or
   more in 2.2 million, and 11.3 on 0.0.21; of 100 or more in 0.7, and 185; and of 8 or more under
   `^[a-z]+-[0-9]+$` in 1.7, and 5.0. Unique grids of 64 by 64 numbers compile in 1.9 million, and 54.

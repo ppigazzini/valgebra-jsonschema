@@ -2200,6 +2200,9 @@ class TestDeepSchemas:
             upgrade(nesting(schema_module.MAX_NESTING, held), 7)
             with pytest.raises(Unsupported, match="nests past"):
                 upgrade(nesting(schema_module.MAX_NESTING + 1, held), 7)
+        beside = {"const": [b"no JSON value", nesting(schema_module.MAX_NESTING, 1)]}
+        with pytest.raises(Unsupported, match="nests past"):
+            upgrade(beside, 7)
 
     def test_a_constant_nested_past_the_bound_is_refused(self):
         value: object = 1
@@ -5825,10 +5828,13 @@ class TestPatternWording:
         assert named["value"] == spelled["value"] == repr(label)
         assert message.partition(", got ")[2] == given.partition(", got ")[2]
         assert message.startswith("expected a string matching '^a$', got ")
-        # A value spelling the whole span leaves two, and the message as valgebra gave it.
+        # Nor where it spells the whole span.
         _, twice = _failed(schema, f"expected {label}, got ")
-        assert compiler.reworded(twice)["message"] == twice["message"]
-        assert compiler.reworded(twice)["expected"] == "a string matching '^a$'"
+        named = compiler.reworded(twice)
+        assert named["message"] == (
+            f"expected a string matching '^a$', got {twice['value']} [{twice['code']}]"
+        )
+        assert named["expected"] == "a string matching '^a$'"
 
     def test_a_message_is_renamed_beside_a_path_that_says_expected(self):
         fields = {"expected k": {"type": "string", "pattern": "^a$"}}
@@ -5840,14 +5846,23 @@ class TestPatternWording:
         named = compiler.reworded(failure)["message"]
         assert named == message.replace(label, "a string matching '^a$'")
         # A message of a caller's that holds no span is kept, and its set is named.
-        for other in ("", "expected ", "refused"):
+        for other in ("", "expected ", "refused", f"{message} (in a list)"):
             kept = compiler.reworded({**failure, "message": other})
             assert (kept["message"], kept["expected"]) == (other, "a string matching '^a$'")
-        # Under such a path too, a value spelling the whole span leaves two.
+        for key, other in (("message", None), ("message", [1] * 99), ("code", None), ("value", 3)):
+            kept = compiler.reworded({**failure, key: other})
+            assert kept == {**failure, key: other, "expected": "a string matching '^a$'"}
+        less = {key: held for key, held in failure.items() if key != "code"}
+        assert compiler.reworded(less)["message"] == message
+        # The set alone is no message of valgebra's.
+        assert compiler.reworded({**failure, "message": label})["message"] == label
+        # Under such a path too, a value spelling the whole span is no part of it.
         span = f"expected {label}, got "
         _, twice = _failed({"type": "object", "properties": fields}, {"expected k": span})
-        assert str(twice["message"]).count(span) == 2
-        assert compiler.reworded(twice)["message"] == twice["message"]
+        given = str(twice["message"])
+        assert given.count(span) == 2
+        named = compiler.reworded(twice)["message"]
+        assert named == given.replace(label, "a string matching '^a$'", 1)
 
     def test_a_failure_naming_no_expected_text_is_kept_as_given(self):
         # valgebra words every failure's `expected`; a caller's mapping without one names no
@@ -8178,6 +8193,18 @@ class TestLocated:
             ("type", "/oneOf/1/properties/v/type")
         ]
 
+    def test_each_keyword_that_holds_false_at_a_key_is_named(self):
+        never = {"properties": {"a": False}, "patternProperties": {"^a": False, "a/": False}}
+        assert Compiler(never).keywords_failed({"a": 1}, ("a",)) == [
+            ("properties", "/properties/a"),
+            ("patternProperties", "/patternProperties/^a"),
+        ]
+        assert Compiler(never).keywords_failed({"a/": 1}, ("a/",)) == [
+            ("patternProperties", "/patternProperties/^a"),
+            ("patternProperties", "/patternProperties/a~1"),
+        ]
+        assert Compiler(False).keywords_failed(1, ()) == []
+
     def test_no_code_names_a_keyword_that_refuses_no_value_of_its_own(self):
         # So the keywords of a code are asked with no look at the others.
         named = frozenset().union(*schema_module._OF_CODE.values())
@@ -8609,6 +8636,108 @@ class TestLocated:
             value = {"kind": kind, "size": size, "n": 0}
             assert compiler.keywords_failed(value, ("n",)) == told
         assert compiler.keywords_failed({"kind": "a", "size": 2, "n": 0}, ("n",)) == nulls
+
+    def test_the_values_a_schema_lists_are_read_off_its_text_as_off_its_outline(self):
+        rng = random.Random("listed")
+        held = [
+            *({"const": "a"}, {"const": 1}, {"enum": ["a", "b", 1.0]}, {"enum": []}, {"const": []}),
+            *({"type": "string", "pattern": "^(a|b)$"}, {"type": "string", "pattern": "a"}, True),
+            *(
+                {"type": "string"},
+                {"$ref": "https://e.example/#/$defs/b"},
+                {"$ref": "https://e.example/#/$defs/free"},
+                False,
+                {},
+            ),
+            *({"allOf": [{"const": "a"}]}, {"anyOf": [{"const": "a"}, {"const": "b"}]}),
+            *(
+                {"oneOf": [{"const": True}, {"type": "null"}]},
+                {"$ref": "https://e.example/#/$defs/b", "const": "a"},
+            ),
+        ]
+        defs: dict[str, Any] = {"b": {"enum": ["b", "c"]}, "free": {}}
+        one = "https://e.example/#/$defs/o"
+        defs["o"] = {"properties": {"k": {"const": "a"}}}
+        inner = {"$id": "x", "$defs": {"in": {"const": "in"}}, "properties": {}}
+        inner["properties"]["k"] = {"$ref": "#/$defs/in"}
+        listing = 0
+        for _ in range(600):
+            keys = rng.sample("klmn", rng.randrange(4))
+            beside = rng.choice(({}, {}, {"required": keys}, {"$ref": one}, inner))
+            fields = {"properties": {key: rng.choice(held) for key in keys}, **beside}
+            branch = rng.choice((fields, fields, fields, True, False, {"$ref": one}, {}))
+            compiler = Compiler({"$id": "https://e.example/", "$defs": defs, "anyOf": [branch]})
+            listed = compiler._listed_at(branch, compiler._root_base)
+            assert listed == compiler._tags(compiler.outline(branch, compiler._root_base))
+            listing += bool(listed)
+        assert listing > 200
+
+    @pytest.mark.parametrize("keyword", ["anyOf", "oneOf"])
+    def test_a_branch_the_tag_names_is_compiled_and_no_other(self, monkeypatch, keyword):
+        compile_at, compiled = Compiler._compile_at, []
+        monkeypatch.setattr(
+            Compiler, "_compile_at", lambda c, s, b: (compiled.append(s), compile_at(c, s, b))[1]
+        )
+        kinds = [
+            {"properties": {"kind": {"const": one}, "n": {"type": "null"}, "o": {}}}
+            for one in range(schema_module._ASKED_ALONE + 1)
+        ]
+        compiler = Compiler({"type": "object", keyword: kinds})
+        null = {"type": "null"}
+        failing = [("type", f"/{keyword}/1/properties/n/type")]
+        for _ in range(2):
+            assert compiler.keywords_failed({"kind": 1, "n": 1}, ("n",)) == failing
+            assert compiled == [kinds[1], null]
+        assert compiler.keywords_failed({"kind": 1, "n": None}, ("n",)) == []
+        # With no tag to tell one, a few branches compiled already are each asked, and else the
+        # union of them all is, compiled once.
+        few = Compiler({"type": "object", keyword: kinds[1:]})
+        few.keywords_failed({"n": 1}, ("n",))
+        assert compiled[2:] == [{"anyOf": kinds[1:]}, *[null] * 4]
+        compiled.clear()
+        for asked, wholes in ((kinds[1:], 0), (kinds, 1)):
+            compiler = Compiler({"type": "object", keyword: asked})
+            for one in asked:
+                kind = one["properties"]["kind"]["const"]
+                assert compiler.keywords_failed({"kind": kind, "n": 1}, ("n",))
+            compiled.clear()
+            for _ in range(2):
+                assert len(compiler.keywords_failed({"n": 1}, ("n",))) == len(asked)
+                assert compiler.keywords_failed({"n": None}, ("n",)) == []
+            assert compiled == [{"anyOf": asked}] * wholes
+        # Asked one by one, a branch that holds leaves the failures of the others out.
+        last = {**kinds[1], "properties": {**kinds[1]["properties"], "n": {"type": "string"}}}
+        compiler = Compiler({"type": "object", keyword: [kinds[0], last]})
+        for kind in (0, 1):
+            assert compiler.keywords_failed({"kind": kind, "n": 1}, ("n",))
+        for value in (None, "a"):
+            assert compiler.keywords_failed({"n": value}, ("n",)) == []
+        assert len(compiler.keywords_failed({"n": 1}, ("n",))) == 2
+
+    def test_the_tags_of_a_union_are_read_once_and_a_union_compiled_is_asked(self, monkeypatch):
+        listed_at, holds, listed, asked = Compiler._listed_at, Compiler._holds, [], []
+        monkeypatch.setattr(
+            Compiler, "_listed_at", lambda c, s, b: (listed.append(s), listed_at(c, s, b))[1]
+        )
+        monkeypatch.setattr(Compiler, "_holds", lambda *a: (asked.append(a[2]), holds(*a))[1])
+        null = {"type": "null"}
+        kinds = [{"properties": {"kind": {"const": one}, "n": null}} for one in "ab"]
+        compiler = Compiler({"type": "object", "anyOf": kinds})
+        for _ in range(2):
+            assert compiler.keywords_failed({"kind": "a", "n": 1}, ("n",))
+        assert listed == kinds
+        # Neither branch is kept, then both are and the union is: it is asked, being one check.
+        for kind in ("", "b", ""):
+            asked.clear()
+            assert compiler.keywords_failed({"kind": kind, "n": 1}, ("n",))
+        assert asked[0] == "a branch of anyOf"
+
+    def test_a_branch_no_schema_may_be_tells_no_tag(self):
+        # Compiled, each is refused; asked directly, the walk passes the union over.
+        good = {"properties": {"kind": {"const": "a"}, "n": {"type": "null"}}}
+        for bad in ({"properties": 3}, {"properties": {"kind": 3}}, {"$ref": "#/nowhere"}):
+            compiler = Compiler({"type": "object", "anyOf": [good, bad]})
+            assert compiler.keywords_failed({"kind": "a", "n": 1}, ("n",)) == []
 
     def test_a_key_some_branches_leave_free_is_no_tag(self):
         free = {"properties": {"n": {"type": "null"}}}

@@ -442,17 +442,27 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
   holds, and naming a failure takes 27 calls a level at any depth (`_Asked.sites`).
 - **A cheap test goes before the exact one.** A failure of a union is of the branch that makes it when
   checked alone, which costs a report for each branch. The tags are read first, once a schema
-  (`Compiler._tags`), and settle most unions: a failure among twelve tagged branches is named in
-  240,000 instructions, and 649,000 with the keywords of all twelve asked.
+  (`Compiler._tags_of`), and settle most unions: a failure among twelve tagged branches is named in
+  76,000 instructions on one compiler, and 1,747,000 with each of the twelve checked.
+- **A question of a union goes to the branch its tag names.** Every other branch refuses the tag, so
+  the one it names answers for the union, and no other is compiled (`Compiler._told`,
+  `test_a_branch_the_tag_names_is_compiled_and_no_other`). The same failure is named on a new compiler
+  in 619,000 instructions, and 1,832,000 with the union compiled. Where no tag tells and a few
+  branches are compiled already, each is asked with no union built.
+- **A tag is read off the text that lists it.** A branch that applies no schema in place lists its
+  values in its own `properties`, and an outline is read of any other alone (`Compiler._listed_at`,
+  `test_the_values_a_schema_lists_are_read_off_its_text_as_off_its_outline`): 619,000 instructions
+  again, and 1,351,000 with an outline of each branch.
 - **A failure's text is searched for what it can hold.** `reworded` reads the patterns a schema wrote
   only for a failure naming one, and keeps what a text of formats reads as by the text
   (`Compiler.reworded`, `_formats_worded`). A wrong type beside sixteen patterns is worded in 2,200
   instructions, and 33,700 with every pattern looked for.
-- **A failure's set is read where its message names it.** A message says `expected` first where the
-  set stands, so `reworded` reads the text there, and searches the message for it only under a path
-  that says the word (`test_a_message_is_renamed_beside_a_path_that_says_expected`). CPython prepares a
-  search for a text of more than a hundred characters: a refused `uri` is worded in 9,400
-  instructions, and 11,500 with its set searched for.
+- **A message is worded where its lengths put the set.** valgebra ends one with the set, the value and
+  the code that the failure holds, so their lengths tell where the set stands, and `reworded` neither
+  searches the message nor builds its end to compare
+  (`test_a_message_is_renamed_beside_a_path_that_says_expected`, `test_the_value_is_never_renamed`). A
+  refused `email` is worded in 8,700 instructions, 10,000 with the end built and 12,900 with the set
+  searched for.
 - **A path is read once a step.** `below` reads each reference's target once a step under one
   dynamic scope, however many branches reach it, so a chain of n definitions each applying the
   next twice costs n readings and not 2ⁿ

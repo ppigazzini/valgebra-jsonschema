@@ -161,6 +161,12 @@ def _rename(schema: object, to: dict[str, str]) -> object:
     return out
 
 
+def _hold_a_list(value: object) -> None:
+    """Raise where a list is read of a value that is none: a text is read as its characters."""
+    if not isinstance(value, list):
+        raise TypeError
+
+
 def _keyword(keyword: str, value: Any, to: dict[str, str]) -> Any:  # noqa: PLR0912 - one arm a keyword
     """Rename what `keyword` names of the instance its schema reads."""
     if keyword in _NAME_FREE:
@@ -173,9 +179,8 @@ def _keyword(keyword: str, value: Any, to: dict[str, str]) -> Any:  # noqa: PLR0
         case "properties":
             renamed = {to.get(key, key): sub for key, sub in value.items()}
         case "required":
-            # A text would be read as its characters, and an object as its keys.
-            listed = value if isinstance(value, list) else shaped(keyword, value)
-            renamed = [to.get(key, key) for key in listed]
+            _hold_a_list(value)
+            renamed = [to.get(key, key) for key in value]
         case "dependentRequired":
             renamed = {
                 to.get(key, key): [to.get(other, other) for other in keys]
@@ -193,8 +198,8 @@ def _keyword(keyword: str, value: Any, to: dict[str, str]) -> Any:  # noqa: PLR0
         case "const":
             renamed = _renamed_object(value, to)
         case "enum":
-            listed = value if isinstance(value, list) else shaped(keyword, value)
-            renamed = [_renamed_object(member, to) for member in listed]
+            _hold_a_list(value)
+            renamed = [_renamed_object(member, to) for member in value]
         case "propertyNames":
             renamed = _renamed_names(value, to)
         case "patternProperties" if not value:

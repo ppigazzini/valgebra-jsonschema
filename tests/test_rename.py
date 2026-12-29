@@ -319,3 +319,14 @@ def test_a_renamed_member_is_a_member_of_the_renamed_schema(value: object) -> No
     assert compile_schema(renamed(schema, names)).is_valid(moved) == compile_schema(
         schema
     ).is_valid(value)
+
+
+def test_an_error_of_a_caller_s_own_object_is_raised_as_it_is():
+    class Fields(dict):
+        def items(self):
+            message = "read once"
+            raise TypeError(message)
+
+    # A schema that holds nothing wrong leaves the error to the object that raised it.
+    with pytest.raises(TypeError, match="read once"):
+        renamed({"properties": Fields(a=True)}, {"a": "b"})

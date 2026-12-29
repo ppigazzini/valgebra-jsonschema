@@ -555,6 +555,11 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
   `_apart`, `test_two_formats_are_asked_of_once_a_process_and_not_by_a_compile`). A `oneOf` of the
   two compiles in 190,000 instructions, and in 274,000 as two functions valgebra looks inside
   neither of.
+- **A reader asks one set whether it knows every key.** The keys a range or a length may hold, the
+  annotations among them, are one set for each kind, asked whether it holds each key of the schema
+  (`_RANGE_KEYS`, `_LENGTH_KEYS`). `length` reads a string of two bounds in 10,100 instructions, and in
+  12,300 where each call builds the set of the schema's keys and takes two sets from it; `interval` reads
+  a range in 27,300, and in 32,300.
 - **A schema past valgebra's limit keeps its membership.** It is read by predicate, which costs
   relations and no answer about a value ([what is opaque](compiler.md#opaque-keywords)).
 

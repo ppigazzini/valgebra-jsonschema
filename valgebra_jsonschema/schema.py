@@ -6420,9 +6420,10 @@ class Interval:
     step: int | None = None
 
 
-_RANGE_KEYS = frozenset(
-    {"type", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf"}
-)
+#: The keywords whose values bound a range or step it.
+_RANGE_WORDS = ("minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf")
+#: Every key a range's schema may hold.
+_RANGE_KEYS = frozenset({"type", *_RANGE_WORDS}) | ANNOTATIONS
 
 
 def interval(schema: object) -> Interval | None:
@@ -6436,9 +6437,9 @@ def interval(schema: object) -> Interval | None:
     # A tuple, not a set: `type` may be a list, which a set lookup would try to hash.
     if not isinstance(schema, dict) or schema.get("type") not in ("integer", "number"):
         return None
-    if set(schema) - _RANGE_KEYS - ANNOTATIONS:
+    if not _RANGE_KEYS.issuperset(schema):
         return None
-    bounds = [schema[k] for k in _RANGE_KEYS - {"type"} if k in schema]
+    bounds = [schema[k] for k in _RANGE_WORDS if k in schema]
     if any(isinstance(b, bool) or not isinstance(b, (int, float)) for b in bounds):
         return None
     if any(isinstance(b, float) and not math.isfinite(b) for b in bounds):
@@ -6482,11 +6483,15 @@ class Length:
     most: int | None = None
 
 
-#: The kinds a length bounds, and the two keywords each reads its bounds from.
-_LENGTH_KEYS: Mapping[str, tuple[str, str]] = {
-    "string": ("minLength", "maxLength"),
-    "array": ("minItems", "maxItems"),
-    "object": ("minProperties", "maxProperties"),
+#: The kinds a length bounds: the two keywords each reads its bounds from, and every key its
+#: schema may hold.
+_LENGTH_KEYS: Mapping[str, tuple[str, str, frozenset[str]]] = {
+    kind: (low, high, frozenset({"type", low, high}) | ANNOTATIONS)
+    for kind, low, high in (
+        ("string", "minLength", "maxLength"),
+        ("array", "minItems", "maxItems"),
+        ("object", "minProperties", "maxProperties"),
+    )
 }
 
 
@@ -6503,8 +6508,8 @@ def length(schema: object) -> Length | None:
     if not isinstance(schema, dict) or schema.get("type") not in ("string", "array", "object"):
         return None
     kind = schema["type"]
-    low_key, high_key = _LENGTH_KEYS[kind]
-    if set(schema) - {"type", low_key, high_key} - ANNOTATIONS:
+    low_key, high_key, read = _LENGTH_KEYS[kind]
+    if not read.issuperset(schema):
         return None
     try:
         least = _count(schema, low_key) if low_key in schema else 0
@@ -6656,7 +6661,7 @@ def branches(schema: object) -> list[object] | None:
 #: two that may read any (draft 2020-12, sections 7.6.1 and 10.3, and validation, section 6).
 _READING_ONE_KIND: Mapping[str, frozenset[str]] = {
     **dict.fromkeys(("type", "format"), frozenset(KINDS)),
-    **dict.fromkeys(_RANGE_KEYS - {"type"}, frozenset({"integer", "number"})),
+    **dict.fromkeys(_RANGE_WORDS, frozenset({"integer", "number"})),
     **dict.fromkeys(("pattern", "minLength", "maxLength"), frozenset({"string"})),
     **dict.fromkeys(
         (

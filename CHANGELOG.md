@@ -86,6 +86,8 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   is named in 618,000 by a new compiler, where 0.0.21 takes 1,943,000, and in 75,000 by one that has named
   one, where it takes 354,000; a failure of an object of three keys in 7% fewer, and a refused `email` is
   worded in 6% fewer.
+- `length` and `interval` read a schema in fewer instructions, a string of two bounds in 18% fewer and a
+  range in 24%.
 - An array of unique strings that asks for a length compiles in fewer instructions: of 20 characters or
   more in 2.2 million, and 11.3 on 0.0.21; of 100 or more in 0.7, and 185; and of 8 or more under
   `^[a-z]+-[0-9]+$` in 1.7, and 5.0. Unique grids of 64 by 64 numbers compile in 1.9 million, and 54.

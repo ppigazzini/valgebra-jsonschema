@@ -6,6 +6,19 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.0.22] - 2026-12-29
+
+A release that closes a root its own references read, checks and explains a recursive value in time
+linear in its depth, names the failure a union, an `if` or a repeated item is refused by, and reads the
+binary properties of ECMA-262. Each count below is of instructions, read on CPython 3.15 beside 0.0.21,
+each release on the valgebra it asks for.
+
+- 330 schemas of JSONSchemaBench compile in 737 million, and 748 on 0.0.21. Importing the package takes
+  79.9 million beside valgebra's own import, and 80.3.
+- `closed` takes more, since it reads every reference of the document, which 0.0.21 does not: 18,300 on a
+  schema of two properties, and 3,400 on 0.0.21, and 393,000 on 96 strings in twelve definitions, which
+  compile in 2.7 million. The two closed schemas compile in 3% and 11% more.
+
 ### Security
 
 - `closed` admits no value its schema refuses. A `$ref` to the root reads the published root, where in
@@ -1257,7 +1270,8 @@ A release of the user guide, with no change to the compiler: every schema compil
   records. Of the containment test suite's 10890 questions, 7048 are proven, 3560 refuted,
   246 undecided and 36 refused.
 
-[Unreleased]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.21...HEAD
+[Unreleased]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.22...HEAD
+[0.0.22]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.21...v0.0.22
 [0.0.21]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.20...v0.0.21
 [0.0.20]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.19...v0.0.20
 [0.0.19]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.18...v0.0.19

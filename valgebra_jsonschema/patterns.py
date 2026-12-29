@@ -104,12 +104,19 @@ _BINARY = frozenset(
 )
 #: The binary property ECMA-262 names and valgebra's engine lacks.
 _UNREAD = frozenset({"Changes_When_NFKC_Casefolded", "CWKCF"})
-_SCRIPT = re.compile(r"(?:Script|sc|Script_Extensions|scx)=[A-Z][a-z]+(?:_[A-Z][a-z]+)*")
+_SCRIPT = r"(?:Script|sc|Script_Extensions|scx)=[A-Z][a-z]+(?:_[A-Z][a-z]+)*"
 _HEX = frozenset("0123456789abcdefABCDEF")
 _QUANTIFIER = re.compile(r"\{([0-9]+)(,([0-9]*))?\}")
 _GROUP = re.compile(r"\(\?(?::|=|!|<=|<!|<[A-Za-z_$][A-Za-z0-9_$]*>)")
 #: A group that sets flags for what it holds, or clears them: ``(?i:``, ``(?s-m:``.
-_FLAGGED = re.compile(r"\(\?([ims]*)(?:-([ims]*))?:")
+_FLAGGED = r"\(\?([ims]*)(?:-([ims]*))?:"
+
+
+@functools.cache
+def expression(text: str) -> re.Pattern[str]:
+    """Return the expression ``text`` writes, compiled once, where the first is needed."""
+    return re.compile(text)
+
 
 #: What a schema writes for each text valgebra is given, by the text: a pattern, or the strings a
 #: ``const`` or an ``enum`` lists.
@@ -184,7 +191,7 @@ def _property(pattern: str, i: int) -> tuple[str, int]:
     name = braced[1] if braced else ""
     end = braced.end() if braced else i + 2
     category = name.removeprefix("General_Category=").removeprefix("gc=")
-    if category in _CATEGORIES or name in _BINARY or _SCRIPT.fullmatch(name):
+    if category in _CATEGORIES or name in _BINARY or expression(_SCRIPT).fullmatch(name):
         return pattern[i:end], end
     refuse = _unread if name in _UNREAD else _refuse
     raise refuse(pattern, f"the property escape {pattern[i:end]!r}")
@@ -301,7 +308,7 @@ def _group_refused(pattern: str, i: int) -> Unsupported:
     ECMA-262 lets a group set and clear the flags ``i``, ``m`` and ``s``, each named once and one
     of them at least, and a name hold any letter of an identifier, or an escape of one.
     """
-    if flagged := _FLAGGED.match(pattern, i):
+    if flagged := expression(_FLAGGED).match(pattern, i):
         flags = flagged[1] + (flagged[2] or "")
         if flags and len(set(flags)) == len(flags):
             return _unread(pattern, f"a group that sets flags, {flagged[0]!r}")
@@ -699,7 +706,7 @@ def _counted(part: str) -> tuple[int, float] | None:
 
 
 #: A code point, or a range of them, as `_ranges` writes one.
-_WRITTEN_RANGE = re.compile(r"\\x\{([0-9A-F]+)\}(?:-\\x\{([0-9A-F]+)\})?")
+_WRITTEN_RANGE = r"\\x\{([0-9A-F]+)\}(?:-\\x\{([0-9A-F]+)\})?"
 
 
 @functools.lru_cache(maxsize=4096)
@@ -713,7 +720,8 @@ def _first_of(part: str) -> str | None:
     if "\\p" in part or "\\P" in part or part.startswith("(?s:"):
         return _FIRST
     ranges = tuple(
-        (int(low, 16), int(high or low, 16)) for low, high in _WRITTEN_RANGE.findall(part)
+        (int(low, 16), int(high or low, 16))
+        for low, high in expression(_WRITTEN_RANGE).findall(part)
     )
     if part.startswith("[^"):
         ranges = _complement(tuple(sorted(ranges))) if ranges else ()

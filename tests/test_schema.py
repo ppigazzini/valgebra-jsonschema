@@ -10206,3 +10206,21 @@ def test_a_count_inside_itself_is_the_specified_one(counts):
     answers = [package.is_valid(value) for value in values]
     assert set(answers) == {True, False}
     assert [s.is_valid(value) for value in values] == answers
+
+
+def test_the_import_compiles_no_pattern_and_loads_no_module_few_documents_need():
+    """Each is met where a document is read: a Script, an anchored branch, an older anchor."""
+    program = (
+        "import re, sys\n"
+        "import valgebra, annotated_types\n"
+        "before, compiled, compile = set(sys.modules), [], re.compile\n"
+        "re.compile = lambda text, flags=0: compiled.append(text) or compile(text, flags)\n"
+        "import valgebra_jsonschema\n"
+        "from valgebra_jsonschema import patterns, schema\n"
+        "few = {patterns._SCRIPT, patterns._FLAGGED, patterns._WRITTEN_RANGE}\n"
+        "few |= {schema._OPENING, schema._OLDER_ANCHOR}\n"
+        "assert not few & set(compiled)\n"
+        "assert 'threading' not in set(sys.modules) - before\n"
+        "assert valgebra_jsonschema.compile_schema({'pattern': '^a'}).is_valid('ab')\n"
+    )
+    subprocess.run([sys.executable, "-c", program], check=True)  # noqa: S603 - a fixed program

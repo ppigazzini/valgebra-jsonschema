@@ -246,6 +246,19 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
   written around it; `^[a-z0-9]{1,63}$` 22,000, and 4,474,000. 1,834 of the 2,471 patterns
   JSONSchemaBench names are anchored at both ends, and 182 at one.
 
+### Loading the package
+
+- **A pattern few documents need is compiled where one is met.** Python compiles a regular expression
+  in 250,000 to a million instructions. The ones that read a Script property, a group that sets flags,
+  a range `ecma` wrote, the text an anchored branch opens with and an older draft's anchor are held as
+  their texts, and `patterns.expression` compiles each at its first use
+  (`test_the_import_compiles_no_pattern_and_loads_no_module_few_documents_need`): the import takes 80.0
+  million instructions beside valgebra's own, and 82.5 with the five compiled in it. `expression` keeps
+  what it compiled, since `re.fullmatch` of a text looks it up in 2,000 instructions a call.
+- **A module is not loaded for one name another holds.** The thread a check runs in is told by
+  `_thread`, which the interpreter has loaded. `threading`, which reads the name from there, takes 4.2
+  million instructions to load.
+
 ### Compiling a schema
 
 - **Which definitions reach themselves is read in one walk.** The strongly connected components of the

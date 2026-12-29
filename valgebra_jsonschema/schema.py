@@ -45,13 +45,13 @@ import itertools
 import json
 import math
 import re
+from _thread import get_ident
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from decimal import Decimal
 from fractions import Fraction
-from threading import get_ident
 from typing import Annotated, Any, Literal, NamedTuple, TypeAlias
 from urllib.parse import quote, unquote, urljoin
 from weakref import WeakValueDictionary
@@ -91,7 +91,7 @@ from valgebra_jsonschema.formats import (
     WIDER,
     written,
 )
-from valgebra_jsonschema.patterns import Written, first, in_order, search, words
+from valgebra_jsonschema.patterns import Written, expression, first, in_order, search, words
 
 #: The floats ``json.loads`` returns for a JSON number: every float but NaN. RFC 8259 §6 has
 #: no NaN, which ``json.loads`` builds from the token ``NaN`` alone, and so a NaN is a value
@@ -4911,7 +4911,7 @@ _CELLS_FROM = 4
 #: A pattern that opens with the anchor and a run of characters meaning themselves, some behind
 #: a backslash, and ends with the anchor right after it, or goes on with no bar but inside one
 #: last group: the run opens every string it matches, less its last character under a quantifier.
-_OPENING = re.compile(
+_OPENING = (
     r"""\^((?:[\w @:/\#%&=~,;'"<>!-]|\\[./$-])+)"""
     r"""(?:(\$)|(?=([?*{]?))(?:[^|]*|\([^()\[\]\\]*\)\$?))"""
 )
@@ -4924,7 +4924,7 @@ def _opening(pattern: str) -> str:
     It is empty where the text shows none, and ends in a line feed where the pattern matches
     that one string alone: no run `_OPENING` reads holds one, so it ends the string.
     """
-    if (read := _OPENING.fullmatch(pattern)) is None:
+    if (read := expression(_OPENING).fullmatch(pattern)) is None:
         return ""
     text = read[1].replace("\\", "")
     if read[2]:
@@ -5939,8 +5939,9 @@ def _is_older(schema: dict[str, Any], keyword: str) -> bool:
 
 def _is_anchor(value: object) -> bool:
     """Return whether ``value`` is a name its document's draft lets ``$anchor`` spell."""
-    spelled = _OLDER_ANCHOR if isinstance(value, _Older) else _ANCHOR
-    return isinstance(value, str) and spelled.fullmatch(value) is not None
+    if isinstance(value, _Older):
+        return expression(_OLDER_ANCHOR).fullmatch(value) is not None
+    return isinstance(value, str) and _ANCHOR.fullmatch(value) is not None
 
 
 #: The keywords holding one subschema that applies to a value, in every draft that knows them.
@@ -6009,7 +6010,7 @@ _INDEX = re.compile(r"0|[1-9][0-9]*", re.ASCII)
 #: A plain-name fragment, as draft 2020-12's meta-schema writes ``$anchor``.
 _ANCHOR = re.compile(r"[A-Za-z_][-A-Za-z0-9._]*", re.ASCII)
 #: One as draft 2019-09's writes it, and as drafts 7 and 6 write the fragment of an ``$id``.
-_OLDER_ANCHOR = re.compile(r"[A-Za-z][-A-Za-z0-9.:_]*", re.ASCII)
+_OLDER_ANCHOR = r"[A-Za-z][-A-Za-z0-9.:_]*"
 
 
 def _checked(schema: dict[str, Any]) -> list[str]:
@@ -6980,7 +6981,7 @@ def _upgrade_id(value: str) -> dict[str, Any]:
     out: dict[str, Any] = {"$id": base} if base else {}
     if _ANCHOR.fullmatch(fragment):
         out["$anchor"] = fragment
-    elif _OLDER_ANCHOR.fullmatch(fragment):
+    elif expression(_OLDER_ANCHOR).fullmatch(fragment):
         out["$anchor"] = _Older(fragment)
     return out
 

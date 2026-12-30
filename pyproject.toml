@@ -47,6 +47,8 @@ test = [
     # What the Python SDK and FastMCP emit: `tests/test_mcp.py` reads its schemas as written.
     "pydantic>=2.14.4",
     "pytest>=9.2.0",
+    # Every suite CI runs takes all the cores of its runner.
+    "pytest-xdist>=3.9.0",
 ]
 dev = [
     { include-group = "test" },

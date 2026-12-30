@@ -12,6 +12,8 @@ the tests before it, among them, where a cache filled before the mutant answers 
 
 from __future__ import annotations
 
+import os
+import sys
 from weakref import WeakValueDictionary
 
 import pytest
@@ -25,6 +27,12 @@ _CACHED = [
     for held in vars(module).values()
     if hasattr(held, "cache_clear") and held.__module__ == module.__name__
 ]
+
+
+def pytest_configure() -> None:
+    """Hand ``-X warn_default_encoding`` to each worker, which takes the environment alone."""
+    if sys.flags.warn_default_encoding:
+        os.environ["PYTHONWARNDEFAULTENCODING"] = "1"
 
 
 @pytest.fixture(autouse=True)

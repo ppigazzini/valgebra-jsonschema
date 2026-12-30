@@ -18,6 +18,11 @@ still going, keyed by event as well, so a push to `main` never cancels the night
 The suite and the platforms wait for the first job, so a commit that fails the gate takes no macOS
 or Windows runner.
 
+**One Linux runner holds every interpreter's suite, on all its cores.** The suites run in turn, and
+each starts a pytest worker a core (`-n auto --dist worksteal`), as the gate, the other platforms,
+the release's smoke test and the upstream run start theirs. A test shares no file, port or variable
+with another, since the two may run at once.
+
 ## The mutation lanes
 
 mutmut 3.10.0 mutates the package's functions and runs the tests against each mutant, through

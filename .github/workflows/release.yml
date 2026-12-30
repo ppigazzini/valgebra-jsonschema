@@ -158,7 +158,7 @@ jobs:
             "$bin/python" -W error -c 'import importlib.metadata as md, valgebra_jsonschema as m; assert "site-packages" in m.__file__, m.__file__; s = m.compile_schema({"type": "integer"}); assert s.is_valid(1) and s.is_valid(1.0) and not s.is_valid(True); print("smoke ok", md.version("valgebra-jsonschema"), "on valgebra", md.version("valgebra"))'
             uv pip install --python "$env" -r suite.txt
             uv pip check --python "$env"
-            "$bin/pytest" -p no:cacheprovider suite/tests
+            "$bin/pytest" -p no:cacheprovider -n auto --dist worksteal suite/tests
           }
           failed=()
           for spec in $LEGS; do

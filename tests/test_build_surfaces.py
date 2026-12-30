@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import re
+import subprocess
 import sys
 import tomllib
 from pathlib import Path
@@ -58,6 +60,10 @@ def test_every_run_carries_no_sync() -> None:
         assert all(run.startswith(" --no-sync ") for run in runs), (workflow.name, runs)
 
 
+#: What starts a pytest worker on each core, an idle one taking tests from a busy one.
+WORKERS = "-n auto --dist worksteal"
+
+
 def _release(version: str) -> tuple[int, ...]:
     return tuple(map(int, version.removesuffix("t").split(".")))
 
@@ -96,7 +102,7 @@ def test_the_suite_runs_on_every_interpreter_and_platform() -> None:
     assert re.search(r"^\s+runs-on: ubuntu-26\.04$", suite, re.MULTILINE), suite
     step = r'UV_PYTHON: "([\d.]+t?)".*\n\s+run: '
     synced = re.findall(rf"{step}uv sync --locked$", suite, re.MULTILINE)
-    pytest = r"uv run --no-sync python -X warn_default_encoding -m pytest"
+    pytest = f"uv run --no-sync python -X warn_default_encoding -m pytest {WORKERS}"
     tested = re.findall(rf"{step}{pytest}$", suite, re.MULTILINE)
     assert synced == tested, suite
     assert set(tested) == named | free, tested
@@ -108,6 +114,41 @@ def test_the_suite_runs_on_every_interpreter_and_platform() -> None:
     assert [s.strip() for s in systems[0].split(",")] == ["macos-26", "windows-2025-vs2026"]
     assert re.search(rf'python-version: "{re.escape(newest)}"', platforms), platforms
     assert re.search(rf"^    name: .+ at {re.escape(newest)}$", platforms, re.MULTILINE), platforms
+
+
+def test_every_suite_a_workflow_runs_takes_all_the_cores_of_its_runner() -> None:
+    """A suite in one process holds a runner of four cores for the time of one."""
+    ran = {
+        path.name: re.findall(r"^(?! *#).*(?:-m |run )?\bpytest\b.*$", text, re.MULTILINE)
+        for path in sorted((ROOT / ".github/workflows").glob("*.yml"))
+        if "pytest" in (text := path.read_text(encoding="utf-8"))
+    }
+    assert ran.keys() == {"ci.yml", "release.yml", "upstream.yml"}
+    for name, lines in ran.items():
+        assert [line for line in lines if WORKERS not in line] == [], name
+
+
+def test_a_worker_warns_of_an_encoding_left_out_as_the_run_it_is_of_does(tmp_path: Path) -> None:
+    """pytest-xdist starts a worker with the run's environment and none of its ``-X`` options."""
+    probe = tmp_path / "test_probe.py"
+    probe.write_text(
+        "import sys\n\ndef test_flag():\n    assert sys.flags.warn_default_encoding\n",
+        encoding="utf-8",
+    )
+    left = {"PYTHONWARNDEFAULTENCODING", "PYTEST_ADDOPTS"}
+    env = {name: value for name, value in os.environ.items() if name not in left}
+    command = ["-m", "pytest", "-p", "conftest", "-p", "no:cacheprovider", "-n", "1", str(probe)]
+    ran = [
+        subprocess.run(  # noqa: S603 - this suite's interpreter, on the file written here
+            [sys.executable, *option, *command],
+            cwd=tmp_path,
+            env=env | {"PYTHONPATH": str(ROOT / "tests")},
+            capture_output=True,
+            check=False,
+        ).returncode
+        for option in (["-X", "warn_default_encoding"], [])
+    ]
+    assert ran == [0, 1]
 
 
 def test_the_release_smokes_the_wheel_where_the_push_runs_the_suite() -> None:
@@ -144,7 +185,8 @@ def test_the_tested_set_is_the_lock_s() -> None:
 
 def test_the_gate_holds_the_package_s_branch_coverage_to_a_floor() -> None:
     """The gate's suite runs under `--cov`, over the package by branch, failing under a floor."""
-    assert "uv run --no-sync python -X warn_default_encoding -m pytest --cov" in _gate()
+    run = f"uv run --no-sync python -X warn_default_encoding -m pytest --cov {WORKERS}"
+    assert run in _gate()
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     coverage = project["tool"]["coverage"]
     assert coverage["run"]["source"] == ["valgebra_jsonschema"]

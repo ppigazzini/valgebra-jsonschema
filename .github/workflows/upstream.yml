@@ -43,7 +43,7 @@ jobs:
       # released versions alone: so no `uv pip check` runs, and every `uv run` takes --no-sync,
       # since a sync would put the locked release back.
       - run: uv pip install "valgebra @ git+https://github.com/ppigazzini/valgebra@main"
-      - run: uv run --no-sync pytest
+      - run: uv run --no-sync pytest -n auto --dist worksteal
       - run: uv run --no-sync python tools/suite.py --check docs/studies/json-schema-test-suite.json
       - run: uv run --no-sync python tools/suite.py --draft 2019-09 --check docs/studies/json-schema-test-suite-draft2019-09.json
       - run: uv run --no-sync python tools/suite.py --draft 7 --check docs/studies/json-schema-test-suite-draft7.json

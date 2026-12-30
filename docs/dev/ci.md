@@ -75,11 +75,16 @@ a shard asked only such functions would stop on mutmut's filter matching nothing
 of the package with the same selection, and `nightly mutation report` merges the eight reports
 and gates them whole, both directions. A dispatch runs the night with `nightly` set, its default.
 
-To sweep locally, with the mutation group installed:
+**The sweep runs on GitHub, never while a change is made**: the survivors to write tests for are
+read in its report. `tools/mutation.py` exits 2 wherever `GITHUB_ACTIONS` is not set, and
+`test_a_sweep_runs_on_github_alone_unless_it_is_asked_for_here` holds that. A bare `mutmut run`
+stops as pytest starts: `[tool.mutmut]` names a plugin no module is, and the script puts its own in
+that one's place. `--local` runs it on any machine, for the repair of a red lane, over the
+functions it names, or for work on the script, with the mutation group installed:
 
 ```bash
 uv sync --locked --group mutation
-uv run --no-sync python tools/mutation.py --patterns functions.txt --report mutants.json
+uv run --no-sync python tools/mutation.py --local --patterns functions.txt --report mutants.json
 uv run --no-sync python tools/mutation_gate.py --new-only --report mutants.json
 ```
 

@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -233,6 +234,44 @@ def test_a_push_is_measured_from_the_tip_it_replaced_and_a_base_at_head_from_its
     monkeypatch.setenv("BASE_SHA", "0" * 40)
     monkeypatch.setenv("DEFAULT_BRANCH", "")
     assert change_base.main([]) == 2
+
+
+@pytest.mark.parametrize(
+    ("hosted", "flags", "swept"), [("", [], False), ("true", [], True), ("", ["--local"], True)]
+)
+def test_a_sweep_runs_on_github_alone_unless_it_is_asked_for_here(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    hosted: str,
+    flags: list[str],
+    *,
+    swept: bool,
+) -> None:
+    """A refused sweep mutates nothing and writes no report."""
+    monkeypatch.setenv("GITHUB_ACTIONS", hosted)
+    ran: list[Path] = []
+    monkeypatch.setattr(mutation, "run", lambda out, *_: ran.append(out) or 0)
+    report = tmp_path / "mutants.json"
+    assert mutation.main(["--report", str(report), *flags]) == (0 if swept else 2)
+    assert ran == ([report] if swept else [])
+    assert ("it runs on GitHub alone" in capsys.readouterr().err) is not swept
+
+
+def test_a_bare_mutmut_run_stops_at_a_plugin_no_module_is(tmp_path: Path) -> None:
+    """The sweep alone puts its own plugin in that one's place."""
+    config = tomllib.loads((mutation.ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    given = config["tool"]["mutmut"]["pytest_add_cli_args"]
+    assert given[:2] == ["-p", mutation.ABSENT]
+    ran = subprocess.run(  # noqa: S603 - this suite's own pytest
+        [sys.executable, "-m", "pytest", *given[:2], str(tmp_path)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert ran.returncode != 0
+    assert f"No module named '{mutation.ABSENT}'" in ran.stderr
 
 
 def test_a_shard_takes_every_n_th_function_and_a_name_its_function_s_mutants_alone() -> None:

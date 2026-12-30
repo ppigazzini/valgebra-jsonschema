@@ -43,21 +43,24 @@ a link and on the nav to a warning, so a dead link, a dead anchor or a page off 
 The suite's branch coverage is held to the floor `[tool.coverage.report]` names: a line or a
 branch a change adds untested fails the gate, and the floor only rises.
 
-**The mutation lanes run on CI, never locally, as valgebra's do.** In `ci.yml`, a push or a pull
-request mutates the functions it touches, `mutants-plan` naming them from the tip the push
-replaced (`tools/change_base.py`, `tools/code_changes.py`) and four `mutants-diff` shards sweeping
-them; each shard fails on a survivor `tools/mutation_baseline.json` does not accept
-(`tools/mutation_gate.py --new-only`). The night, and a dispatch with `nightly` set, mutates every
-function in eight shards, and `nightly-mutants-ratchet` gates the whole set: a new survivor, an
-accepted one no mutant answers to, one without its argument under `_accepted`, one naming a file
-the tree does not track, each fails it, and a mutant left without a verdict, a timeout among them,
-is a rig fault, exit 2. Each shard runs only the tests that run its functions, read from the
-per-test coverage contexts the gate job records, so no shard runs the whole suite. A test past a
-minute fails a mutant's run, so a mutant that never ends, a loop's step undone, is caught, and
-mutmut's own limit lies past it. A survivor is a test to write, and only an equivalent mutant, one
-no input tells from the code, enters the baseline, with its argument under `_accepted`. mutmut
-3.10.0 is the tester, its group synced by the sweeping jobs alone, and `[tool.mutmut]` leaves the
-tests of the repository's own text and tools out of every mutant's copy.
+**The mutation lanes run on CI, never while a change is made, as valgebra's do.**
+`tools/mutation.py` exits 2 off GitHub, and a bare `mutmut run` stops too, so no change waits on a
+sweep, before a commit or before a push. Where a lane is red, `--local` runs the mutants it names
+alone, to see the new tests catch them. In `ci.yml`, a push or a pull request mutates the functions
+it touches, `mutants-plan` naming them from the tip the push replaced (`tools/change_base.py`,
+`tools/code_changes.py`) and four `mutants-diff` shards sweeping them; each shard fails on a
+survivor `tools/mutation_baseline.json` does not accept (`tools/mutation_gate.py --new-only`). The
+night, and a dispatch with `nightly` set, mutates every function in eight shards, and
+`nightly-mutants-ratchet` gates the whole set: a new survivor, an accepted one no mutant answers
+to, one without its argument under `_accepted`, one naming a file the tree does not track, each
+fails it, and a mutant left without a verdict, a timeout among them, is a rig fault, exit 2. Each
+shard runs only the tests that run its functions, read from the per-test coverage contexts the gate
+job records, so no shard runs the whole suite. A test past a minute fails a mutant's run, so a
+mutant that never ends, a loop's step undone, is caught, and mutmut's own limit lies past it. A
+survivor is a test to write, and only an equivalent mutant, one no input tells from the code,
+enters the baseline, with its argument under `_accepted`. mutmut 3.10.0 is the tester, its group
+synced by the sweeping jobs alone, and `[tool.mutmut]` leaves the tests of the repository's own
+text and tools out of every mutant's copy.
 
 ## Conventions
 

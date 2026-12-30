@@ -142,6 +142,10 @@ skip_covered = true
 source_paths = ["valgebra_jsonschema/"]
 pytest_add_cli_args_test_selection = ["tests/"]
 pytest_add_cli_args = [
+    # No such plugin exists, so a bare `mutmut run` stops as pytest starts, before it runs a mutant.
+    # `tools/mutation.py`, which refuses a sweep off GitHub, puts its own plugin in its place.
+    "-p",
+    "sweeps_run_on_github__see_tools_mutation_py",
     "-p",
     "no:cacheprovider",
     "--ignore=tests/test_build_surfaces.py",
@@ -150,6 +154,8 @@ pytest_add_cli_args = [
     "--ignore=tests/test_docs.py",
     "--ignore=tests/test_theory_ledger.py",
     "--ignore=tests/test_mutation.py",
+    # It reads what importing the package loads, and mutmut's rewriting of a module loads more.
+    "--deselect=tests/test_schema.py::test_the_import_compiles_no_pattern_and_loads_no_module_few_documents_need",
     # A test past a minute fails, pytest-timeout raising in it from SIGALRM: a mutant that never
     # ends, a loop's step undone, is caught, where mutmut's own limit would stop the run with no
     # verdict. Not faulthandler's bound, whose watchdog reads the running thread's frames without

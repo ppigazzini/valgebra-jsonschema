@@ -121,7 +121,7 @@ Every `0.0.x` release, valgebra's or this package's, may change what an earlier 
 deployment pins the set a release was tested with: the
 [`constraints.txt`](https://github.com/ppigazzini/valgebra-jsonschema/blob/main/constraints.txt)
 at its tag holds valgebra and every other dependency at the versions the suite and the studies
-ran on, `pip install valgebra-jsonschema==0.0.22 -c constraints.txt`.
+ran on, `pip install valgebra-jsonschema==0.0.23 -c constraints.txt`.
 
 ## License
 

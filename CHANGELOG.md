@@ -6,6 +6,19 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.0.23] - 2027-01-01
+
+A release that admits no value under a count, a `oneOf` or a `not` for a part its walk stopped on, tells
+where a refused schema stands, locates a tag no branch of a union lists at the union, and writes a
+`prefixItems` that no shorter array meets as one list. Each count below is of instructions, read on
+CPython 3.15 beside 0.0.22, both on valgebra 0.0.46.
+
+- 330 schemas of JSONSchemaBench compile in 0.1% more, and importing the package takes as many.
+- Three things take more, each for an answer 0.0.22 does not give: a check that asks whether a refused
+  part was told, 6% to 16% more under a count, a `propertyNames` or a `$ref` read by a function and as
+  much as 48% where the parts are objects; a refused compile, which finds the schema refused; and the
+  location of a failure on a tag. Their entries say how much.
+
 ### Security
 
 - A count, a `oneOf` and a `not` admit no value that one of their parts stops on. valgebra's walk stops
@@ -46,7 +59,7 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 ### Changed
 
 - A failure names a `$ref` read by a function, `expected a passing $ref, got 1`, as it names every other
-  keyword read by one. In 0.0.22 it says `expected a passing is_valid, got 1`.
+  keyword read by one. In 0.0.22 it says `expected a passing Validator.is_valid, got 1`.
 - A `prefixItems` beside a `minItems` no shorter array meets is one list, and no union with the arrays
   `minItems` refuses. Relating two tuples of 3 numbers, or of 7, takes 76% to 85% fewer instructions than
   in 0.0.22, and compiling one 28% to 41% fewer. A check takes 9% to 13% fewer, and 23% fewer where an
@@ -58,7 +71,7 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   `keywordLocation` is `/oneOf`, where in 0.0.22 it is `/oneOf/0/properties/on/const`, whose object asks
   for `"server"` alone. Telling such a failure takes 2% to 4% more instructions, one of a
   `oneOf` read by a function 5% to 8%, and one of a union no tag tells 2% to 3% fewer.
-  `admitted` answers `None` for a union of several objects, and in 0.0.22 `an object` for each.
+  `admitted` answers `None` for an `anyOf` of several objects, and in 0.0.22 `an object` for each.
 - `closed` gives a schema with an `unevaluatedProperties` of its own as it is, since that keyword
   evaluates every key, and writes no closing around one whose references name parts of it or other
   documents. On an object of one key the two closed compile in 53% and 29% fewer instructions than in
@@ -1328,7 +1341,8 @@ A release of the user guide, with no change to the compiler: every schema compil
   records. Of the containment test suite's 10890 questions, 7048 are proven, 3560 refuted,
   246 undecided and 36 refused.
 
-[Unreleased]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.22...HEAD
+[Unreleased]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.23...HEAD
+[0.0.23]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.22...v0.0.23
 [0.0.22]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.21...v0.0.22
 [0.0.21]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.20...v0.0.21
 [0.0.20]: https://github.com/ppigazzini/valgebra-jsonschema/compare/v0.0.19...v0.0.20

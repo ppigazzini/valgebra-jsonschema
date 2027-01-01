@@ -60,15 +60,17 @@ a constant at each (Baazizi et al. 2023, Fig. 3). An `enum` of strings is so one
 instance of a subclass then meets a `const` where it meets the `pattern` of its text, and a `pattern`
 that three strings match lies inside the `enum` of the three. `null` and the booleans are constants of
 valgebra's. The rule writes a number as the range from it to itself, and the compiler as the union of
-its spellings, `1` and `1.0`, since valgebra looks a constant up in a table and reads ranges one at a
-time. The cost is a relation that turns on an instance of a subclass of `int` or `float`, which no
+its spellings, `1` and `1.0`, since valgebra tells the branches of a union by the constants a key they
+all require is given, and no range is one. Of objects each with a `version` of its own, a value whose
+`version` is 3 is reported by the branch of 3, where by ranges it is told of a key the first branch
+requires. The cost is a relation that turns on an instance of a subclass of `int` or `float`, which no
 JSON text decodes to: `{"type": "integer", "minimum": 1, "maximum": 2}` is `not_subset` of
 `{"enum": [1, 2]}`. A string holding a lone surrogate is a constant too, since no pattern matches one.
 **[DEVIATION: constants-by-kind]**
 
 IMPLEMENTED-BY: schema.py::_constant, schema.py::_strings_set, schema.py::_in_any
 
-HELD-BY: test_a_list_of_strings_holds_each_text_it_lists_and_no_other, test_a_constant_given_as_an_instance_of_a_subclass_is_the_value_it_holds, test_a_pattern_few_strings_match_lies_inside_the_enum_of_them, test_a_choice_of_constants_described_one_by_one_is_the_enum_of_them, test_a_number_constant_admits_no_instance_of_a_subclass, test_a_string_that_is_no_unicode_text_is_the_constant_of_it, test_enum_compares_numbers_by_value_and_never_equals_a_boolean, test_membership_agrees_with_the_jsonschema_package_on_random_schemas
+HELD-BY: test_a_list_of_strings_holds_each_text_it_lists_and_no_other, test_a_constant_given_as_an_instance_of_a_subclass_is_the_value_it_holds, test_a_pattern_few_strings_match_lies_inside_the_enum_of_them, test_a_choice_of_constants_described_one_by_one_is_the_enum_of_them, test_a_number_constant_admits_no_instance_of_a_subclass, test_a_number_tells_the_branch_a_value_is_of, test_a_string_that_is_no_unicode_text_is_the_constant_of_it, test_enum_compares_numbers_by_value_and_never_equals_a_boolean, test_membership_agrees_with_the_jsonschema_package_on_random_schemas
 
 **The keywords of one kind are one refinement of it, and a kind the rest implies is left out.** A
 validator that runs one instruction for a string's type and both its lengths checks faster than one

@@ -861,6 +861,21 @@ def test_a_number_constant_admits_no_instance_of_a_subclass(base, value, ranged)
         assert keyword.relation_to(listed) == "not_subset"
 
 
+@pytest.mark.parametrize("version", [3, 3.0])
+def test_a_number_tells_the_branch_a_value_is_of(version):
+    """A union of objects is reported by the branch whose ``version`` the value has."""
+
+    def of(n):
+        keys = {"version": {"const": n}, f"f{n}": {"type": "string"}}
+        return {"type": "object", "properties": keys, "required": [*keys]}
+
+    compiler = Compiler({"anyOf": [of(n) for n in range(4)]})
+    with pytest.raises(ValidationError) as refused:
+        compiler.compile(compiler.root).validate(value := {"version": version, "f3": 4})
+    told = compiler.failures(refused.value, value)
+    assert [f.get("keywordLocation") for f in told] == ["/anyOf/3/properties/f3/type"]
+
+
 def test_a_string_that_is_no_unicode_text_is_the_constant_of_it():
     # `json.loads` reads a lone surrogate, which no pattern of valgebra's matches.
     lone = json.loads('"\\ud800"')

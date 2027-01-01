@@ -371,6 +371,32 @@ edit elsewhere in either document leaves them equal. A part reading the dynamic 
 registered keyword or an annotation that is no JSON value is a predicate of its own at each
 compile.
 
+A value these predicates cannot tell is refused, and by the `not` of the schema too. valgebra's walk
+stops on a part nested past its bound and on one a registered keyword raises at, and then neither a
+subschema nor its complement holds it. A predicate asks both of a part the subschema refuses, and
+stops where the parts that stop decide its answer:
+
+```python
+from valgebra_jsonschema import Keyword, compile_schema
+
+
+def even(number: float, _: object) -> bool:
+    if number != number // 1:
+        raise ValueError(number)
+    return number % 2 == 0
+
+
+keywords = {"x-even": Keyword("number", even)}
+at_most_one = {"type": "array", "contains": {"x-even": True}, "maxContains": 1}
+held = compile_schema(at_most_one, keywords=keywords)
+refused = compile_schema({"not": at_most_one}, keywords=keywords)
+assert held.is_valid([2, 3]) and refused.is_valid([2, 4])
+# One more even number would make two, and the keyword does not say whether 0.5 is one.
+assert not held.is_valid([2, 0.5]) and not refused.is_valid([2, 0.5])
+# Two are held already.
+assert refused.is_valid([2, 4, 0.5])
+```
+
 A schema and its `not` hold every value between them and none in common, whatever predicate the
 schema reads. valgebra folds neither, since a predicate of its callers' may answer one value two
 ways; each of these answers from the value alone, so an `anyOf` holding both is every JSON value

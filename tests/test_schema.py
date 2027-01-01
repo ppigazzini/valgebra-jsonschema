@@ -6946,7 +6946,7 @@ class TestPastTheLimit:
             s = compiler.compile(root)
             assert s.relation_to(JSON) == "subset"
             assert [s.is_valid(v) for v in ("a", "", 1)] == [True, False, False]
-            with pytest.raises(ValidationError, match="is_valid"):
+            with pytest.raises(ValidationError, match=r"expected a passing \$ref, got 1"):
                 s.validate(1)
 
     def test_a_reference_read_as_a_predicate_is_one_however_its_set_was_built(self):
@@ -10163,8 +10163,7 @@ def kept(monkeypatch) -> list[str]:
     asked_once = schema_module._asked_once
 
     def noted(test: Callable[[Any], bool]) -> Callable[[Any], bool]:
-        # The test of one set is the set's own bound method.
-        made.append("a set" if hasattr(test, "__self__") else "a test")
+        made.append("a set" if "_in_it" in repr(test) else "a test")
         return asked_once(test)
 
     monkeypatch.setattr(schema_module, "_asked_once", noted)

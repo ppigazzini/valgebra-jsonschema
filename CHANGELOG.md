@@ -6,6 +6,24 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- A count, a `oneOf` and a `not` admit no value that one of their parts stops on. valgebra's walk stops
+  on a value nested past its bound and where a registered keyword raises, and refuses it under a schema
+  and under its `not` alike. In 0.0.22 and before, `maxContains` past zero, `minContains` past one, and a
+  `oneOf`, a `propertyNames`, a `patternProperties` or a `$ref` read by a function take that refusal for
+  "outside", which under a greatest count or a `not` admits the value: with a `maxContains` of 1 over a
+  `contains` that names a recursive definition, a list of two objects the definition holds is admitted
+  where each is nested 95 to 125 levels. The value is the caller's. A check under
+  `maxContains` asks each refused item twice, 15% more instructions on 300 numbers and 48% on 20
+  objects, and a `oneOf` read by a function 43% more of a value two branches hold. Where one branch
+  holds it that check takes 11% to 17% fewer, and one of `patternProperties` 36% fewer.
+
+### Changed
+
+- A failure names a `$ref` read by a function, `expected a passing $ref, got 1`, as it names every other
+  keyword read by one. In 0.0.22 it says `expected a passing is_valid, got 1`.
+
 ## [0.0.22] - 2026-12-29
 
 A release that closes a root its own references read, checks and explains a recursive value in time

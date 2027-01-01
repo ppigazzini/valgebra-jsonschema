@@ -166,8 +166,13 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
   object of plain values as its pairs, so only a boolean, an array and an object are wrapped
   (`test_a_value_s_key_is_equal_to_its_equals_alone` in `tests/test_properties.py`). Three
   integers take 0.57 of the time.
-- **A count maps the check.** `sum(map(set.is_valid, items))` runs no generator frame for an item
-  (`_counted`).
+- **A count maps the check.** `filterfalse(set.is_valid, items)` runs no Python frame for an item, and
+  one walk of the complement reads the refused ones together (`_counted`). Among 300 numbers one of
+  which is counted, that is 120,000 instructions, and a question for each of them 425,000.
+- **No two branches are told by their complements.** A value outside every branch but one is in no two,
+  so `oneOf` read by a function asks each complement once and the branches only of a value two
+  complements refuse (`_in_one_at_most`). Sixty objects beside three branches take 368,000
+  instructions, and 597,000 where the branches are asked first.
 - **A test keeps its answers while a check runs.** Two keywords that count one schema's items ask
   everything below an item twice, and twice again at each level under it. A function around two
   more, or around the fixpoint that holds it, keeps each answer beside its part of the value until

@@ -209,12 +209,14 @@ function around two or more that stand inside each other, or around a fixpoint t
 its answers for as long as the outermost one runs. **[LOAD-BEARING: tests-asked-once]**
 
 One function around another asks it as often as keywords are written around them, which the schema
-bounds and the value does not, so it keeps nothing. No answer outlives the check, since the caller
+bounds and the value does not, so it keeps nothing. A part no set answers for is kept as an answer
+is, since a set and its complement both ask of it: asked again by each, it would cost a factor of
+three a level. No answer outlives the check, since the caller
 may change the value after it.
 
 IMPLEMENTED-BY: schema.py::_asked_once
 
-HELD-BY: test_a_test_is_asked_once_of_a_value_while_another_runs, test_the_answers_kept_are_of_one_test_and_of_one_value, test_a_test_keeps_answers_where_two_stand_inside_each_other_below_it, test_a_test_in_a_fixpoint_keeps_answers, test_a_count_inside_itself_is_the_specified_one
+HELD-BY: test_a_test_is_asked_once_of_a_value_while_another_runs, test_the_answers_kept_are_of_one_test_and_of_one_value, test_a_test_keeps_answers_where_two_stand_inside_each_other_below_it, test_a_test_in_a_fixpoint_keeps_answers, test_a_count_inside_itself_is_the_specified_one, test_a_part_that_stops_is_asked_once, test_a_stop_below_many_levels_costs_no_factor_a_level
 
 ## Values spelled out
 

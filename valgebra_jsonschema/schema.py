@@ -52,7 +52,7 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from decimal import Decimal
 from fractions import Fraction
-from typing import Annotated, Any, Literal, NamedTuple, TypeAlias
+from typing import Annotated, Any, Literal, NamedTuple, TypeAlias, TypeVar
 from urllib.parse import quote, unquote, urljoin
 from weakref import WeakValueDictionary
 
@@ -631,10 +631,14 @@ def _shared(
     return _SHARED.setdefault((test, sets, beside), made)
 
 
+class _StoppedError(Exception):
+    """A test read a value no set answers for, as one nested past valgebra's walk."""
+
+
 #: By thread, while a test runs there, what the tests answered of the parts of its value
-#: (`_asked_once`): by a test and a value's identity, the answer, beside the value, which so
-#: keeps its identity from another.
-_ANSWERS: dict[int, dict[tuple[object, int], tuple[bool, object]]] = {}
+#: (`_asked_once`): by a test and a value's identity, the answer, None where the test stopped,
+#: beside the value, which so keeps its identity from another.
+_ANSWERS: dict[int, dict[tuple[object, int], tuple[bool | None, object]]] = {}
 
 
 def _asked_once(test: Callable[[Any], bool]) -> Callable[[Any], bool]:
@@ -644,7 +648,8 @@ def _asked_once(test: Callable[[Any], bool]) -> Callable[[Any], bool]:
     of the parts below. Two that reach one part ask everything below it twice, so a check costs
     a factor more with every level of the value. With each answer kept beside its test and its
     value, a check costs at most as many as there are pairs of the two (Attouche et al. 2024,
-    Alg. 2, Thm. 9), and answers as without (Attouche et al. 2024, Thm. 8).
+    Alg. 2, Thm. 9), and answers as without (Attouche et al. 2024, Thm. 8). A stop is kept as
+    an answer is: a set and its complement both ask of a part that stops (`_told`).
     """
     # In place of the function itself, which would hold itself and wait for a collection.
     this = object()
@@ -660,35 +665,87 @@ def _asked_once(test: Callable[[Any], bool]) -> Callable[[Any], bool]:
                 del _ANSWERS[thread]
         key = this, id(value)
         if (found := kept.get(key)) is None:
-            found = kept[key] = test(value), value
-        return found[0]
+            try:
+                found = test(value), value
+            except _StoppedError:
+                found = None, value
+            kept[key] = found
+        if (answer := found[0]) is None:
+            raise _StoppedError
+        return answer
 
     asked.__qualname__ = getattr(test, "__qualname__", asked.__qualname__)
     return asked
 
 
-def _built_once(read: Sequence[tuple[Validator[Any], Callable[[], Validator[Any]]]]) -> _Sets:
-    """Return the sets of ``read``, got at the first call and kept for every call after.
+class _Side:
+    """The two questions of one set: whether a value is inside it, and whether it is outside.
 
-    A set holding the placeholder of a fixpoint is compiled at the first check that asks for
-    it (`Compiler.compile_closed`), and every check asks for each, so the getters are read
-    once, not at each value. Two threads that find none kept both read them, and a getter
-    hands each the set it compiled first.
+    valgebra refuses a value its walk stops on under a set and under the set's complement
+    alike, so neither admits what was not read. A predicate that takes "refused" for "outside"
+    undoes that under a count or a ``not``, whose "no" is then a "yes". So a refused value is
+    asked of the complement, and where that refuses it too the test raises (`_StoppedError`),
+    which valgebra reads as a stop of the walk around it. The complement is built for the first
+    value refused.
     """
-    built: tuple[Validator[Any], ...] | None = None
 
-    def parts() -> Sequence[Validator[Any]]:
-        nonlocal built
-        if built is None:
-            built = tuple(get() for _, get in read)
-        return built
+    __slots__ = ("_outside", "_part", "inside")
 
-    return parts
+    def __init__(self, part: Validator[Any]) -> None:
+        self._part, self.inside = part, part.is_valid
+        self._outside: Callable[[object], bool] | None = None
+
+    @property
+    def outside(self) -> Callable[[object], bool]:
+        """The question of the complement."""
+        if self._outside is None:
+            self._outside = complement(self._part).is_valid
+        return self._outside
+
+    def holds_all(self, values: Iterable[object]) -> bool:
+        """Return whether all of ``values`` are inside, or raise where the ones that stop decide."""
+        stopped = False
+        for value in itertools.filterfalse(self.inside, values):
+            if self.outside(value):
+                return False
+            stopped = True
+        if stopped:
+            raise _StoppedError
+        return True
+
+
+_T = TypeVar("_T")
+
+
+def _read_once(parts: _Sets, read: Callable[[Sequence[Validator[Any]]], _T]) -> Callable[[], _T]:
+    """Return what gives ``read`` of the sets of ``parts``, read at the first value and kept.
+
+    A test is made before its sets may be: one holding the placeholder of a fixpoint is compiled
+    at the first check that asks for it (`Compiler.compile_closed`), and every check asks for
+    each. Two threads that find none kept both read them, to one end.
+    """
+    kept: list[_T] = []
+
+    def got() -> _T:
+        if not kept:
+            kept.append(read(parts()))
+        return kept[0]
+
+    return got
 
 
 def _in_it(parts: _Sets) -> Callable[[Any], bool]:
-    """Return the test of a value in the one set given: the set's own, which runs no Python."""
-    return parts()[0].is_valid
+    """Return the test of a value in the one set given."""
+    side = _Side(parts()[0])
+
+    def holds(value: object) -> bool:
+        if side.inside(value):
+            return True
+        if side.outside(value):
+            return False
+        raise _StoppedError
+
+    return holds
 
 
 class _Opened:
@@ -2283,7 +2340,7 @@ class Compiler:
             self.compiled += kept[2]
         self._deep += 1
         asked = _shared(_in_it, (built,), (), deep=self._deep - 1)
-        return intersection(JSON, opaque(object, asked))
+        return intersection(JSON, opaque(object, asked, "$ref"))
 
     def _entering(self, uri: str) -> _Scope:
         """Return the dynamic scope with the resource at ``uri`` entered.
@@ -2413,7 +2470,7 @@ class Compiler:
         if len(self._used) == mark:
             return _shared(test, tuple(sets), beside, deep=inside), sets
         # The placeholder's fixpoint may hold this very test.
-        made = _asked_once(test(_built_once(read), *beside))
+        made = _asked_once(test(lambda: [get() for _, get in read], *beside))
         if (source := self._source(schemas)) is not None:
             made = _SHARED.setdefault((test, source, beside), made)
         return made, sets
@@ -4868,10 +4925,21 @@ def _contains(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
 
 def _counted(parts: _Sets, count: int) -> Callable[[list[Any]], bool]:
     """Return the test of a list holding at least ``count`` elements in the one set given."""
+    kept: list[tuple[_Side, Callable[[object], bool]]] = []
 
     def counted(items: list[Any]) -> bool:
-        (inner,) = parts()
-        return sum(map(inner.is_valid, items)) >= count
+        if not kept:
+            (inner,) = parts()
+            kept.append((_Side(inner), each(complement(inner)).is_valid))
+        side, all_outside = kept[0]
+        refused = list(itertools.filterfalse(side.inside, items))
+        if len(items) - len(refused) >= count:
+            return True
+        # One walk reads them all, and where it refuses them each is asked alone: the ones that
+        # stop leave the count short or not.
+        if all_outside(refused) or len(items) - sum(map(side.outside, refused)) < count:
+            return False
+        raise _StoppedError
 
     return counted
 
@@ -5118,16 +5186,33 @@ def _by_pattern(
     The sets are the one for a key neither named nor matched, one a name, and one a pattern.
     """
 
+    def read(
+        sets: Sequence[Validator[Any]],
+    ) -> tuple[_Side, dict[str, _Side], list[tuple[Callable[[object], bool], _Side]]]:
+        extra, *subs = map(_Side, sets)
+        named = {name: subs[at] for at, name in enumerate(names)}
+        return (
+            extra,
+            named,
+            [(regex.is_valid, subs[at]) for at, regex in enumerate(patterns, len(names))],
+        )
+
+    sides = _read_once(parts, read)
+
     def admits(obj: dict[str, Any]) -> bool:
-        extra, *subs = parts()
-        props = {name: subs[at] for at, name in enumerate(names)}
-        read = [(regex, subs[at]) for at, regex in enumerate(patterns, len(names))]
+        extra, named, matching = sides()
+        stopped = False
         for key, value in obj.items():
-            matched = [sub for regex, sub in read if regex.is_valid(key)]
-            if key in props:
-                matched.append(props[key])
-            if not all(sub.is_valid(value) for sub in matched or [extra]):
-                return False
+            matched = [side for matches, side in matching if matches(key)]
+            if key in named:
+                matched.append(named[key])
+            for side in matched or [extra]:
+                if not side.inside(value):
+                    if side.outside(value):
+                        return False
+                    stopped = True
+        if stopped:
+            raise _StoppedError
         return True
 
     return admits
@@ -5200,12 +5285,8 @@ def _asserts_a_format(c: Compiler, schema: object) -> bool:
 
 def _named(parts: _Sets) -> Callable[[dict[str, Any]], bool]:
     """Return the test of an object every key of which is in the one set given."""
-
-    def admits(obj: dict[str, Any]) -> bool:
-        (names,) = parts()
-        return all(names.is_valid(k) for k in obj)
-
-    return admits
+    side = _read_once(parts, lambda sets: _Side(sets[0]))
+    return lambda obj: side().holds_all(obj)
 
 
 #: The keywords a schema spells its values out with, beside annotations.
@@ -5748,8 +5829,24 @@ def _one_of_by_count(c: Compiler, branches: list[object]) -> Validator[Any]:
 
 
 def _in_one_at_most(parts: _Sets) -> Callable[[Any], bool]:
-    """Return the test of a value in no two of the sets given."""
-    return lambda value: sum(part.is_valid(value) for part in parts()) <= 1
+    """Return the test of a value in no two of the sets given.
+
+    A value outside all of them but one is in no two, whatever that one says of it, so the
+    complements are asked first and nothing is asked twice of a value one branch holds.
+    """
+    sides = _read_once(
+        parts, lambda sets: [(complement(part).is_valid, part.is_valid) for part in sets]
+    )
+
+    def admits(value: object) -> bool:
+        left = [inside for outside, inside in sides() if not outside(value)]
+        if len(left) <= 1:
+            return True
+        if sum(inside(value) for inside in left) > 1:
+            return False
+        raise _StoppedError
+
+    return admits
 
 
 def _not(c: Compiler, s: dict[str, Any]) -> Validator[Any]:

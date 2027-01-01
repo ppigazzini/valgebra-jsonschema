@@ -4892,6 +4892,17 @@ def _item_count(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
     return c.guard("array", _of_length(list[Any], s, "minItems", "maxItems"))
 
 
+def _shorter(s: dict[str, Any], prefix: list[Validator[Any]]) -> list[object]:
+    """Return the arrays shorter than ``prefix``, none where ``minItems`` refuses each of them.
+
+    Where it leaves one, all are written: valgebra refuses an array shorter than every member of
+    a union as ``expected one of: list, list``, and one that only the length refuses by it.
+    """
+    if "minItems" in s and _count(s, "minItems") >= len(prefix):
+        return []
+    return [fixed(prefix[:n]) for n in range(len(prefix))]
+
+
 def _items(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
     """Compile ``prefixItems`` and ``items`` together, as draft 2020-12 couples them.
 
@@ -4905,7 +4916,7 @@ def _items(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
     rest = c.compile(s["items"]) if "items" in s else JSON
     if not prefix:
         return c.guard("array", Validator([rest, ...]))
-    shapes: list[object] = [fixed(prefix[:n]) for n in range(len(prefix))]
+    shapes = _shorter(s, prefix)
     shapes.append(Validator([*prefix, rest, ...]))
     return c.guard("array", union(*shapes))
 
@@ -5970,7 +5981,7 @@ def _items_unevaluated(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
             continue
         prefix = [JSON] * done.prefix
         tail = union(rest, *done.contained)
-        lists: list[object] = [fixed(prefix[:n]) for n in range(len(prefix))]
+        lists = _shorter(s, prefix)
         lists.append(Validator([*prefix, tail, ...]))
         shapes.append(intersection(*conds, union(*lists)))
     return union(*shapes)
@@ -6206,6 +6217,7 @@ _OF_CODE: Mapping[object, frozenset[str]] = {
     "unexpected_match": frozenset({"not"}),
     "too_short": frozenset({"minLength", "minItems", "minProperties"}),
     "too_long": frozenset({"maxLength", "maxItems", "maxProperties"}),
+    "list_length": frozenset({"const", "enum", "minItems"}),
     "string_pattern_mismatch": frozenset({"pattern", "const", "enum", "format"}),
 }
 

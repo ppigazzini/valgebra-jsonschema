@@ -30,6 +30,12 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
 
 - A failure names a `$ref` read by a function, `expected a passing $ref, got 1`, as it names every other
   keyword read by one. In 0.0.22 it says `expected a passing is_valid, got 1`.
+- A `prefixItems` beside a `minItems` no shorter array meets is one list, and no union with the arrays
+  `minItems` refuses. Relating two tuples of 3 numbers, or of 7, takes 76% to 85% fewer instructions than
+  in 0.0.22, and compiling one 28% to 41% fewer. A check takes 9% to 13% fewer, and 23% fewer where an
+  item is refused. An array too short is told once, by its length, with the code `list_length`:
+  `expected list of length at least 3, got [1]`. In 0.0.22 its code is `too_short`, and an item the
+  prefix refuses is told beside it.
 
 ## [0.0.22] - 2026-12-29
 

@@ -7882,6 +7882,19 @@ class TestLocated:
                 [2, 2],
                 {"too_short": "minItems", "too_long": "maxItems"},
             ),
+            (
+                {
+                    "type": "array",
+                    "contains": {"type": "string"},
+                    "prefixItems": [{"type": "integer"}] * 2,
+                    "items": False,
+                    "minItems": 2,
+                },
+                [1],
+                {"list_length": "minItems"},
+            ),
+            ({"minItems": 2, "const": [1, 2]}, [1], {"list_length": "const"}),
+            ({"minItems": 2, "enum": [[1, 2]]}, [1], {"list_length": "enum"}),
             # Unguarded by a `type` the two are one failure, named by the first.
             ({"maxLength": 2, "pattern": "^[a-z]*$"}, "ABC", {"union_error": "maxLength"}),
         ],
@@ -10299,6 +10312,48 @@ def test_a_reference_asked_as_a_predicate_keeps_answers_around_two_tests(kept):
             inside = name == "three"
             assert compiler._deep == deep + 1 + inside
             assert kept.count("a set") == (deep > 1) + inside
+
+
+@pytest.mark.parametrize("least", [0, 1, 2, 3, 3.0, 4])
+@pytest.mark.parametrize(
+    "written",
+    [
+        {"prefixItems": [_INT, _INT, _INT]},
+        {"prefixItems": [_INT, _INT, _INT], "items": {"type": "string"}},
+        {"allOf": [{"prefixItems": [_INT, _INT, _INT]}], "unevaluatedItems": {"type": "string"}},
+    ],
+)
+def test_a_prefix_beside_a_least_length_is_the_set_of_the_two(written, least):
+    """Beside one that refuses each shorter array the prefix is one list, and the set the same."""
+    beside = compile_schema({"type": "array", **written, "minItems": least})
+    apart = compile_schema({"type": "array", "allOf": [written, {"minItems": least}]})
+    lists = [[*items] for n in range(6) for items in itertools.product((1, "a"), repeat=n)]
+    assert [*map(beside.is_valid, lists)] == [*map(apart.is_valid, lists)]
+    assert beside.relation_to(apart) == apart.relation_to(beside) == "subset"
+
+
+@pytest.mark.parametrize("keyword", ["items", "unevaluatedItems"])
+def test_an_array_shorter_than_its_prefix_is_told_by_its_length(keyword):
+    schema = {"type": "array", "prefixItems": [_INT, _INT, _INT], keyword: False}
+
+    def told(least: int) -> list[tuple[object, object]]:
+        compiler = Compiler({**schema, "minItems": least})
+        with pytest.raises(ValidationError) as refused:
+            compiler.compile(compiler.root).validate([1])
+        return [(one["keyword"], one["code"]) for one in compiler.failures(refused.value, [1])]
+
+    assert told(3) == [("minItems", "list_length")]
+    # Two lengths are left of four, and none is told as the one the array lacks.
+    assert told(2) == [("minItems", "too_short")]
+
+
+def test_a_fixed_array_is_one_list():
+    fixed = {"type": "array", "prefixItems": [_INT, _INT], "items": False, "minItems": 2}
+    assert "union" not in repr(compile_schema(fixed))
+    assert "union" in repr(compile_schema({**fixed, "minItems": 1}))
+    left = {**fixed, "unevaluatedItems": False}
+    del left["items"]
+    assert "union([]" not in repr(compile_schema(left))
 
 
 def test_a_set_of_unevaluated_read_again_is_as_many_tests_deep():

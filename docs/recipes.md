@@ -249,13 +249,21 @@ assert sibling.relation_to(nothing) == "subset"
 The closed reading is narrower than the published one, never wider, so a proof over it is a
 proof under the assumption that the server sends no other key, and a result carrying one breaks
 the assumption rather than the schema. Only the root is closed: a record under a property stays
-as written, one a `$ref` reads as the root among them. Where a reference may lead back to the root,
-the closing is written around it, as `{"$ref": …, "unevaluatedProperties": false}` with the
-published schema whole under `$defs`, so a tree's nodes stay open under a closed root. A key the
-root's own `additionalProperties` or `unevaluatedProperties` holds a schema for is evaluated, and
-kept. An older draft's document is upgraded first, and the compiler refuses the closing where it
-refuses `unevaluatedProperties` beside the root's other keywords, an `anyOf` of seven branches
-that each name a key of their own among them.
+as written, one a `$ref` reads as the root among them, and a key the
+root's own `additionalProperties` holds a schema for is evaluated, and kept. A root with an
+`unevaluatedProperties` of its own evaluates every key, so it is given as it is.
+
+Where a reference may lead back to the root, the closing is written around it, as
+`{"$ref": …, "unevaluatedProperties": false}` with the published schema whole under `$defs`, so a
+tree's nodes stay open under a closed root. A tree that declares no `$id` is held there under the
+URI `published.invalid`. Two closed trees stand in one document where one of them declares an
+`$id`, and a tree naming a supplied document by a reference with a `.` or a `..` step, or by a query
+alone, declares one too.
+
+An older draft's document is upgraded first, so a document supplied beside it declares its own
+`$schema`, or is read as draft 2020-12. The compiler refuses the closing where it refuses
+`unevaluatedProperties` beside the root's other keywords, an `anyOf` of seven branches that each
+name a key of their own among them.
 
 ## A number that is finite
 

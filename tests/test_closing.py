@@ -152,7 +152,7 @@ def test_a_value_json_has_no_kind_for_is_left_to_the_compile() -> None:
     assert closed(schema) == {**schema, "unevaluatedProperties": False}
     reading = closed({**schema, "items": {"$ref": "#"}})
     assert isinstance(reading, dict)
-    assert reading["$ref"] == "https://published.invalid/schema"
+    assert reading["$ref"] == "published.invalid"
 
 
 def test_a_document_nested_past_the_bound_is_closed_and_refused_when_it_compiles() -> None:
@@ -179,10 +179,91 @@ def test_a_closing_written_around_the_root_keeps_its_identity_and_its_dialect() 
     for identifier in (7, "", "#t"):
         unnamed = closed({"$id": identifier, "items": {"$ref": "#"}})
         assert isinstance(unnamed, dict)
-        assert unnamed["$ref"] == "https://published.invalid/schema"
+        assert unnamed["$ref"] == "published.invalid"
     other = closed({"$schema": "https://a.test/dialect", "items": {"$ref": "#"}})
     with pytest.raises(Unsupported, match="this dialect is not supported"):
         compile_schema(other)
+
+
+#: A reference to a document beside the schema, in each form RFC 3986 gives a relative one.
+BESIDE = [
+    *("pose.json", "./pose.json", "../pose.json", "defs/pose.json", "a/../pose.json"),
+    *("/pose.json", "//a.test/pose.json", "?v=1", "pose.json#/$defs/Pose", "https://a.test/pose"),
+]
+
+
+@pytest.mark.parametrize("uri", BESIDE)
+def test_a_reference_to_another_document_names_it_in_the_schema_closed(uri: str) -> None:
+    pose = {"properties": {"x": {"type": "number"}}, "required": ["x"]}
+    documents = {uri.partition("#")[0]: {**pose, "$defs": {"Pose": pose}}}
+    schema = {"type": "object", "properties": {"pose": {"$ref": uri}}}
+    # A root with no URI is no target of another document's: nothing is written around it.
+    assert closed(schema) == {**schema, "unevaluatedProperties": False}
+    reading = compile_schema(closed(schema), documents=documents)
+    assert reading.is_valid({"pose": {"x": 1, "other": 1}})
+    assert not reading.is_valid({"pose": {"x": "s"}})
+    assert not reading.is_valid({"pose": {"x": 1}, "other": 1})
+    assert reading.relation_to(compile_schema(schema, documents=documents)) == "subset"
+
+
+@pytest.mark.parametrize("uri", ["pose.json", "defs/pose.json", "/pose.json", "//a.test/pose"])
+def test_a_tree_closed_names_the_documents_its_schema_does(uri: str) -> None:
+    documents = {uri: {"properties": {"x": {"type": "number"}}}}
+    schema = {"properties": {"next": {"$ref": "#"}, "pose": {"$ref": uri}}}
+    reading = compile_schema(closed(schema), documents=documents)
+    assert reading.is_valid({"next": {"pose": {"x": 1}, "other": 1}})
+    assert not reading.is_valid({"next": {"pose": {"x": "s"}}})
+    assert not reading.is_valid({"pose": {"x": 1}, "other": 1})
+
+
+DRAFT_2019 = {"$schema": "https://json-schema.org/draft/2019-09/schema", "$recursiveAnchor": True}
+
+
+@pytest.mark.parametrize(
+    ("root", "node", "up"),
+    [
+        ({"$id": "https://a.test/tree"}, {}, {"$ref": "https://a.test/tree"}),
+        ({"$dynamicAnchor": "node"}, {"$dynamicAnchor": "node"}, {"$dynamicRef": "#node"}),
+        (DRAFT_2019, DRAFT_2019, {"$recursiveRef": "#"}),
+    ],
+    ids=["its URI", "a dynamic anchor", "a recursive anchor"],
+)
+def test_a_root_another_document_leads_back_to_is_closed_at_the_top_alone(root, node, up) -> None:
+    """A root with a URI, or an anchor in the dynamic scope, is read from another document."""
+    documents = {"https://a.test/node": {**node, "properties": {"up": up}}}
+    schema = {**root, "properties": {"next": {"$ref": "https://a.test/node"}, "a": False}}
+    reading = compile_schema(closed(schema), documents=documents)
+    assert reading.is_valid({"next": {"up": {"other": 1}}})
+    assert not reading.is_valid({"next": {"up": {"a": 1}}})
+    assert not reading.is_valid({"next": {}, "other": 1})
+
+
+def test_a_tree_that_declares_no_id_is_held_under_one_uri() -> None:
+    """Two such trees claim it in one document, and a dot segment is resolved against it."""
+    tree = {"properties": {"next": {"$ref": "#"}}}
+    named = {**tree, "$id": "https://a.test/tree"}
+    reading = compile_schema({"properties": {"a": closed(tree), "b": closed(named)}})
+    assert reading.is_valid({"a": {"next": {"c": 1}}, "b": {"next": {"c": 1}}})
+    assert not reading.is_valid({"a": {"c": 1}})
+    assert not reading.is_valid({"b": {"c": 1}})
+    with pytest.raises(Unsupported, match="which two schema objects of one document claim"):
+        compile_schema({"properties": {"a": closed(tree), "b": closed(tree)}})
+    beside = {"properties": {"next": {"$ref": "#"}, "pose": {"$ref": "../pose.json"}}}
+    with pytest.raises(Unsupported, match="names a document this one does not hold"):
+        compile_schema(closed(beside), documents={"../pose.json": {}})
+    beside["$id"] = "https://a.test/tree/all.json"
+    reading = compile_schema(closed(beside), documents={"https://a.test/pose.json": {}})
+    assert not reading.is_valid({"c": 1})
+
+
+def test_a_schema_closed_twice_is_closed_once() -> None:
+    for schema in (DETECTION, INHERITED, *RECURSIVE.values()):
+        once = closed(schema)
+        assert closed(once) == once
+        assert closed(once) is not once
+    # The keyword written by hand closes the root its references read, as its author states it.
+    by_hand = {"properties": {"next": {"$ref": "#"}}, "unevaluatedProperties": False}
+    assert closed(by_hand) == by_hand
 
 
 def test_an_older_draft_is_upgraded_before_it_is_closed() -> None:

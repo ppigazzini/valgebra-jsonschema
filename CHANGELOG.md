@@ -25,6 +25,11 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   `unevaluatedItems` of `false` that refuses a key or an item no schema around it reads, whatever else
   the value fails. In 0.0.22 they name it where the value fails nothing else: of `{"a": "s", "x": 2}`,
   with an integer `a` and an `x` no schema reads, the failure at `x` gains no `keyword`.
+- `closed` gives a schema that compiles where a relative `$ref` names a supplied document, and where the
+  schema is closed already. In 0.0.22 `{"properties": {"pose": {"$ref": "pose.json"}}}` read closed is
+  refused, `$ref 'pose.json' names a document this one does not hold`, since the closing holds it under
+  an absolute URI the reference is resolved against. So is a tree closed twice, whose two closings claim
+  one URI.
 
 ### Changed
 
@@ -36,6 +41,10 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   item is refused. An array too short is told once, by its length, with the code `list_length`:
   `expected list of length at least 3, got [1]`. In 0.0.22 its code is `too_short`, and an item the
   prefix refuses is told beside it.
+- `closed` gives a schema with an `unevaluatedProperties` of its own as it is, since that keyword
+  evaluates every key, and writes no closing around one whose references name parts of it or other
+  documents. On an object of one key the two closed compile in 53% and 29% fewer instructions than in
+  0.0.22.
 
 ## [0.0.22] - 2026-12-29
 

@@ -7810,6 +7810,21 @@ class TestNodeBudget:
         assert not validator.is_valid(49_999)
 
 
+def _tagged(constant: str | None = None, **asked: object) -> dict[str, Any]:
+    """Return an object whose key ``on`` holds the constant given, or what the keywords ask."""
+    tag = asked if constant is None else {**asked, "const": constant}
+    return {"type": "object", "properties": {"on": tag}, "required": ["on"]}
+
+
+#: What a property named ``anyOf`` asks by two keywords, of two lists of constants.
+_ANY_OF = {"allOf": [{"const": "a"}], "$ref": "#/$defs/ab"}
+
+
+def _named_any_of(other: dict[str, object]) -> dict[str, Any]:
+    """Return an object with a property named ``anyOf``, and another."""
+    return {"type": "object", "properties": {"anyOf": _ANY_OF, "n": other}}
+
+
 class TestLocated:
     """A failure names the keyword that made it, as JSON Schema's output names an error."""
 
@@ -7857,6 +7872,26 @@ class TestLocated:
             (named["path"], named.get("keyword"), named.get("keywordLocation"))
             for named in (compiler.located(failure, value) for failure in refused.value.errors)
         ]
+
+    def test_a_failure_in_the_schema_s_words_is_of_the_branch_that_made_it(self):
+        """`reworded` names a pattern as the schema does, and both names tell one failure."""
+        branches = [
+            {
+                "type": "object",
+                "properties": {"k": {"type": "string", "pattern": pattern}, other: _INT},
+                "required": ["k", other],
+            }
+            for pattern, other in (("^[a-f]{2}$", "n"), ("^[0-9]{3}$", "m"))
+        ]
+        compiler, value = Compiler({"oneOf": branches}), {"k": "zz", "m": 1}
+        with pytest.raises(ValidationError) as refused:
+            compiler.compile(compiler.root).validate(value)
+        (made,) = refused.value.errors
+        told = compiler.reworded(made)
+        assert told["expected"] != made["expected"]
+        where = "/oneOf/1/properties/k/pattern"
+        for one in (made, told):
+            assert compiler.located(one, value)["keywordLocation"] == where
 
     @pytest.mark.parametrize(
         ("schema", "value", "named"),
@@ -8710,6 +8745,171 @@ class TestLocated:
         assert compiler.keywords_failed({"n": 1}, ("n",)) == nulls
         assert compiler.keywords_failed({"type": "b", "n": 1}, ("n",)) == nulls[1:]
 
+    @pytest.mark.parametrize(
+        ("schema", "value", "union"),
+        [
+            ({"oneOf": [_tagged("a"), _tagged("b")]}, {"on": "x"}, "/oneOf"),
+            ({"anyOf": [_tagged("a"), _tagged("b"), _tagged("c")]}, {"on": "x"}, "/anyOf"),
+            # A tag listed by an `enum`, beside a `type` that refuses it first, or of another kind.
+            ({"oneOf": [_tagged(enum=["a", "b"]), _tagged("b")]}, {"on": "x"}, "/oneOf"),
+            (
+                {"oneOf": [_tagged("a", type="string"), _tagged("b", type="string")]},
+                {"on": 7},
+                "/oneOf",
+            ),
+            # A tag listed by the words of a `pattern`.
+            (
+                {"oneOf": [_tagged(type="string", pattern="^(a|b)$"), _tagged("c")]},
+                {"on": "x"},
+                "/oneOf",
+            ),
+            # Below a path, under a reference, in an `allOf` and in a union of unions.
+            (
+                {"items": {"properties": {"e": {"oneOf": [_tagged("a"), _tagged("b")]}}}},
+                [{"e": {"on": "x"}}],
+                "/items/properties/e/oneOf",
+            ),
+            (
+                {"oneOf": [{"$ref": "#/$defs/A"}, _tagged("b")], "$defs": {"A": _tagged("a")}},
+                {"on": "x"},
+                "/oneOf",
+            ),
+            ({"oneOf": [{"allOf": [_tagged("a")]}, _tagged("b")]}, {"on": "x"}, "/oneOf"),
+            (
+                {"oneOf": [{"anyOf": [_tagged("a"), _tagged("b")]}, _tagged("c")]},
+                {"on": "x"},
+                "/oneOf",
+            ),
+            (
+                {"properties": {"on": {"oneOf": [{"const": "a"}, {"const": "b"}]}}},
+                {"on": "x"},
+                "/properties/on/oneOf",
+            ),
+        ],
+    )
+    def test_a_tag_of_no_branch_is_located_at_the_union(self, schema, value, union):
+        """Each branch asks for one tag and the union for any, so its own keyword refuses it."""
+        compiler, failure = _failed(schema, value)
+        told = compiler.located(failure, value)
+        assert (told["keyword"], told["keywordLocation"]) == (union.rpartition("/")[2], union)
+
+    @pytest.mark.parametrize(
+        ("schema", "value", "location"),
+        [
+            # The one branch left by the report, and what every branch asks alike.
+            (
+                {"oneOf": [_tagged("a"), _tagged(type="integer")]},
+                {"on": "x"},
+                "/oneOf/1/properties/on/type",
+            ),
+            (
+                {"oneOf": [_tagged("a"), {**_tagged("a"), "required": ["on", "at"]}]},
+                {"on": "x"},
+                "/oneOf/0/properties/on/const",
+            ),
+            (
+                {"anyOf": [_tagged("a"), {**_tagged(enum=["a"]), "required": ["on", "at"]}]},
+                {"on": "x"},
+                "/anyOf/0/properties/on/const",
+            ),
+            # A union no `type` confines to objects is reported by its first branch alone.
+            (
+                {"oneOf": [{"properties": {"on": {"const": one}}} for one in "ab"]},
+                {"on": "x"},
+                "/oneOf/0/properties/on/const",
+            ),
+            # Two tags that disagree, whose value the other branches' constants hold.
+            (
+                {
+                    "oneOf": [
+                        {"type": "object", "properties": {"on": {"const": on}, "k": {"const": k}}}
+                        for on, k in (("a", 1), ("b", 2), ("c", 2))
+                    ]
+                },
+                {"on": "a", "k": 2},
+                "/oneOf/0/properties/k/const",
+            ),
+            # The constants of the whole object, which list no tag of it.
+            (
+                {"oneOf": [{"const": {"on": "a"}}, {"const": {"on": "b"}}]},
+                {"on": "x"},
+                "/oneOf/0/const",
+            ),
+            # The tag's own schema, which lists every tag the union below it does.
+            (
+                {"properties": {"on": {"enum": ["a", "b"], "anyOf": [{"const": c} for c in "ab"]}}},
+                {"on": "x"},
+                "/properties/on/enum",
+            ),
+            # No union: an `allOf`, a property named as one, whatever stands below it.
+            (
+                {"properties": {"on": {"allOf": [{"const": "a"}, {"const": "b"}]}}},
+                {"on": "x"},
+                "/properties/on/allOf/0/const",
+            ),
+            (
+                {
+                    "$defs": {"ab": {"enum": ["a", "b"]}},
+                    "oneOf": [_named_any_of({"const": 1}), _named_any_of({"const": 2})],
+                },
+                {"anyOf": "x"},
+                "/oneOf/0/properties/anyOf/allOf/0/const",
+            ),
+            (
+                {
+                    "$defs": {"t": {"allOf": [{"const": "a"}, {"enum": ["a", "b"]}]}},
+                    "oneOf": [
+                        {**_tagged(**{"$ref": "#/$defs/t"}), "maxProperties": n} for n in (1, 2)
+                    ],
+                },
+                {"on": "x"},
+                "/oneOf/0/properties/on/$ref/allOf/0/const",
+            ),
+            # An `allOf` inside the one branch that is told.
+            (
+                {
+                    "anyOf": [
+                        {"properties": {"on": {"allOf": [{"const": "a"}, {"enum": ["a", "b"]}]}}},
+                        {"type": "null"},
+                    ]
+                },
+                {"on": "x"},
+                "/anyOf/0/properties/on/allOf/0/const",
+            ),
+        ],
+    )
+    def test_a_constant_of_one_branch_is_located_in_it(self, schema, value, location):
+        compiler, failure = _failed(schema, value)
+        told = compiler.located(failure, value)
+        assert told["keywordLocation"] == location
+
+    def test_a_constant_that_holds_the_value_is_of_no_union_that_refuses_it(self):
+        """The other branch fails elsewhere, so what refuses the value is one constant, `"a"`."""
+        both = {"allOf": [{"const": "a"}, {"const": "b"}]}
+        long = {"type": "string", "minLength": 2}
+        asked = ((long, {"type": "integer"}), ({"const": "c"}, both), (long, {"const": "a"}))
+        branches = [
+            {"type": "object", "properties": {"q": q, "p": p}, "required": ["q"]} for q, p in asked
+        ]
+        schema, value = {"anyOf": branches}, {"p": "b"}
+        compiler = Compiler(schema)
+        with pytest.raises(ValidationError) as refused:
+            compiler.compile(schema).validate(value)
+        told = {one["path"]: one for one in compiler.failures(refused.value, value)}
+        assert told[("p",)]["keywordLocation"] == "/anyOf/1/properties/p/allOf/0/const"
+
+    def test_a_tag_of_no_branch_is_worded_by_its_tags(self):
+        schema = {"$id": "https://a.test/u", "anyOf": [_tagged("a"), _tagged("b")]}
+        value = {"on": "x"}
+        compiler, failure = _failed(schema, value)
+        told = compiler.located(failure, value)
+        assert told["absoluteKeywordLocation"] == "https://a.test/u#/anyOf"
+        assert compiler.at("/anyOf") is schema
+        assert admitted({"anyOf": schema["anyOf"]}) is None
+        assert compiler.reworded(told)["expected"] == "one of: the literal 'a', the literal 'b'"
+        # One object among other kinds is told from them by its kind.
+        assert admitted({"anyOf": [_tagged("a"), {"type": "null"}]}) == ["an object", "null"]
+
     def test_a_tag_is_what_an_object_and_its_branches_list_for_it(self):
         # `b` is listed beside a union whose branches list `a` and `c` alone.
         kind = {"properties": {"kind": {"enum": ["a", "b", "c"]}, "n": {"type": "null"}}}
@@ -8877,6 +9077,9 @@ class TestLocated:
             assert compiler.located(compiler.reworded(failure), value)["keywordLocation"] == (
                 f"/anyOf/{at}/properties/a/type"
             )
+            # One a caller kept without the set it names is told by its path and its code.
+            bare = {key: held for key, held in failure.items() if key != "expected"}
+            assert compiler.located(bare, value)["keyword"] == "type"
 
     @pytest.mark.parametrize(
         ("schema", "value", "said"),

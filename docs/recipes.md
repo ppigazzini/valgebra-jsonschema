@@ -412,8 +412,10 @@ and a missing key is named by the `required` asking for it. A key or an item no 
 by the `unevaluatedProperties` or the `unevaluatedItems` that is `false`, whatever else the value
 fails. A failure of a union is located in the
 branch it is of: the one whose `const` or `enum` holds the value's tag, and where no key is a tag
-the one that makes that failure when it is checked alone. A branch of an `anyOf` that holds, an
-`if` and the side it does not pick name nothing, and a failure no keyword made gains neither
+the one that makes that failure when it is checked alone. In a union of objects, by a `type` beside it
+or in each branch, a tag that is no branch's is located at the union, as `/oneOf`, and `reworded`
+lists the tags in its `expected`: `one of: the literal 'device', the literal 'server'`. A branch of an
+`anyOf` that holds, an `if` and the side it does not pick name nothing, and a failure no keyword made gains neither
 key. `Compiler(schema).at(location)` returns the schema object the location's keyword sits in,
 each `$ref` on the way followed as evaluation followed it, which a plain pointer walk cannot do:
 `/properties/pos/$ref/maximum` gives the object under `$defs` holding the `maximum`. Where that
@@ -421,7 +423,8 @@ object's resource declares an absolute `$id`, `located` adds `absoluteKeywordLoc
 and a fragment, as `https://example.com/joint#/maximum`. `admitted(schema)` words what that
 object admits, one phrase for each value or branch, from `constants`, `branches`, `interval` and
 `length`: `['"mug"', '"bottle"', '"box"']`, `['a number from 0.2 to 0.6']`, `['a string of 1 to
-300 characters']`, and `None` for a schema those readers do not read. Joining the phrases, `or`
+300 characters']`, and `None` for a schema those readers do not read, a union of several objects among
+them. Joining the phrases, `or`
 between them or `one of` before them, is the caller's.
 
 **Read a whole refusal with `failures`,** where the schema holds an `if` or a union. A set holds no

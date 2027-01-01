@@ -47,6 +47,12 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   item is refused. An array too short is told once, by its length, with the code `list_length`:
   `expected list of length at least 3, got [1]`. In 0.0.22 its code is `too_short`, and an item the
   prefix refuses is told beside it.
+- `Compiler.located` and `failures` locate a tag no branch of a union lists at the union. Of
+  `{"on": "x"}`, refused by a `oneOf` of two records whose `on` is `"server"` and `"device"`, the
+  `keywordLocation` is `/oneOf`, where in 0.0.22 it is `/oneOf/0/properties/on/const`, whose object asks
+  for `"server"` alone. Telling such a failure takes 2% to 4% more instructions, one of a
+  `oneOf` read by a function 5% to 8%, and one of a union no tag tells 2% to 3% fewer.
+  `admitted` answers `None` for a union of several objects, and in 0.0.22 `an object` for each.
 - `closed` gives a schema with an `unevaluatedProperties` of its own as it is, since that keyword
   evaluates every key, and writes no closing around one whose references name parts of it or other
   documents. On an object of one key the two closed compile in 53% and 29% fewer instructions than in

@@ -517,7 +517,7 @@ _Tags: TypeAlias = dict[str, dict[object, list[tuple[int, object]]]]
 class _Asked:
     """The failures a walk of the schemas around one of them is asked about, and what it read."""
 
-    __slots__ = ("entered", "failures", "named", "path", "sites", "told", "whole")
+    __slots__ = ("entered", "failures", "named", "path", "several", "sites", "told", "whole")
 
     #: The path of the failure asked about, from the root of the instance.
     path: tuple[object, ...]
@@ -534,6 +534,8 @@ class _Asked:
         #: The branches each union read is told by, by its object, its keyword, its base and the
         #: path of its value.
         self.told: dict[tuple[int, str, str, tuple[object, ...]], Sequence[tuple[int, object]]] = {}
+        #: Whether one of them is told by several.
+        self.several = False
 
 
 class _Absent:
@@ -1746,17 +1748,15 @@ class Compiler:
         """
         out: dict[str, object] = {**failure}
         expected = out.get("expected")
-        if not isinstance(expected, str):
-            return out
-        named = expected
-        if "a string matching " in expected:
-            named = self._patterns_worded(expected)
-        if self.assert_format:
-            named = _formats_worded(named)
-        if named == expected:
-            return out
-        _expecting(out, named)
+        if isinstance(expected, str) and (named := self._worded(expected)) != expected:
+            _expecting(out, named)
         return out
+
+    def _worded(self, expected: str) -> str:
+        """Return the set a failure names in the schema's words, as `reworded` puts it."""
+        if "a string matching " in expected:
+            expected = self._patterns_worded(expected)
+        return _formats_worded(expected) if self.assert_format else expected
 
     def _patterns_worded(self, expected: str) -> str:
         """Return the set a failure names, each pattern this compiler wrote in the schema's text."""
@@ -3278,8 +3278,10 @@ class Compiler:
         that refuses the list first.
 
         A failure of a union is located in the branch that makes it when checked alone, the first
-        of them where several do. `failures` reads a whole refusal, which tells those apart and
-        tells a conditional by the side it picks.
+        of them where several do. Where branches list different constants for the value it is on
+        and none holds it, a tag of no branch, it is located at the union, as ``/oneOf``: no one
+        branch's constants are all it asks. `failures` reads a whole refusal, which tells the
+        branches apart and tells a conditional by the side it picks.
         """
         out = dict(failure)
         if failure.get("code") in _NO_KEYWORD:
@@ -3287,7 +3289,8 @@ class Compiler:
         path = failure.get("path")
         steps = path if isinstance(path, tuple) else ()
         asked = _Asked((failure,))
-        return self._keyworded(out, steps, self._sites(instance, steps, asked))
+        self._sites(instance, steps, asked)
+        return self._keyworded(out, steps, asked)
 
     def failures(
         self, error: ValidationError, instance: object, *, limit: int | None = None
@@ -3325,7 +3328,7 @@ class Compiler:
                 out.setdefault(named, dict(failure))
                 continue
             sites = self._sites(instance, path, asked)
-            one = self._keyworded(dict(failure), path, sites)
+            one = self._keyworded(dict(failure), path, asked)
             sides = [*self._sides(sites, one.get("keywordLocation"), within)]
             if not sides:
                 out.setdefault(named, one)
@@ -3364,9 +3367,10 @@ class Compiler:
         self,
         failure: dict[str, object],
         steps: tuple[object, ...],
-        sites: Sequence[tuple[_Site, int]],
+        asked: _Asked,
     ) -> dict[str, object]:
-        """Return a failure with the keyword of ``sites`` that made it, as `located` does."""
+        """Return a failure with the keyword of ``asked.sites`` that made it, as `located` does."""
+        sites = asked.sites
         # Two keywords that fail at one place make a failure each, told by its code, so the ones
         # that make this code are asked first, and the rest where none of them refuses.
         made = next(self._refusing(sites, _OF_CODE.get(failure.get("code"))), None)
@@ -3374,6 +3378,8 @@ class Compiler:
             made = next(itertools.chain(self._refusing(sites), self._missing(sites, steps)), None)
         if made is None:
             made = next(iter(self._refusing_around(sites)), None)
+        if made and asked.several:
+            made = self._of_no_branch(sites) or made
         if made is not None:
             failure["keyword"], failure["keywordLocation"] = made
             if made[0] == "uniqueItems":
@@ -3383,6 +3389,32 @@ class Compiler:
             if walked[1] is not None:
                 failure["absoluteKeywordLocation"] = walked[1]
         return failure
+
+    def _of_no_branch(self, sites: Sequence[tuple[_Site, int]]) -> tuple[str, str] | None:
+        """Return the union several branches of which list constants for a value none holds.
+
+        None where the ones that refuse it list the same, so each asks what the union does, or
+        stand in no union. A location goes through a union by its keyword and a branch's number,
+        and through a property of that name by the name and a keyword.
+        """
+        refusing: list[list[str]] = []
+        asked: set[frozenset[object]] = set()
+        for site, left in sites:
+            if left or not isinstance(site.node, dict):
+                continue
+            if (listed := _spelled_out(site.node)) is not None:
+                values = frozenset(map(json_key, listed))
+                if json_key(site.value) not in values:
+                    refusing.append(site.where.split("/"))
+                    asked.add(values)
+        if len(asked) > 1:
+            for at, steps in enumerate(zip(*refusing, strict=False)):
+                if len({*steps}) > 1:
+                    keyword, branch = refusing[0][at - 1 : at + 1]
+                    if keyword in ("anyOf", "oneOf") and branch.isdecimal():
+                        return keyword, "/".join(refusing[0][:at])
+                    return None
+        return None
 
     def at(self, location: str) -> object:
         """Return the schema object holding the keyword a location along the evaluation path names.
@@ -3636,7 +3668,7 @@ class Compiler:
         known = (id(node), keyword, base, at)
         if known in asked.told:
             return asked.told[known]
-        tagged = isinstance(value, _MAPPINGS)
+        tagged = type(value) not in _LEAVES and isinstance(value, _MAPPINGS)
         branches = self._tagged(site, keyword, value, path) if tagged else None
         alone = branches is not None
         if branches is None:
@@ -3662,6 +3694,8 @@ class Compiler:
             if most[0]:
                 branches = [*itertools.compress(branches, (count == most for count in made))]
         asked.told[known] = branches
+        if branches[1:]:
+            asked.several = True
         return branches
 
     def _are_kept(
@@ -3775,7 +3809,8 @@ class Compiler:
 
     def _named(self, failure: Mapping[str, Any]) -> _Failed:
         """Return what tells a failure of a value from another: its path and the set it names."""
-        return failure["path"], self.reworded(failure).get("expected")
+        expected = failure.get("expected")
+        return failure["path"], self._worded(expected) if isinstance(expected, str) else expected
 
     def _part(self, key: tuple[int, str, str], schema: object) -> Validator[Any] | None:
         """Compile a part of a schema object, and keep its set, or None where it is refused.
@@ -6754,7 +6789,8 @@ def admitted(schema: object) -> list[str] | None:
     string of 1 to 300 characters matching ^[a-z]+$``. An object, or a kind with nothing
     beside it, is its kind: a record's fields are worded where one of them fails, and an
     array's items where an item does. Any other schema, a reference among them, is ``None``:
-    `Compiler.at` gives the object a failing keyword sits in, its references followed. How the
+    `Compiler.at` gives the object a failing keyword sits in, its references followed. So is a
+    union of several objects, which their kind does not tell apart. How the
     phrases are joined, ``"mug", "bottle" or "box"`` or ``one of "mug", "bottle", "box"``, is
     the caller's. A ``format`` asserts only where a compiler is asked to read it so, which a
     schema alone does not say, so a schema holding one is ``None`` too.
@@ -6772,7 +6808,8 @@ def admitted(schema: object) -> list[str] | None:
             if words is None:
                 return None
             phrases += words
-        return phrases
+        # A record's own phrase tells it from no other record.
+        return None if phrases.count(_KIND_WORDS["object"]) > 1 else phrases
     phrase = _kind_words(schema)
     return None if phrase is None else [phrase]
 

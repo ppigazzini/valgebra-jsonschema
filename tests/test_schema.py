@@ -3498,7 +3498,7 @@ def test_a_container_valgebra_refuses_is_refused_as_past_its_limit(monkeypatch):
         monkeypatch.setitem(schema_module._CONTAINING, "array", row)
         compiler = _inside(schema)
         with pytest.raises(Unsupported, match=words):
-            compiler._at_once(schema)
+            compiler.compile(schema)
         reader.assert_called_once_with(compiler, schema)
         assert compiler._typed == []
 

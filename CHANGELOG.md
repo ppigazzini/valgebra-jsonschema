@@ -19,6 +19,12 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   objects, and a `oneOf` read by a function 43% more of a value two branches hold. Where one branch
   holds it that check takes 11% to 17% fewer, and one of `patternProperties` 36% fewer.
 
+### Added
+
+- `Unsupported.location` is where the schema object a refusal is of stands: a JSON Pointer from the root
+  of the document compiled, or the URI of a supplied one, a `#` and the pointer there. Finding it takes
+  3% to 17% more instructions of a refused compile of twelve properties, and none of one that compiles.
+
 ### Fixed
 
 - `Compiler.located`, `failures` and `keywords_failed` name the `unevaluatedProperties` or the

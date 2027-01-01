@@ -9,7 +9,15 @@ from __future__ import annotations
 
 
 class Unsupported(ValueError):  # noqa: N818 - the name is the sentence a caller reads
-    """A schema uses a keyword or form this compiler does not translate."""
+    """A schema uses a keyword or form this compiler does not translate.
+
+    ``location`` is where the schema object that holds it stands: a JSON Pointer (RFC 6901) from
+    the root of the document compiled, the empty pointer the root itself, or in a document the
+    caller supplied its URI, a ``#`` and the pointer there. It is None where the refusal is of no
+    schema object, as of a location that names nothing.
+    """
+
+    location: str | None = None
 
 
 class UnsupportedDialect(Unsupported):

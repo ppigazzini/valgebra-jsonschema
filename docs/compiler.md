@@ -469,6 +469,28 @@ a draft other than 2020-12, 2019-09, 07, 06 and 04 or a meta-schema read [as abo
 in a document or in a resource inside a draft 2020-12 one, a draft 2019-09 `$recursiveAnchor: true` on a
 schema object starting no resource where the root of one sets it too, and a property name holding a lone surrogate.
 
+Its `location` is where the schema object that holds the keyword stands, a JSON Pointer (RFC 6901)
+from the root of the document, or from the root of a supplied one after its URI and a `#`:
+
+```python
+from valgebra_jsonschema import Unsupported, compile_schema
+
+arm = {f"joint_{n}": {"type": "number", "minimum": 0} for n in range(7)}
+arm["joint_5"]["minimum"] = "0"
+where = None
+try:
+    compile_schema({"type": "object", "properties": arm})
+except Unsupported as refusal:
+    assert str(refusal) == "keyword 'minimum' holds '0', as no schema may"
+    where = refusal.location
+assert where == "/properties/joint_5"
+```
+
+A keyword of a schema that a reference names stands in that schema, and a reference that names nothing
+stands where it is written. Of an older draft's document the place is one in the document `upgrade`
+returns, where the list under `items` is `prefixItems`. `location` is None where the refusal is of no
+schema object of the document, as of one nested past 256 arrays and objects.
+
 A keyword the document's draft does not define is an annotation, as draft 2020-12 says, and
 `ignored_keywords(schema)` lists each one with its location, the JSON Pointer (RFC 6901) from the
 document's root to the keyword. It reads the document as its author wrote it, in the draft its

@@ -678,6 +678,16 @@ def _asked_once(test: Callable[[Any], bool]) -> Callable[[Any], bool]:
     return asked
 
 
+def _standing_last(read: Sequence[tuple[object, int | None, object]]) -> str:
+    """Return the JSON Pointer of the last entry of `Compiler._standing`'s list, from its root."""
+    _, around, step = read[-1]
+    steps = [step]
+    while around is not None:
+        _, around, above = read[around]
+        steps.append(above)
+    return "/".join([str(steps.pop()), *(_escaped(str(one)) for one in steps[::-1])])
+
+
 class _Side:
     """The two questions of one set: whether a value is inside it, and whether it is outside.
 
@@ -1777,25 +1787,28 @@ class Compiler:
         embedded resource reads that resource's ``$defs``, not the root's. Any other object
         reads from the root's base.
         """
-        # Most schemas are objects, asked first.
-        if isinstance(schema, dict):
-            if (built := self._at_once(schema)) is not None:
-                return built
-        elif schema is True:
-            return JSON
-        # A compile under way reads its subschemas under its own bases, and this frame is one
-        # of each level a deep schema nests: only a call starting one asks where it sits, and a
-        # schema object inside one asks nothing `_parts` answers.
-        if len(self._bases) == 1:
-            parts, met = self._placed_parts(schema)
-        elif isinstance(schema, dict) and schema is not self.root:
-            parts, met = self._compile_object(schema, among)
-        else:
-            parts, met = self._parts(schema)
         try:
+            # Most schemas are objects, asked first.
+            if isinstance(schema, dict):
+                if (built := self._at_once(schema)) is not None:
+                    return built
+            elif schema is True:
+                return JSON
+            # A compile under way reads its subschemas under its own bases, and this frame is one
+            # of each level a deep schema nests: only a call starting one asks where it sits, and
+            # a schema object inside one asks nothing `_parts` answers.
+            if len(self._bases) == 1:
+                parts, met = self._placed_parts(schema)
+            elif isinstance(schema, dict) and schema is not self.root:
+                parts, met = self._compile_object(schema, among)
+            else:
+                parts, met = self._parts(schema)
             return _whole(parts, met=met)
+        except Unsupported as refused:
+            self.place(refused, schema)
+            raise
         except ValueError as exc:
-            raise _past_valgebras_limit(exc) from exc
+            raise self.place(_past_valgebras_limit(exc), schema) from exc
 
     def compile_body(self, schema: object, among: frozenset[str] | None = None) -> Validator[Any]:
         """Return a set that agrees with ``schema``'s on every JSON value, to complement.
@@ -1807,14 +1820,17 @@ class Compiler:
         object of the document is read under its base URI, as `compile` reads one, and
         ``among`` is `compile`'s.
         """
-        if len(self._bases) > 1:
-            parts, _ = self._parts(schema, among)
-        else:
-            parts, _ = self._placed_parts(schema)
         try:
+            if len(self._bases) > 1:
+                parts, _ = self._parts(schema, among)
+            else:
+                parts, _ = self._placed_parts(schema)
             return _body(parts)
+        except Unsupported as refused:
+            self.place(refused, schema)
+            raise
         except ValueError as exc:
-            raise _past_valgebras_limit(exc) from exc
+            raise self.place(_past_valgebras_limit(exc), schema) from exc
 
     def compile_with_body(
         self, schema: object, among: frozenset[str] | None = None
@@ -1826,18 +1842,21 @@ class Compiler:
         document is read under its base URI, as `compile` reads one, and ``among`` is
         `compile`'s.
         """
-        if isinstance(schema, dict) and (built := self._at_once(schema)) is not None:
-            return built, built
-        if len(self._bases) > 1:
-            parts, met = self._parts(schema, among)
-        else:
-            parts, met = self._placed_parts(schema)
         try:
+            if isinstance(schema, dict) and (built := self._at_once(schema)) is not None:
+                return built, built
+            if len(self._bases) > 1:
+                parts, met = self._parts(schema, among)
+            else:
+                parts, met = self._placed_parts(schema)
             whole = _whole(parts, met=met)
             # With no universe to meet, the two are one meet, built once.
             return whole, _body(parts) if met or not parts else whole
+        except Unsupported as refused:
+            self.place(refused, schema)
+            raise
         except ValueError as exc:
-            raise _past_valgebras_limit(exc) from exc
+            raise self.place(_past_valgebras_limit(exc), schema) from exc
 
     def _at_once(self, schema: dict[Any, Any]) -> Validator[Any] | None:
         """Return the set of a schema object of one ``type`` or one ``$ref``, or None for another.
@@ -1914,10 +1933,6 @@ class Compiler:
                     # Neither set is the larger, and `_keywords` takes them as they are written.
                     return None
                 built = intersection(built, counter(self, schema))
-        except Unsupported:
-            raise
-        except ValueError as exc:
-            raise _past_valgebras_limit(exc) from exc
         finally:
             self._typed.pop()
         self.compiled += 1
@@ -1968,11 +1983,55 @@ class Compiler:
                 raise
             self._keep_the_dynamic_scope()
             return self._parts(schema)
-        except Unsupported:
-            raise
-        except ValueError as exc:
-            # An `$id` that is no URI, read before any keyword is.
-            raise _past_valgebras_limit(exc) from exc
+
+    def place(self, refused: Unsupported, schema: object) -> Unsupported:
+        """Return ``refused``, telling where the schema object it refuses stands.
+
+        The object is the innermost one being compiled, whose own refusal is placed first. The
+        caller raises it: raised here, this frame and the exception would hold each other until
+        the garbage collector ran.
+        """
+        if refused.location is None:
+            refused.location = self._standing(schema)
+        return refused
+
+    def _standing(self, schema: object) -> str | None:
+        """Return the JSON Pointer of ``schema`` from its document's root, or None for no place.
+
+        It follows the URI and a ``#`` in a document the caller supplied. An object held at two
+        places stands at the shallowest, and an object built of two others at none.
+        """
+        named = self._held_open.named
+        roots = [(self.root, "")]
+        roots += [
+            (held[0], f"{uri}#")
+            for uri in (key.partition("#")[0] for key in self.documents)
+            if (held := self._resources.get(uri)) is not None
+        ]
+        for node, place in roots:
+            if node is schema:
+                return place
+        # Each array and object, the one that holds it, and the step to it from there.
+        read: list[tuple[object, int | None, object]] = [(node, None, at) for node, at in roots]
+        # The list grows as it is read, the places one step further behind every nearer one, and
+        # the object is told as it is reached, before what stands beside it is opened.
+        for at, (node, around, step) in enumerate(read):
+            if isinstance(node, dict):
+                inside: Iterable[tuple[object, object]] = node.items()
+            elif isinstance(node, list) and not _LEAVES.issuperset(map(type, node)):
+                inside = enumerate(node)
+            else:
+                continue
+            for key, held in inside:
+                if type(held) not in _LEAVES:
+                    read.append((held, at, key))
+                    if held is schema:
+                        return _standing_last(read)
+            if named and id(node) in named:
+                read.append((named[id(node)][1], around, step))
+                if read[-1][0] is schema:
+                    return _standing_last(read)
+        return None
 
     def _read_root(self) -> None:
         """Refuse a document this compiler does not read, and record one it does.
@@ -2052,10 +2111,6 @@ class Compiler:
             self._scope.append(self._entering(base))
         try:
             self._keywords(schema, read, parts)
-        except Unsupported:
-            raise
-        except ValueError as exc:
-            raise _past_valgebras_limit(exc) from exc
         finally:
             self._typed.pop()
             self._bases.pop()
@@ -2151,18 +2206,21 @@ class Compiler:
         schema applying it is met with the universe, once for every one it applies, since a
         meet with the universe distributes over their union (`escape`).
         """
-        if isinstance(schema, dict) and (built := self._at_once(schema)) is not None:
-            if built is not JSON:
-                return built
-            self.escape()
-            return anything
-        parts, met = self._parts(schema, self.confined)
-        if met or not parts:
-            self.escape()
         try:
+            if isinstance(schema, dict) and (built := self._at_once(schema)) is not None:
+                if built is not JSON:
+                    return built
+                self.escape()
+                return anything
+            parts, met = self._parts(schema, self.confined)
+            if met or not parts:
+                self.escape()
             return _body(parts)
+        except Unsupported as refused:
+            self.place(refused, schema)
+            raise
         except ValueError as exc:
-            raise _past_valgebras_limit(exc) from exc
+            raise self.place(_past_valgebras_limit(exc), schema) from exc
 
     def named(
         self, props: Mapping[str, object], required: Collection[str]
@@ -2773,7 +2831,14 @@ class Compiler:
             # A subschema is read here before it is compiled, so what no schema may hold is
             # refused here too: by a clause, which costs nothing where nothing is raised, and
             # not by a check of each keyword, which costs 0.5% of a compile.
-            _checked(schema)
+            try:
+                _checked(schema)
+            except Unsupported as refused:
+                self.place(refused, schema)
+                raise
+            raise
+        except Unsupported as refused:
+            self.place(refused, schema)
             raise
         else:
             return done, choices
@@ -5293,7 +5358,11 @@ def _property_names(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
     if (names := constants(schema)) is not None:
         keyed = _listed(names)
     elif isinstance(schema, dict) and set(schema) <= _NAMES:
-        keyed = _words(c, schema) if schema.get("type") in (None, "string") else None
+        try:
+            keyed = _words(c, schema) if schema.get("type") in (None, "string") else None
+        except Unsupported as refused:
+            c.place(refused, schema)
+            raise
     if keyed is not None and not _asserts_a_format(c, schema) and c.by_clauses:
         return c.guard("object", Validator(keyed))
     c.opaque.add("propertyNames")

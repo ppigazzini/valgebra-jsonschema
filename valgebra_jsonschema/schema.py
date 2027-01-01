@@ -877,7 +877,7 @@ _REFERENCE_ALONE = _KIND_ALONE - {"type"} | {"$ref"}
 
 #: A pattern matching one word and no more, or one of several: no character of it but the
 #: anchors, the group and the bars means anything but itself.
-_WORDS = re.compile(r"\^(?:([\w @:/-]+)|\((?:\?:)?([\w @:/|-]+)\))\$")
+_WORDS = r"\^(?:([\w @:/-]+)|\((?:\?:)?([\w @:/|-]+)\))\$"
 
 
 def _spelled_out(schema: Mapping[str, Any]) -> list[Any] | None:
@@ -891,7 +891,7 @@ def _spelled_out(schema: Mapping[str, Any]) -> list[Any] | None:
     if "enum" in schema:
         return schema["enum"]
     if "pattern" in schema and schema.get("type") == "string":
-        words = _WORDS.fullmatch(schema["pattern"])
+        words = expression(_WORDS).fullmatch(schema["pattern"])
         return (words[1] or words[2]).split("|") if words else None
     return None
 

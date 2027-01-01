@@ -10713,8 +10713,8 @@ def test_the_import_compiles_no_pattern_and_loads_no_module_few_documents_need()
         "import valgebra_jsonschema\n"
         "from valgebra_jsonschema import patterns, schema\n"
         "few = {patterns._SCRIPT, patterns._FLAGGED, patterns._WRITTEN_RANGE}\n"
-        "few |= {schema._OPENING, schema._OLDER_ANCHOR}\n"
-        "assert not few & set(compiled)\n"
+        "few |= {schema._OPENING, schema._OLDER_ANCHOR, schema._WORDS}\n"
+        "assert all(type(text) is str for text in few) and not few & set(compiled)\n"
         "assert 'threading' not in set(sys.modules) - before\n"
         "assert valgebra_jsonschema.compile_schema({'pattern': '^a'}).is_valid('ab')\n"
     )

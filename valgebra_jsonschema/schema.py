@@ -1205,7 +1205,7 @@ class Compiler:
         #: (`_tagged`), by the object, the union's keyword and the base around it.
         self._tagging: dict[tuple[int, str, str], _Tags] = {}
         #: Each pair of ``oneOf`` branches asked whether it meets (`exactly_one`).
-        self.asked: Asked = {}
+        self.asked = Asked()
         #: What each schema's text says of its values, by the schema and the base around it.
         self._outlines: dict[_Target, _Outline] = {}
         #: Each schema object whose shapes were checked, held by its identity.
@@ -5935,8 +5935,35 @@ def _one_of(c: Compiler, s: dict[str, Any]) -> Validator[Any]:
         *wholes,
         complemented=[body for _, body in compiled],
         asked=c.asked,
-        known=lambda i, j: c.meeting(told[i], told[j]),
+        known=functools.partial(_known_to_meet, c, branches, told, wholes),
     )
+
+
+def _known_to_meet(
+    c: Compiler,
+    branches: list[object],
+    told: list[_Outline],
+    wholes: list[Validator[Any]],
+    i: int,
+    j: int,
+) -> bool | None:
+    """Return whether branches ``i`` and ``j`` meet, by their text, or None where it does not say.
+
+    A value one of them lists that both hold says it too. Where the caller registers keywords none
+    is tried, since a keyword's test runs on the values the caller checks alone.
+    """
+    a, b = told[i], told[j]
+    if (met := c.meeting(a, b)) is None and not (a.listed is b.listed is None or c.keywords):
+        for branch in (branches[i], branches[j]):
+            listed = _spelled_out(branch) if isinstance(branch, dict) else None
+            for value in (listed or ())[:_TRIED]:
+                if wholes[i].is_valid(value) and wholes[j].is_valid(value):
+                    return True
+    return met
+
+
+#: How many of the values a branch lists are tried: each costs a walk, and a long list as many.
+_TRIED = 8
 
 
 #: Every value but the object of no key.

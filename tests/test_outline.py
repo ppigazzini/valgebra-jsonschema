@@ -7,12 +7,14 @@ pair told apart is proved empty, and a sample told of is a member.
 
 from __future__ import annotations
 
+import itertools
 import random
 from typing import Any
 
 import pytest
 from valgebra import complement, intersection, nothing, union
 
+from valgebra_jsonschema import _valgebra
 from valgebra_jsonschema import schema as schema_module
 from valgebra_jsonschema.errors import Unsupported
 from valgebra_jsonschema.schema import Compiler, Keyword, _Outline, compile_schema, json_key
@@ -774,3 +776,48 @@ def test_a_one_of_is_one_set_whether_or_not_its_text_is_read(monkeypatch, seed):
         asked = compile_schema(root)
         assert [one.is_valid(v) for v in _VALUES] == [asked.is_valid(v) for v in _VALUES], root
         assert "not_subset" not in (one.relation_to(asked), asked.relation_to(one)), root
+
+
+def _drawn_list(rng: random.Random) -> dict[str, Any]:
+    """Return a schema of lists, by keywords a question is left undecided on and lists of values."""
+    asks: dict[str, Any] = {
+        "type": "array",
+        "uniqueItems": True,
+        "minItems": rng.randint(0, 3),
+        "maxItems": rng.randint(0, 3),
+        "contains": rng.choice([{"type": "integer"}, {"const": "a"}]),
+        "items": rng.choice([{"type": "integer"}, {"enum": [1, "a"]}]),
+        "enum": rng.sample([[1, 1], [1, "a"], [], [1], "a"], rng.randint(1, 3)),
+    }
+    return {keyword: asks[keyword] for keyword in rng.sample([*asks], rng.randint(1, 3))}
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_a_one_of_is_one_set_however_many_questions_it_may_ask(monkeypatch, seed):
+    """A complement that is kept changes no verdict, nor does a listed value that answers."""
+    rng = random.Random(200 + seed)
+    unique = {"type": "array", "uniqueItems": True}
+    roots = [
+        {
+            "properties": {
+                f"p{at}": {"oneOf": [{**_drawn_list(rng), **unique}, _drawn_list(rng)]}
+                for at in range(60)
+            }
+        }
+        for _ in range(6)
+    ]
+    values = [[*items] for size in range(4) for items in itertools.product((1, "a"), repeat=size)]
+    sets, undecided = [], []
+    for most in (0, 4, 1000):
+        monkeypatch.setattr(_valgebra, "_UNDECIDED", most)
+        compilers = [Compiler(root) for root in roots]
+        sets.append([one.compile(root) for one, root in zip(compilers, roots, strict=True)])
+        undecided.append(max(one.asked.undecided for one in compilers))
+    assert undecided[0] == 0
+    assert undecided[1] == 4 < undecided[2]
+    for root, *read in zip(roots, *sets, strict=True):
+        for key, one_of in root["properties"].items():
+            branches = [compile_schema(branch) for branch in one_of["oneOf"]]
+            for value in (*values, "a", 1):
+                once = sum(branch.is_valid(value) for branch in branches) == 1
+                assert [one.is_valid({key: value}) for one in read] == [once] * 3, (one_of, value)

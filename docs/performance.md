@@ -405,6 +405,13 @@ does, and its tests in `tests/test_schema.py`, where no other file is named.
   (`test_a_one_of_nested_in_its_disjoint_branches_stays_under_the_node_bound`), and `_meets` keeps
   each answer by the two sets, which hash and compare by their normal form, so equal sets built
   apart ask once (`test_a_one_of_written_twice_asks_once_whether_its_branches_meet`).
+- **A document asks four undecided questions and no more.** An undecided one takes the longest, up to
+  a second, and a pair left unasked keeps its complement, which changes no set
+  (`test_a_one_of_is_one_set_however_many_questions_it_may_ask`). A value a branch lists by `enum` or
+  `const` that both branches hold answers first, with no question. Sixteen properties, each a `oneOf`
+  of a list of values and a `uniqueItems`, compile in 2 ms, and in 4.6 s with each pair asked; sixteen
+  that list none in 1.8 s, as sixty-four do, and in 7.7 s. No document of JSONSchemaBench asks more
+  than two undecided.
 - **A schema and its body are read in one pass.** A `oneOf` branch is used whole and complemented
   without the universe, and two passes would compile one nested d deep 2ᵈ times
   (`Compiler.compile_with_body`).

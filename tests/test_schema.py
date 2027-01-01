@@ -5014,7 +5014,7 @@ def test_a_pair_asked_before_is_answered_as_it_was_kept():
     # by two sets equal to the two kept, in the order they were asked, and asked again in the
     # other order.
     text, number = compile_schema({"type": "string"}), compile_schema({"type": "integer"})
-    asked: Asked = {(text, number): True}
+    asked = Asked({(text, number): True})
     assert _meets(compile_schema({"type": "string"}), compile_schema({"type": "integer"}), asked)
     assert not _meets(number, text, asked)
     assert asked == {(text, number): True, (number, text): False}
@@ -5024,11 +5024,92 @@ def test_a_registered_keyword_is_tested_on_no_sample():
     # The caller's test runs on the values the caller checks, and not while a schema compiles.
     seen = []
     keyword = Keyword("object", lambda _, value: seen.append(value) or True)
-    root = {"oneOf": [{"x-size": 1}, {"type": "object", "x-size": 2}]}
-    s = compile_schema(root, keywords={"x-size": keyword})
-    assert seen == []
-    assert not s.is_valid({"a": 1})
-    assert seen
+    for branch in ({"type": "object"}, {"enum": [{"a": 1}, {"b": 2}], "maxProperties": 1}):
+        seen.clear()
+        root = {"oneOf": [{"x-size": 1}, {**branch, "x-size": 2}]}
+        s = compile_schema(root, keywords={"x-size": keyword})
+        assert seen == []
+        assert not s.is_valid({"a": 1})
+        assert seen
+
+
+def _unique_or_long(least: int) -> dict[str, Any]:
+    """Return a ``oneOf`` of the lists of no repeat and the lists of ``least`` items or more.
+
+    valgebra leaves their meet undecided, since a function says which lists ``uniqueItems`` holds.
+    """
+    unique, long = {"type": "array", "uniqueItems": True}, {"type": "array", "minItems": least}
+    return {"oneOf": [unique, long]}
+
+
+def test_a_compiler_asks_four_undecided_questions_and_no_more():
+    root = {"properties": {f"p{least}": _unique_or_long(least) for least in range(2, 9)}}
+    compiler = Compiler(root)
+    s = compiler.compile(root)
+    assert compiler.asked.undecided == len(compiler.asked) == 4
+    # Each pair left unasked is taken to meet, which its set says too: a list of both is refused.
+    for least in range(2, 9):
+        repeated, distinct = [0] * least, [*range(least)]
+        assert s.is_valid({f"p{least}": repeated})
+        assert s.is_valid({f"p{least}": distinct[1:]})
+        assert not s.is_valid({f"p{least}": distinct})
+        assert not s.is_valid({f"p{least}": repeated[1:]}) or least == 2
+
+
+def test_a_decided_question_is_not_counted_among_the_undecided():
+    """Ten pairs proved to meet or to be apart leave the four questions as they were."""
+    texts = [
+        {"oneOf": [{"type": "string", "pattern": one}, {"type": "string", "minLength": least}]}
+        for least in range(5)
+        for one in ("^a+$", "^[ab]{2}$")
+    ]
+    root = {"prefixItems": [*texts, _unique_or_long(2)]}
+    compiler = Compiler(root)
+    compiler.compile(root)
+    assert set(compiler.asked.values()) == {True, False}
+    assert compiler.asked.undecided == 1
+
+
+@pytest.mark.parametrize("first", [True, False])
+def test_a_value_a_branch_lists_and_both_hold_answers_for_the_pair(first):
+    """The listed `[1, 2]` is long and repeats nothing, so the pair meets, and nothing is asked."""
+    listed = {"enum": [[3, 3], [1, 2]], "uniqueItems": True}
+    root = {"oneOf": [listed, {"minItems": 2}] if first else [{"minItems": 2}, listed]}
+    compiler = Compiler(root)
+    s = compiler.compile(root)
+    assert compiler.asked == {}
+    assert [s.is_valid(v) for v in ([1, 2], [3, 3], [1])] == [False, True, False]
+
+
+def test_a_value_one_branch_alone_holds_answers_nothing():
+    """`["a"]` is too short for the other branch, so the two are asked of, and proved apart."""
+    branches = [{"enum": [["a"]], "minItems": 1}, {"type": "array", "minItems": 2}]
+    compiler = Compiler({"oneOf": branches})
+    s = compiler.compile(compiler.root)
+    assert list(compiler.asked.values()) == [False]
+    assert s == compile_schema({"anyOf": branches})
+
+
+def test_each_reading_of_one_document_counts_the_same_questions():
+    """A schema past valgebra's limit is read again, and asks no undecided question anew."""
+    root = {"properties": {f"p{least}": _unique_or_long(least) for least in range(2, 9)}}
+    compiler = Compiler(root)
+    compiler.compile(root)
+    again = compiler.replace(by_clauses=True, by_predicate=False)
+    again.compile(root)
+    assert again.asked is compiler.asked
+    assert compiler.asked.undecided == len(compiler.asked) == 4
+
+
+def test_eight_of_the_values_a_branch_lists_are_tried():
+    """The ninth alone is in both branches, and valgebra is asked where no other is."""
+    for before, undecided in ((7, 0), (8, 1)):
+        listed = {"enum": [*([n, n] for n in range(before)), [1, 2]], "uniqueItems": True}
+        root = {"oneOf": [listed, {"minItems": 2}]}
+        compiler = Compiler(root)
+        s = compiler.compile(root)
+        assert compiler.asked.undecided == undecided
+        assert [s.is_valid(v) for v in ([1, 2], [0, 0], [1, 2, 3])] == [False, True, True]
 
 
 def test_a_one_of_written_twice_asks_once_whether_its_branches_meet():

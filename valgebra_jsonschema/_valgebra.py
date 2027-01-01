@@ -92,10 +92,19 @@ def has(key: str) -> Validator[Any]:
     return Validator({key: anything, anything: anything})
 
 
-#: Whether valgebra leaves the meet of two sets possibly nonempty, by the two sets in the order
-#: asked: a validator hashes and compares by its normal form, so two equal ones built apart are
-#: one key.
-Asked = dict[tuple[Validator[Any], Validator[Any]], bool]
+class Asked(dict[tuple[Validator[Any], Validator[Any]], bool]):
+    """Whether the meet of two sets may hold a value, by the two sets in the order asked.
+
+    A validator hashes and compares by its normal form, so two equal ones built apart are one key.
+    """
+
+    #: How many of them valgebra left undecided.
+    undecided = 0
+
+
+#: How many undecided questions one compiler asks: an undecided one takes the longest, up to a
+#: second, and no document of JSONSchemaBench asks more than two.
+_UNDECIDED = 4
 
 
 def exactly_one(
@@ -148,16 +157,24 @@ def exactly_one(
 
 
 def _meets(a: Validator[Any], b: Validator[Any], asked: Asked) -> bool:
-    """Return whether valgebra leaves ``a & b`` possibly nonempty, asking once a pair of sets.
+    """Return whether ``a & b`` may hold a value, asking valgebra once a pair of sets.
 
     Two validators are equal where their normal forms are, and equal ones denote one set
     (valgebra's ``Validator.__eq__``), so a meet proved empty for one pair is empty for an
     equal pair, and a pair kept as meeting keeps a complement, which leaves the set as it is.
     A schema compiling one ``oneOf`` again around each fixpoint asks a pair once.
+
+    Past `_UNDECIDED` undecided questions a pair is taken to meet, so a document has no more of
+    them asked, however many pairs it writes.
     """
     key = (a, b)
     if key not in asked:
-        asked[key] = not intersection(a, b).is_empty()
+        if asked.undecided >= _UNDECIDED:
+            return True
+        relation = intersection(a, b).relation_to(nothing)
+        if relation == "undecided":
+            asked.undecided += 1
+        asked[key] = relation != "subset"
     return asked[key]
 
 

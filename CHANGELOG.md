@@ -36,6 +36,12 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   refused, `$ref 'pose.json' names a document this one does not hold`, since the closing holds it under
   an absolute URI the reference is resolved against. So is a tree closed twice, whose two closings claim
   one URI.
+- Compiling a `oneOf` asks valgebra at most four questions it leaves undecided, over the whole document,
+  and none of two branches that hold a value one of them lists. In 0.0.22 each pair of branches that
+  differs is asked of, for up to a second: sixteen properties, each a `oneOf` of an `enum` beside a
+  `minItems` and a `uniqueItems`, compile in 4.6 s, and in 2 ms here, and sixteen that list no value in
+  7.7 s, and in 1.8 s here. The set is the same. A document that asks a question compiles in 0.1% to
+  2% more instructions.
 
 ### Changed
 

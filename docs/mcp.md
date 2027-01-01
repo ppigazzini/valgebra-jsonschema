@@ -69,8 +69,10 @@ dialect with no `$schema` is read as 2020-12: name its dialect with `{"$schema":
   rule against dereferencing a network reference reads here.
 - **Bounds hold what a document may cost.** A document past `MAX_NESTING` is refused before it is
   walked, valgebra refuses a set past the bounds it holds, and an `unevaluated*` whose siblings
-  evaluate in more than 64 ways is refused. A check keeps what its functions answer of each part
-  of the arguments, so its time grows with the two sizes and not with the ways through them. A
+  evaluate in more than 64 ways is refused. The branches of every `oneOf` put at most four questions
+  to valgebra that it leaves undecided, the ones that take long. A check keeps what its functions
+  answer of each part of the arguments, so its time grows with the two sizes and not with the ways
+  through them. A
   `uniqueItems` or a `contains` still reads every item, so bound the length of what you accept.
 - **`inputSchema` states `type: "object"` at its root**, the literal the protocol's schema gives
   it, whatever stands beside it, a `$ref` among them. A root that is a bare `$ref`, as zod's named

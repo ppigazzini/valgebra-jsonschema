@@ -8524,6 +8524,78 @@ class TestLocated:
         failed = Compiler(schema).keywords_failed(value, (step,))
         assert failed == [(keyword, f"/{keyword}") for keyword in named]
 
+    @pytest.mark.parametrize(
+        ("beside", "named"),
+        [
+            ({}, True),
+            ({"allOf": [{"$ref": "#/$defs/a"}]}, True),
+            ({"allOf": [True]}, True),
+            ({"not": {"properties": {"x": {"type": "string"}}, "required": ["x"]}}, True),
+            ({"allOf": [{"patternProperties": {"^y": True}}]}, True),
+            ({"$ref": "#/$defs/b"}, True),
+            # Each of these evaluates the key, or may.
+            ({"properties": {"a": {"type": "integer"}, "x": True}}, False),
+            ({"$ref": "#/$defs/x"}, False),
+            ({"$dynamicRef": "#/$defs/x"}, False),
+            ({"allOf": [{"unevaluatedProperties": True}]}, False),
+            ({"allOf": [{"additionalProperties": True}]}, False),
+            ({"allOf": [{"patternProperties": {"^x": True}}]}, False),
+            ({"anyOf": [{"$ref": "#/$defs/x"}, {"required": ["z"]}]}, False),
+            ({"oneOf": [{"$ref": "#/$defs/x"}, {"required": ["z"]}]}, False),
+            ({"if": {"$ref": "#/$defs/x"}}, False),
+            ({"if": {"required": ["x"]}, "then": {"$ref": "#/$defs/x"}}, False),
+            ({"if": {"required": ["z"]}, "else": {"$ref": "#/$defs/x"}}, False),
+            ({"dependentSchemas": {"x": {"$ref": "#/$defs/x"}}}, False),
+        ],
+    )
+    def test_a_key_nothing_evaluates_is_named_whatever_else_the_object_fails(self, beside, named):
+        schema = {
+            "properties": {"a": {"type": "integer"}},
+            "unevaluatedProperties": False,
+            "$defs": {
+                "a": {"properties": {"a": {"type": "integer"}}, "required": ["a"]},
+                "x": {"properties": {"x": {"type": "integer"}}},
+                "b": {"allOf": [{"properties": {"a": True}}]},
+            },
+            **beside,
+        }
+        compiler = Compiler(schema)
+        found = [("unevaluatedProperties", "/unevaluatedProperties")] if named else []
+        assert compiler.keywords_failed({"a": "s", "x": 2}, ("x",)) == found
+        # And the package names it beside an object that fails by it alone.
+        package = jsonschema.Draft202012Validator(schema)
+        alone = [error.validator for error in package.iter_errors({"a": 1, "x": 2})]
+        assert alone == (["unevaluatedProperties"] if named else [])
+
+    @pytest.mark.parametrize(
+        ("beside", "named"),
+        [
+            ({}, True),
+            ({"allOf": [{"prefixItems": [True]}]}, True),
+            ({"allOf": [{"prefixItems": [True, True]}]}, False),
+            ({"allOf": [{"items": True}]}, False),
+            ({"allOf": [{"unevaluatedItems": True}]}, False),
+            ({"contains": {"type": "integer"}}, False),
+        ],
+    )
+    def test_an_item_nothing_evaluates_is_named_whatever_else_the_array_fails(self, beside, named):
+        schema = {"prefixItems": [{"type": "string"}], "unevaluatedItems": False, **beside}
+        found = [("unevaluatedItems", "/unevaluatedItems")] if named else []
+        assert Compiler(schema).keywords_failed([1, 2], (1,)) == found
+
+    def test_a_reference_in_place_is_followed_once_from_each_resource(self):
+        ring = {"allOf": [{"$ref": "#/$defs/b"}]}
+        schema = {"unevaluatedProperties": False, "$defs": {"a": ring, "b": {"$ref": "#/$defs/a"}}}
+        compiler = Compiler(schema)
+        assert not compiler._may_evaluate({"$ref": "#/$defs/a"}, "", "x")
+        held = {
+            "$id": "http://e/a/",
+            "allOf": [{"$id": "b/", "$ref": "c"}],
+            "unevaluatedProperties": False,
+            "$defs": {"c": {"$id": "b/c", "properties": {"x": True}}},
+        }
+        assert Compiler(held)._may_evaluate(held, "http://e/a/", "x")
+
     def test_a_key_that_is_missing_is_named_by_the_object_that_lacks_it_alone(self):
         schema = {"required": ["k"], "properties": {"a": {"required": ["k"]}}}
         failed = Compiler(schema).keywords_failed({"a": {}}, ("a", "k"))

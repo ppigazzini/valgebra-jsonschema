@@ -19,6 +19,13 @@ All notable changes to valgebra-jsonschema are recorded here. The format follows
   objects, and a `oneOf` read by a function 43% more of a value two branches hold. Where one branch
   holds it that check takes 11% to 17% fewer, and one of `patternProperties` 36% fewer.
 
+### Fixed
+
+- `Compiler.located`, `failures` and `keywords_failed` name the `unevaluatedProperties` or the
+  `unevaluatedItems` of `false` that refuses a key or an item no schema around it reads, whatever else
+  the value fails. In 0.0.22 they name it where the value fails nothing else: of `{"a": "s", "x": 2}`,
+  with an integer `a` and an `x` no schema reads, the failure at `x` gains no `keyword`.
+
 ### Changed
 
 - A failure names a `$ref` read by a function, `expected a passing $ref, got 1`, as it names every other

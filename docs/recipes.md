@@ -400,7 +400,9 @@ failed check, and both are stable. The keyword that made a failure is the compil
 along the evaluation path through each `$ref` as a JSON Pointer, as JSON Schema's output names an
 error, so a `minimum` refusing `0` is named `minimum` at `/minimum` where valgebra reports
 `union_error`,
-and a missing key is named by the `required` asking for it. A failure of a union is located in the
+and a missing key is named by the `required` asking for it. A key or an item no schema reads is named
+by the `unevaluatedProperties` or the `unevaluatedItems` that is `false`, whatever else the value
+fails. A failure of a union is located in the
 branch it is of: the one whose `const` or `enum` holds the value's tag, and where no key is a tag
 the one that makes that failure when it is checked alone. A branch of an `anyOf` that holds, an
 `if` and the side it does not pick name nothing, and a failure no keyword made gains neither

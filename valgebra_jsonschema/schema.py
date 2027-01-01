@@ -3771,7 +3771,10 @@ class Compiler:
             ):
                 found.append("propertyNames")
             left = "unevaluatedProperties" if isinstance(step, str) else "unevaluatedItems"
-            if left in node and self._refuses(site, left):
+            if left in node and (
+                self._refuses(site, left)
+                or (node[left] is False and not self._may_evaluate(node, base, step))
+            ):
                 found.append(left)
         elif isinstance(value, _MAPPINGS):
             if step in node.get("required", ()):
@@ -3780,6 +3783,37 @@ class Compiler:
                 if name in value and step in names and keyword not in found:
                     found.append(keyword)
         return [(keyword, f"{where}/{keyword}") for keyword in found]
+
+    def _may_evaluate(self, node: dict[str, Any], base: str, step: object) -> bool:
+        """Return whether a keyword beside a schema object's ``unevaluated*`` may evaluate ``step``.
+
+        What an ``unevaluated*`` reads is evaluated by the keywords beside it and the in-place
+        subschemas that hold (draft 2020-12, section 11). Every subschema is read here, held or
+        not, a ``$dynamicRef`` as evaluating every step and a ``contains`` every item, so a step
+        this answers False of is one an ``unevaluated*`` of ``false`` refuses, whatever else the
+        value fails.
+        """
+        left = "unevaluatedProperties" if isinstance(step, str) else "unevaluatedItems"
+        met, held = {(id(node), base)}, [(node, base)]
+        while held:
+            one, around = held.pop()
+            if (
+                (left in one and one is not node)
+                or "$dynamicRef" in one
+                or (isinstance(step, int) and "contains" in one)
+                or self._children_at(one, step)
+            ):
+                return True
+            inside = [(member, around) for member in _in_place(one)]
+            if "$ref" in one:
+                inside.append(self._locate(one["$ref"], around))
+            for member, outer in inside:
+                if isinstance(member, dict):
+                    here = _within(outer, member)
+                    if (key := (id(member), here)) not in met:
+                        met.add(key)
+                        held.append((member, here))
+        return False
 
     def _children_at(self, node: dict[str, Any], step: object) -> list[tuple[object, str]]:
         """Return the subschemas a step's own applicators give it, and the path to each."""
